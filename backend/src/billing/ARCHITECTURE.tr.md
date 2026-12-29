@@ -8,19 +8,24 @@ Fonksiyon fonksiyon ayrıntı: [bölüm 1](../../../guide/tr/backend-billing/par
 
 ```
  header'lar (backend/include/ansekai/billing/)
-   billing.hpp   money.hpp   paddle.hpp
+   billing.hpp   money.hpp   paddle.hpp   prices.hpp   plan_routes.hpp
  kaynaklar (bu klasör)
    billing.cpp  ------------> money.cpp     saf hesaplar, veritabanı yok, saat yok
         |  \---------------> paddle.cpp     libcurl istemcisi + webhook imza kontrolü
         |                        |
         |                        +--> auth (hmac_sha256_hex, same_text), site::settings (environment)
+        +--> prices.cpp      planların ne karşılığında satıldığı, site_settings.prices içinde
+        |         ^
+        |   plan_routes.cpp  admin tarafının Planlar sayfası: auth::plan_store + prices + paddle, site::critical için sözler
         +--> db (Database, Transaction, thread_connection)
         +--> auth (planlar, request_user), usage (month_spend, standing_of)
         +--> games::enforce_game_limit, loops::apply_plan, game_mail::try_again, network::homes::push_user
         +--> site (ayarlar, load, alerts, notify, mail, accepted_terms)
 ```
 
-- `paddle.cpp`: üç global (`sandbox`, `production`, `fallback`), `call`, `call_in`, `problem`, `signed_by_paddle`.
+- `paddle.cpp`: üç global (`sandbox`, `production`, `fallback`), `has_keys`, `call`, `call_in`, `problem`, `Place`, `signed_by_paddle`.
+- `prices.cpp`: her ortam için bir fiyat defteri, satılan ve eski (`runs`, `sells`, `sold`, `still_sold`, `owner_of`, `replace`), env dosyasından alınması (`take_over`) ve Paddle'ın onlar için söylediği (`learn`).
+- `plan_routes.cpp`: `/api/admin/plans` altındaki rotalar ve kritik olanların sözleri.
 - `money.cpp`: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `counts_since`, `charge_outcome`.
 - `counted.cpp`: hangi kullanımın fiyatı var (`follow`, `measure_all`, `measure_one`, `priced`, `rest`). `usage::measure` okur; `billing_spans`, `overage_use` ve `billing_servers` yazar.
 - `billing.cpp`: geri kalan her şey. Yardımcılar anonim namespace içindedir. Herkese açık fonksiyonlar sondadır: `configure`, `enabled`, `refresh_limits`, `give_plan`, `give_balance`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
@@ -48,6 +53,28 @@ Dışarıdan çağıranlar: `main.cpp` (`configure`, `add_routes`, `run` çalı�
 ```
 
 Abonelik checkout rotasında oluşturulmaz. Webhook yeni bir aboneliği Paddle müşterisine göre yerleştirir; bunun için custom data'sı `checkout`'un verdiği `proof`'u (hesap ve müşteri üzerinde bir HMAC) taşımalı ve fiyatı şu anda satılıyor ya da en fazla bir gün önceye kadar satılmış olmalıdır. Bunu geçemeyen kimseye plan vermez ve admin uyarı alır. Zaten bilinen bir abonelik hesabında kalır.
+
+### Admin tarafından planlar ve fiyatlar
+
+```
+ panel                     site/critical.cpp                 plan_routes.cpp                      Paddle
+   | GET /api/admin/plans ------------------------------------> page(): planlar, fiyatlar, revision
+   | POST .../plans/save        |                              |
+   |--------------------------->| guard: sözler? -------------> words_of: read_change ----------> yalnız yeni kodlar
+   |                            |                              |           carry_out, geri alınır
+   |<-- 403 confirm_required, ya da değişikliğin hatası -------|
+   |  parola, uygulama, mail: koduyla bir bilet                |
+   | aynı istek yeniden ------->| kod bu gövdeye uyuyor -----> run_change: read_change ---------> yeniden sorulur
+   |                            |                              |  BEGIN  ayarlar ve planlar FOR UPDATE
+   |                            |                              |         revision adminin gördüğü mü? (değilse 409 plans_changed)
+   |                            |                              |         auth::plan_store + prices::replace
+   |                            |                              |  COMMIT load_plans, site::load, sale_changed
+   |<-- sayfanın tamamı ---------------------------------------|
+```
+
+Revision her planı ve hangi kodun nereye ait olduğunu anlatır. Gövdenin içinde gider, yani maildeki kod adminin gördüğü duruma bağlıdır ve aynı anda iki kayıt birlikte yapılamaz. Bir değişiklik, kod postalanmadan önce denenir ve geri alınır: olmayacak bir iş kimseye bir kod harcatmaz.
+
+Bir plan, `stopped_at` boşken **satıştadır**. Satıştaysa ve bir aralık için kodu varsa o aralıkta **satın alınabilir**. Bir kod ilk kaydedildiği plana ve aralığa kalıcı olarak aittir, eskiler defterde kalır, çünkü bir abonelik yalnızca fiyatıyla bilinir. Gerçek parada ay, planın söylediği kadar tutar. Bir planı durdurmak ya da bir fiyatı değiştirmek, o an checkout'ta olana bir gün bırakır (`still_sold`), ve fiyatı olmuş bir plan en erken durdurulduktan bir gün sonra silinir.
 
 ### Haftalık aşım tahsilatı (main thread'i `run`)
 
@@ -129,7 +156,8 @@ Kurallar `announce`'tan önce yazılır, böylece home'lar planı ve kuralların
 | Durum | Nerede | Not |
 |---|---|---|
 | Hesabın planı, harcama kuralları, limitler, stop'lar | veritabanı: `users` (`plan`, `spend_rules`, `account_revision`) | `settle_account` ve `refresh_rules` yazar |
-| Abonelikler, müşteriler | `billing_subscriptions`, `billing_customers` | ortama göre |
+| Abonelikler, müşteriler | `billing_subscriptions`, `billing_customers` | ortama göre. `price_id`, `price_cents` ve `currency` bir aboneliğin ödediğidir, planı bu arada başka bir fiyata satılıyor olabilir |
+| Planların fiyatları | `site_settings.prices` | `prices.cpp`, satır tutulurken yazılır. `imported`, env dosyasının okunduğunu söyler |
 | Görülen webhook olayları, tekrar oynatmalar | `billing_events`, `billing_replays` | idempotency |
 | Tahsilatlar ve haftalık takvim | `overage_charges`, `overage_weeks`, `overage_notices` | durumlar: waiting, charged, failed, unsure, uncollectible |
 | Bir ayın, sonradan düşürülen bir limit altında planın üstünde kullandığı | `overage_floors` | hesap ve ay başına bir satır, yalnızca büyür |
@@ -142,16 +170,17 @@ Kurallar `announce`'tan önce yazılır, böylece home'lar planı ve kuralların
 | Süreç belleği | `settings` (süreler, iki `Account`), Paddle fiyat önbelleği (`offers`), `may_call`'un çağrı sayacı, iki atomic, `paddle.cpp` içindeki `Endpoint` globalleri | yeniden başlatınca kaybolur, yeniden kurulur |
 | Dosyalar | yok | env dosyasını başlangıçta `core::Config` okur |
 
-Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql`, `172_billing_floors.sql`, `179_billing_starts.sql` ve `183_use_by_membership.sql` (ve aradaki başkaları) oluşturdu. (unclear: billing tablolarına dokunan migration'ların tam listesi)
+Planların kendisi `plans` tablosundadır, bkz. [auth](../auth/ARCHITECTURE.tr.md). Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql`, `172_billing_floors.sql`, `179_billing_starts.sql`, `183_use_by_membership.sql` ve `213_plan_prices.sql` (ve aradaki başkaları) oluşturdu. (unclear: billing tablolarına dokunan migration'ların tam listesi)
 
 ## Thread'ler ve kilitler
 
 - HTTP rota işleyicileri worker thread'lerde `RouteMode::Blocking` olarak çalışır. Veritabanını ya da Paddle'ı bekleyebilirler (çağrı başına en çok 20 sn, `kTimeoutSeconds`).
 - Bir `std::jthread`, `billing::run` çalıştırır. Her 5 sn'de (`kRunEvery`) ya da durdurma isteğinde uyanır. İçindeki ikinci bir thread (`keep_offers`), biri istediğinde Paddle'ın fiyatlarını okur.
 - Önemli veritabanı kilidi, kullanıcı satırındaki `SELECT ... FOR NO KEY UPDATE`'tir (hesabı gösteren satırlar yine yazılabilir, böylece iki webhook birbirini hiç beklemez). Para fonksiyonları önce kullanıcı satırını kilitler (`add_charge`, `pay_from_balance`, `give_plan`, `settle_account`, `refresh_rules`, limit rotaları) ve ondan sonra okur. İç içe `Transaction`'lar savepoint olur. Deadlock olmasın diye bu sırayı koruyun.
-- `offers_mutex`, Paddle fiyat önbelleğini korur. Bir Paddle çağrısı sırasında hiç tutulmaz. En fazla iki istek, ilk fiyatları en çok 2 sn bekler.
+- `offers_mutex`, Paddle fiyat önbelleğini korur. Bir Paddle çağrısı sırasında hiç tutulmaz. İstekler yalnızca hiç bilinmeyen fiyatları bekler, en fazla ikisi, en çok 2 sn.
+- Planların kritik bir değişikliği sırada bekler (`db::line_up` "plans"), sonra ayarları, sonra her planı tutar. Bir plan veren, hesaptan önce planın satırını okumak için tutar (`plan_store::hold`). Paddle'a bunların hepsinden önce sorulur.
 - `refused_webhooks` ve `refusals_checked_at` `std::atomic`'tir. Compare-and-swap sayesinde bekleyen bildirimleri Paddle'a sadece bir thread sorar.
-- `paid_topups`, `left_subscription` ve `second_subscription` `thread_local`'dır: bir transaction içinde dolar, commit'ten sonra okunur.
+- `paid_topups`, `left_subscription`, `second_subscription` ve `strange_price` `thread_local`'dır: bir transaction içinde dolar, commit'ten sonra okunur.
 - Bir tahsilatın tek göndereni vardır: `send_charge` satırı, onu yalnızca `waiting` ya da `failed` iken bulan bir UPDATE ile sahiplenir; böylece döngü, bir iptal ve **Try again** aynı tahsilatı asla iki kez göndermez.
 - `paddle.cpp` içindeki `Endpoint` globalleri ve `billing.cpp` içindeki `settings` kilitsizdir. Başlangıçta `configure` tarafından bir kez yazılırlar.
 
@@ -169,10 +198,14 @@ Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_
 - **Başarısız tahsilat**: `attempts` saat beklenip yeniden denenir, en çok `kMaxChargeAttempts` (6) kez. Sonra admin'e alarm gider. `kPausesAfter` (2) retten sonra plan üstü kullanım, ödenene kadar durur. Paddle'ın yanıtını bekleyen bir tahsilat henüz ödenmemiştir.
 - **Banka üzerinden geri alınan ödeme**: plan üstü kullanımı hemen durdurur, banka geri verene kadar. Onu hiçbir kart ödemez.
 - **Bitirilemeyen ikinci deneme**: reddedilen bir kart aboneliği hemen kaybeder; başka her yanıtta admin uyarı alır ve `end_second_trials` her saat yeniden dener.
-- **Fiyatlar için Paddle'a ulaşılamıyor ya da Paddle takıldı**: eski teklifler kalır; hiç okunmadıysa teklif yoktur ve site kendi fiyatlarını gösterir. `keep_offers` bir dakika sonra yeniden dener. Hiçbir istek onu beklemez.
+- **Hesapların denemesi sürerken bir planın denemesi kapatılır**: onlarınki son gününe kadar sürer, yalnızca sonradan başlayan (`subscription.created`) ikinci bir deneme gibi bitirilir.
+- **Fiyatlar için Paddle'a ulaşılamıyor ya da Paddle takıldı**: eski teklifler kalır; bir başlangıçtan sonra fiyatlarla birlikte tutulanlar, onlar da yoksa site kendi fiyatlarını gösterir. `keep_offers` bir dakika sonra yeniden dener. Hiçbir istek onu beklemez.
 - **`run` içindeki istisnalar**: her parçanın kendi try/catch'i var, loglanır, döngü devam eder. `counted::follow`, `measure_all` ve `refresh_everyone` sonraki turda yeniden denenir.
 - **`cancel_plan` kısmi hata**: önceki Paddle iptalleri iptal kalır. Fonksiyon `PaddleFailed` döner ve başka bir şey değişmez.
-- **env dosyasında bozuk fiyat listesi**: `parse_prices` hata fırlatır, sunucu başlamaz.
+- **env dosyasındaki fiyat listesinde bozuk bir satır**: log'da bir satırla atlanır, sunucu başlar. Liste her ortam için yalnızca bir kez okunur (`prices::take_over`), admin bir fiyat kaydettikten sonra hiç okunmaz.
+- **Son fiyat gider ya da son plan durdurulur**: hiçbir şey satın alınamaz, diğer her şey sürer: yenilemeler, iptaller, kart sayfası, tahsilatlar (`prices::runs` ve `prices::sells`).
+- **Hiçbir planda olmayan bir fiyatla çalışan abonelik**, örneğin Paddle'da elle yapılan bir değişiklikten sonra: bilinen bir abonelik planını korur ve bitişi duyulur, yenisi kimseye plan vermez. Admin ikisi için de uyarı alır.
+- **Admin baktığından beri biri planları ya da fiyatları değiştirdi**: 409 `plans_changed`, hiçbir şey yapılmaz ve sunucu ikisini de yeniden okur.
 
 ## Güvenlik sınırları
 
@@ -181,8 +214,8 @@ Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_
 - **Güvenilmeyen**: tarayıcıdan gelen girdi. Her rota oturum açmayı, ödemelerin açık olmasını, JSON'u, aralıkları (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stop tabanları), şartların kabulünü ve oyunun sahibini kontrol eder.
 - **Güvenilmeyen**: tarayıcının Paddle'a verdiği. Bir checkout'un custom data'sını ve fiyatını tarayıcı yazar; bu yüzden yeni bir abonelik yalnızca `checkout`'un sabit zamanda karşılaştırılan proof'u ile ve yalnızca satılan bir fiyatla yerleştirilir.
 - **Hız sınırları**, hesap başına saatte: 10 top-up (`kTopupsPerHour`), 20 checkout ve 20 müşteri sayfası (`kCallsPerHour`), reddedilen tahsilatlar için 3 yeniden deneme (`kRetriesPerHour`). Paddle'a sorulmadan önce sayarlar.
-- Paddle JSON alanları `text` ve `amount_of` ile okunur, bunlar tuhaf biçimlerde hata fırlatmaz. Bizim bilmediğimiz bir Paddle fiyatı atlanır.
-- Paddle API anahtarı ve webhook gizli anahtarı asla loglanmaz. Ödemeleri ya da fiyatları değiştirmek admin'e mail attırır.
+- Paddle JSON alanları `text` ve `amount_of` ile okunur, bunlar tuhaf biçimlerde hata fırlatmaz. Bir adminin yazdığı kod, ancak harf, rakam ve alt çizgiden oluşuyorsa (`prices::valid_code`) bir adresin parçası olur.
+- Paddle API anahtarı ve webhook gizli anahtarı asla loglanmaz. Bir plan yapmak, fiyatlamak, satmak ve silmek ve ödemeleri değiştirmek admin tarafının kritik işleridir: parola, uygulama ve mail, sonrasında da her admin bunu duyar. İkinci adım yokken de ödemeler ya da fiyatlar değişince bir mail gider.
 - Kart verisi Ansekai'ye hiç ulaşmaz.
 
 ## Performans sınırları
@@ -190,7 +223,7 @@ Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_
 - Paddle çağrıları bloklayıcıdır, 20 sn'ye kadar sürer. Bir ağ ya da tick thread'inden asla çağırmayın.
 - Paddle fiyat önbelleği `kOffersFor` (10 dk) kadar tutulur. Yavaş bir Paddle yalnızca onu okuyan thread'i yavaşlatır.
 - Ödemelerin değişimi, hesap sayısı ne olursa olsun hızlıdır. Billing thread'i oyunu olan her hesabı dakikada bir, yüzer yüzer ölçer ve yalnızca bir şey yapmış olanları yazar.
-- Aynı anda `kPaddlePlaces` (3) istek Paddle'ı bekler, sonraki 503 `paddle_busy` alır. Paddle cevap vermezse turun tahsilatları durur.
+- Aynı anda `kPlaces` (3) istek Paddle'ı bekler, sonraki 503 `paddle_busy` alır. Paddle cevap vermezse turun tahsilatları ve `check_overdue` durur.
 - `check_overdue` ve `end_second_trials` her turda en çok 100 abonelik işler. `replay_failed` her turda 200 bildirim okur.
 - Turlar: kullanım turu her `billing_usage_seconds` (600), kontrol turu her `billing_check_seconds` (3600), aşım her `billing_week_seconds` (604800).
 - (unclear: yük sayıları; bu modülde ölçülmüş bir sayı yok.)
@@ -198,6 +231,8 @@ Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_
 ## Nasıl test edilir
 
 - `backend/tests/billing_test.cpp`: `money.cpp`'nin birim testleri: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, hepsi `main`'den çağrılır. Bkz. [tests ARCHITECTURE](../../tests/ARCHITECTURE.tr.md).
+- `backend/tests/prices_test.cpp`: `prices.cpp`'nin birim testleri: defter, kodlar, bir kodun kimin olduğu, bir aboneliğin ne zaman başlayabileceği, env dosyasındaki liste.
+- `backend/tests/e2e/plans.py`: Planlar sayfası, kodlar, bir plan dururken checkout'lar, içe alma ve kapı açıkken sözler: `test_plan_page`, `test_plan_prices`, `test_plan_checkouts`, `test_plan_import`, `test_plan_gate`.
 - `backend/tests/e2e/billing.py`: sahte bir Paddle (`paddle_api_url`) ve imzalı webhook'larla uçtan uca: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_gifted_balance`, `test_balance_after_subscription`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_overage_escapes`, `test_trials`, `test_payment_orders`, `test_payments_switched`, `test_paddle_hangs`, `test_payments_of_many`, `test_payments_on_servers`, `test_use_of_members`, `test_use_of_two_rows`, `test_use_counted_twice`, `test_prices`.
 - `backend/tests/e2e/website.py` ve `alerts.py` de billing rotalarına dokunur.
 
@@ -209,5 +244,6 @@ Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_
 - **Yeni rota**: işleyiciyi anonim namespace'e yazın (`auth::request_user`, `enabled()`, `auth::is_json` kontrolleri), `add_routes` içinde `RouteMode::Blocking` ile kaydedin. Para değişikliğinde: bir `Transaction` içinde kullanıcı satırını kilitleyin, commit edin, sonra `refresh_rules`.
 - **Yeni admin ayarı**: YENİ bir migration (eskisini asla düzenlemeyin), `open_plan_requests` gibi bir işleyici, `switch_payments` içinde bir anahtar dalı, `admin_payments` içinde gösterim.
 - **Limit değiştirme**: `billing.cpp` başındaki sabitler ve `billing.hpp` içindeki `kMaxGiftMonths`. Süreler `configure` içinde okunan config değerleridir.
-- **Yeni ücretli plan**: planlar `auth/plans.hpp` içinde yaşar. Burada `price_places` içine ekleyin. `settle_account` ve `rules_for` `rank`'i izler.
+- **Yeni ücretli plan**: onu admin yapar, burada hiçbirinin adı geçmez. `settle_account` `rank`'i (fiyat, sonra id), `rules_for` planın limitlerini izler. Silinen bir planın satırı kalır, bu yüzden bitmiş aylar yine onunla faturalanır.
+- **Bir planın yeni bir kritik değişikliği**: `plan_routes.cpp` içinde sözleriyle bir `Change` veren bir okuyucu, `add_plan_routes` içinde bir satır ve `site/critical.cpp` tablosunda bir satır.
 - **Her özellik** ayrıca `CHANGELOG.md` içinde Unreleased altına bir satır ekler.

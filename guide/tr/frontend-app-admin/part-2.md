@@ -4,9 +4,9 @@
 
 Ansekai bir oyun backend'idir (oyunlar için hesapları, odaları, scriptleri ve veriyi barındıran bir servis). Web sitesinde gizli bir admin alanı vardır. Bu alanın adresi gizli bir kelimeyle başlar, buna "admin path" (admin yolu) denir (örneğin `/some-secret/docs`). Kodda klasör `frontend/src/app/[admin]` olarak durur ve `[admin]`, bu gizli kelimeyi tutan Next.js dinamik segmentidir (dynamic segment).
 
-Bu bölüm iki tür dosyayı kapsar. Birincisi, her biri bir admin sekmesini (ya da sekmenin bir parçasını) çizen sekiz client bileşeni: docs editörü, oyun seçici, olaylar (incidents), operasyonlar ("stores behind" bannerı ile birlikte), plan istekleri, ön kayıtlar, gelir ve mail. İkincisi, her admin sekme adresi için bir tane olan on dört küçük `page.tsx` dosyası. Bu sayfaların her biri yalnızca çağıranın gerçekten admin olduğunu kontrol eder ve ortak `AdminPanel` bileşenini (`admin-panel.tsx` içinde, bölüm 1'de) bir `tab` adıyla çizer. Büyük iskelet, sekme çubuğu ve diğer sekmeler bölüm 1'dedir.
+Bu bölüm iki tür dosyayı kapsar. Birincisi, her biri bir admin sekmesini (ya da sekmenin bir parçasını) çizen sekiz client bileşeni: docs editörü, oyun seçici, olaylar (incidents), operasyonlar ("stores behind" bannerı ile birlikte), plan istekleri, ön kayıtlar, gelir ve mail. İkincisi, her admin sekme adresi için bir tane olan on beş küçük `page.tsx` dosyası. Her biri yalnızca bir `tab` adıyla `AdminPage`'i (`admin-page.tsx` içinde, [bölüm 3](part-3.md#admin-pagetsx--her-sayfanın-gösterdiği)) çizer: o, çağıranın gerçekten admin olduğunu kontrol eder ve ortak `AdminPanel` bileşenini (`admin-panel.tsx`, bölüm 1'de) çizer. Büyük iskelet, sekme çubuğu ve diğer sekmeler bölüm 1'de, içeri giriş, kodlar ve Planlar sayfası bölüm 3'tedir.
 
-Her bileşen sunucuyla aynı şekilde konuşur. `fetch("/api/admin/...")` çağırır ve her zaman `X-Ansekai-Admin` başlığını (header) değer olarak admin yoluyla gönderir. Bu başlık olmadan sunucu reddeder. Ekrandaki yazılar `words` prop'u ile gelir; bu, üst bileşenin seçtiği çeviri sözlüğünün (İngilizce ya da Türkçe) bir dilimidir. CSS, CSS modüllerinden gelir (sınıf adları dosya başına benzersiz yapılan bir `.module.css` dosyası).
+Her bileşen sunucuyla aynı şekilde konuşur. `useAdmin().get` ile okur, `useAdmin().post` ile değiştirir ([bölüm 3](part-3.md#admin-callstsx--admin-tarafındaki-her-değişiklik)). İkisi de değeri admin yolu olan `X-Ansekai-Admin` başlığını (header) ekler; bu başlık olmadan sunucu reddeder. Sunucu isteyince kodları `post` sorar. Ekrandaki yazılar `words` prop'u ile gelir; bu, üst bileşenin seçtiği çeviri sözlüğünün (İngilizce ya da Türkçe) bir dilimidir. CSS, CSS modüllerinden gelir (sınıf adları dosya başına benzersiz yapılan bir `.module.css` dosyası).
 
 ## Baştan sona nasıl çalışır
 
@@ -14,8 +14,8 @@ Her bileşen sunucuyla aynı şekilde konuşur. `fetch("/api/admin/...")` çağ�
 browser opens /<admin>/<tab>
    |
    v
-[admin]/<tab>/page.tsx   (server component)
-   |  adminState(admin, cookies, client header)  -> null => notFound() (404)
+[admin]/<tab>/page.tsx -> <AdminPage tab>   (server components)
+   |  adminState(admin, cookies, client header)  -> null => notFound() (404), locked => <UnlockScreen>
    v
 <AdminPanel state tab="...">     (admin-panel.tsx, part 1)
    |  picks the component by tab:
@@ -27,15 +27,16 @@ browser opens /<admin>/<tab>
    |    tab=incidents          -> <Incidents>
    |    tab=operations         -> <Revenue> + <Operations>
    |    every tab except operations -> <StoresBehind> banner
-   |    landing editor field   -> <AdminPathContext> + <GamePicker>
+   |    tab=plans              -> <Plans> (part 3)
+   |    landing editor field   -> <GamePicker>
    v
-component useEffect -> fetch /api/admin/... with X-Ansekai-Admin
-   -> shows data; buttons POST changes, then reload
+component useEffect -> useAdmin().get("/api/admin/...")
+   -> shows data; buttons change things with useAdmin().post, then reload
 ```
 
 1. Proxy (Next.js'in önündeki middleware) yabancıları zaten 404 sayfasına yollar. Sayfa ikinci bir kontrol olarak `adminState`'e tekrar sorar. Hiçbir şey dönmezse `notFound()` 404'ü gösterir.
-2. `AdminPanel`'e `tab` adı verilir ve eşleşen bileşeni gösterir. Her bileşen göründükten sonra kendi verisini yükler. `DocsEditor`, `Incidents`, `Operations`, `PlanRequests`, `PreRegistrations` ve `AdminMail` yüklemeyi `window.setTimeout(..., 0)` içinde başlatır; bu, işi bir tick geciktirir (React'in effect içinde state'i eşzamanlı ayarlamayı yasaklayan kuralından kaçınmak içindir). `Revenue`, `StoresBehind` ve `GamePicker` effect içinde doğrudan `fetch` çağırır.
-3. Admin bir şeyi değiştirdiğinde bileşen, `/api/admin/...` altındaki bir route'a JSON POST eder. Sonra ya listeyi yeniden yükler ya da cevaptan yeni tam durumu alır.
+2. `AdminPanel`'e `tab` adı verilir ve eşleşen bileşeni gösterir. Her bileşen göründükten sonra kendi verisini yükler. `DocsEditor`, `Incidents`, `Operations`, `PlanRequests`, `PreRegistrations` ve `AdminMail` yüklemeyi `window.setTimeout(..., 0)` içinde başlatır; bu, işi bir tick geciktirir (React'in effect içinde state'i eşzamanlı ayarlamayı yasaklayan kuralından kaçınmak içindir). `Revenue`, `StoresBehind` ve `GamePicker` effect içinde doğrudan sorar.
+3. Admin bir şeyi değiştirdiğinde bileşen, `useAdmin().post` ile `/api/admin/...` altındaki bir route'a JSON POST eder. Arada kodlar sorulmuş olsa da olmasa da son cevabı duyar; admin o soruyu kapattıysa cevap `cancelled` der ve bileşen hiçbir şey söylemez. Sonra ya listeyi yeniden yükler ya da cevaptan yeni tam durumu alır.
 
 ## Dosyalar
 
@@ -58,16 +59,16 @@ Bir başlığı adrese çevirir. Küçük harfe çevirir, aksanları ayırır (`
 #### `ArrowIcon({ down })`
 Küçük bir SVG ok işaretidir (chevron); varsayılan olarak yukarı bakar, `down` true ise aşağı bakar. Yukarı taşı ve aşağı taşı düğmelerinde kullanılır.
 
-#### `DocsEditor({ adminPath, docsUrl, words, language })`
-Bileşenin kendisi. Parametreler: `adminPath` (başlık için gizli yol), `docsUrl` (site ayarlarından gelen docs sitesi adresi), `words` (metinler), `language` (`"en"` ya da `"tr"`, yalnızca tarih biçimi için kullanılır). `docsUrl` boşsa `http://localhost:3001` kullanılır; sondaki eğik çizgiler silinir.
+#### `DocsEditor({ docsUrl, words, language })`
+Bileşenin kendisi. Parametreler: `docsUrl` (site ayarlarından gelen docs sitesi adresi), `words` (metinler), `language` (`"en"` ya da `"tr"`, yalnızca tarih biçimi için kullanılır). `docsUrl` boşsa `http://localhost:3001` kullanılır; sondaki eğik çizgiler silinir.
 
-Tuttuğu state: `docs` (liste, yüklenene kadar `null`), `doc` (düzenlenen sayfa, yalnızca liste görünürken `null`), `changed` (kaydedilmemiş düzenlemeler), `view`, `pending` (bir istek çalışıyor), `notice` (örneğin "kaydedildi"), `problem` (hata metni), `asking` (`"delete"`, `"leave"` ya da hiçbiri; hangi onay diyaloğunun açık olduğu), `draft` (yeni sayfa formu: title, slug, section ve admin slug'ı elle düzenleyince true olan `typed`). `modal`, yeni sayfa formunun `<dialog>` öğesine giden bir ref'tir. `headers`, callback'ler sabit kalsın diye memoize edilir.
+Tuttuğu state: `docs` (liste, yüklenene kadar `null`), `doc` (düzenlenen sayfa, yalnızca liste görünürken `null`), `changed` (kaydedilmemiş düzenlemeler), `view`, `pending` (bir istek çalışıyor), `notice` (örneğin "kaydedildi"), `problem` (hata metni), `asking` (`"delete"`, `"leave"` ya da hiçbiri; hangi onay diyaloğunun açık olduğu), `draft` (yeni sayfa formu: title, slug, section ve admin slug'ı elle düzenleyince true olan `typed`). `modal`, yeni sayfa formunun `<dialog>` öğesine giden bir ref'tir.
 
 İç fonksiyonlar, kaynak sırasıyla:
 
 - `loadList`: GET `/api/admin/docs` yapar ve `docs`'u saklar. Başarısız cevap sessizce yok sayılır.
 - `open(id)`: GET `/api/admin/doc?id=...` yapar, sayfayı `doc` içinde saklar ve `changed`, `notice` ile `problem`'ı temizler. Başarısız cevap hiçbir şey yapmaz.
-- `post(path, body)`: JSON'u `/api/admin/docs/<path>` adresine POST eder. `{ response, answer }` döner; `answer`, ayrıştırılmış JSON'dur ya da gövde JSON değilse `null`'dır. Kullanılan yollar: `save`, `create`, `move`, `delete`.
+- `post(path, body)`: `/api/admin/docs/<path>` adresine `useAdmin().post`. Kullanılan yollar: `save`, `create`, `move`, `delete`; yalnızca `delete` kritiktir ve kodları sorar. `refusalOf(answer, words, otherwise)` (modül seviyesinde) bir başarısızlığı söze çevirir, kapatılan bir soruda hiçbir şey vermez.
 - Birinci `useEffect`: bağlandıktan (mount) sonra `loadList`'i bir kez çağırır (`setTimeout 0` ile).
 - İkinci `useEffect`: bir sayfa açıkken `<html>` öğesine `overflow: hidden` koyar, böylece editörün arkasındaki sayfa kaymaz; editör kapanınca eski değeri geri koyar.
 - `edit(change)`: kısmi bir değişikliği `doc` içine birleştirir, `changed`'i ayarlar, bildirimi temizler. Editördeki her alan bundan geçer.
@@ -76,7 +77,7 @@ Tuttuğu state: `docs` (liste, yüklenene kadar `null`), `doc` (düzenlenen sayf
 - Üçüncü `useEffect` (klavye): bir sayfa açıkken Ctrl ya da Cmd ile S kaydeder (ve tarayıcının kendi kaydet diyaloğunu durdurur); Escape listeye geri döner, ama kaydedilmemiş değişiklik varsa önce "leave" onayını açar. Bir onay zaten açıkken Escape yok sayılır.
 - `create(event)`: yeni sayfa formunun submit işleyicisi. Kırpılmış başlık, slug ve kırpılmış section ile `create`'i POST eder. Cevapta `id` varsa diyaloğu kapatır, listeyi yeniden yükler ve yeni sayfayı açar. Yoksa bir hata gösterir.
 - `move(id, direction)`: `"up"` ya da `"down"` ile `move`'u POST eder, sonra yeniden yükler. Taşımanın ne demek olduğuna sunucu karar verir (belirsiz: bir bölümün sınırındaki kural burada değil, sunucu route'undadır).
-- `remove`: açık sayfa için `delete`'i POST eder, editörü kapatır, listeyi yeniden yükler.
+- `remove`: açık sayfa için `delete`'i POST eder. Yalnızca bu işe yaradıysa editörü kapatır ve listeyi yeniden yükler, yoksa sayfa açık kalır ve nedeni görünür.
 - `updatedOn(date)`: `words.updated` içindeki `{date}`'i orta uzunlukta yerel bir tarihle doldurur.
 - `preview`: memoize edilmiş `renderMarkdown(doc.body)` (`@/lib/markdown` içinden); yalnızca görünüm "write" değilken hesaplanır. Sayfaya `dangerouslySetInnerHTML` ile konur, yani güvenlik `renderMarkdown`'ın girdisini kaçışlamasına (escape) bağlıdır (belirsiz: doğrulamak için `lib/markdown` okunmalı).
 
@@ -88,14 +89,11 @@ Uç durumlar: hiçbir şey değişmediyse (`!changed`) ya da bir istek çalış�
 
 `AdminPanel` içindeki açılış sayfası (landing) editöründe kullanılır. Admin bu sunucunun gerçek oyunlarını seçer ve her biri için yalnızca bir tür (genre) metni yazar.
 
-#### `AdminPathContext`
-Admin yolunu tutan bir React context'idir (varsayılan `""`). `AdminPanel`, açılış sayfası editörünü `<AdminPathContext value={state.adminPath}>` ile sarar; böylece derindeki alanlara yol her seviyeden geçirilmek zorunda kalmaz.
-
 #### `Shown` ve `Words` (tipler)
 `Shown`, `{ name, genre }`'dir; seçilmiş tek bir oyun. `Words`, `{ genre, remove, pickGame, noGames }`'dir.
 
 #### `GamePicker({ label, value, words, onChange })`
-`value` seçilmiş oyunların listesidir, `onChange` yeni listenin tamamını alır. Admin yolunu `use(AdminPathContext)` ile okur. Bağlandığında (ve yol değiştiğinde) `/api/admin/games`'i çeker ve her oyunun `{ id, name }` değerini tutar. Başarısız cevap ya da ağ hatası boş liste verir; bir `alive` bayrağı, bileşen kaldırıldıktan (unmount) sonra state ayarlanmasını engeller. `left`, henüz seçilmemiş oyunların listesidir ve isme göre karşılaştırılır. Seçilmiş her oyunu bir genre girdisi ve bir kaldır düğmesiyle (`×`) çizer, sunucuda hiç oyun yoksa bir "oyun yok" ipucu gösterir ve listeye `{ name, genre: "" }` ekleyen bir `Select` çizer. Her oyun zaten seçildiyse select gizlenir. Dikkat: seçilmiş oyunlar id'ye göre değil isme göre eşleştirilir; bu yüzden aynı ada sahip iki oyun birlikte seçilemez ve adı değiştirilen bir oyun listede eski adıyla kalır.
+`value` seçilmiş oyunların listesidir, `onChange` yeni listenin tamamını alır. Bağlandığında `/api/admin/games`'i `useAdmin().get` ile okur ve her oyunun `{ id, name }` değerini tutar. Başarısız cevap ya da ağ hatası boş liste verir; bir `alive` bayrağı, bileşen kaldırıldıktan (unmount) sonra state ayarlanmasını engeller. `left`, henüz seçilmemiş oyunların listesidir ve isme göre karşılaştırılır. Seçilmiş her oyunu bir genre girdisi ve bir kaldır düğmesiyle (`×`) çizer, sunucuda hiç oyun yoksa bir "oyun yok" ipucu gösterir ve listeye `{ name, genre: "" }` ekleyen bir `Select` çizer. Her oyun zaten seçildiyse select gizlenir. Dikkat: seçilmiş oyunlar id'ye göre değil isme göre eşleştirilir; bu yüzden aynı ada sahip iki oyun birlikte seçilemez ve adı değiştirilen bir oyun listede eski adıyla kalır.
 
 ### `Ansekai/frontend/src/app/[admin]/incidents.tsx` — herkese açık durum (status) için kesintiler, bakımlar ve duyurular
 
@@ -128,7 +126,7 @@ Kaydedilmiş bir olayı düzenleme için taslağa çevirir (zamanlar `localValue
 #### `causeText(words, incident)` (dışa aktarılır)
 Sunucunun kendi olaylarının başlığı yokken gösterdiği metin: `{region}` doldurulmuş `regionDown` metni, `stopped` metni ya da neden yoksa `""`. Yalnızca bu dosyanın içinde kullanılır (başlık placeholder'ı olarak ve liste başlığı yedeği olarak).
 
-#### `Incidents({ adminPath, words, language })`
+#### `Incidents({ words, language })`
 State: `incidents` (yüklenene kadar null), `unexplained`, `draft`, `busy`, `problem`.
 
 - `load`: GET `/api/admin/incidents`. Kötü durum kodunda hata fırlatır. `incidents` ve `unexplained`'i saklar (varsayılan boş). İlk effect bunu çağırır ve başarısız olursa `words.errors.load` gösterir.
@@ -154,13 +152,13 @@ Ekran: bir form kartı (kind anahtarı, başlık en çok 120, gövde en çok 400
 #### `kinds`, `emptyListing()`, `emptyServer()`
 `kinds`, dört mağaza türünün listesidir. İki fonksiyon boş form verir (yeni sunucu varsayılanları: maliyet "0", para birimi "USD").
 
-#### `load(adminPath)`
+#### `load(admin)`
 GET `/api/admin/operations` yapar ve ayrıştırılmış `Overview`'i döner, durum OK değilse `null` döner. Aşağıdaki iki bileşen de kullanır.
 
-#### `StoresBehind({ words, adminPath })` (dışa aktarılır)
+#### `StoresBehind({ words })` (dışa aktarılır)
 `AdminPanel`'in `operations` dışındaki her admin sekmesinde gösterdiği bir banner. Overview'i yükler ve yalnızca `behind` sayısını tutar. Sayı 0 ise (ya da yükleme başarısızsa) hiçbir şey çizmez. Aksi halde `/<adminPath>/operations` bağlantılı bir not ve `{count}` doldurulmuş `words.behindBanner` metnini çizer. Hatalar yutulur (sayı 0).
 
-#### `Operations({ adminPath, words, language })` (dışa aktarılır)
+#### `Operations({ words, language })` (dışa aktarılır)
 State: `overview`, `listing` (form), `server` (form), `busy`, `problem` (`{ part: "stores" | "servers", text }`; böylece hata doğru formun yanında görünür).
 
 - `refresh`: overview'i yükler, başarısız olursa hata fırlatır; ilk effect başarısızlıkta `words.errors.load` gösterir.
@@ -185,20 +183,17 @@ Bir hesap bir form ile (bireysel ya da şirket olarak) daha yüksek bir plan ist
 #### `Words`, `Status`, `Request`, `Answer` (tipler)
 `Status`, `"pending" | "approved" | "rejected"` değerlerinden biridir. `Request` şunlara sahiptir: `id`, `userId`, `email`, `currentPlan`, `kind` (`"individual"` ya da `"company"`), `name`, `company`, `plan` (istenen plan), `purpose`, `message`, `status`, `createdAt`, `decidedAt`. `Answer`, `{ requests, counts, more }`'dur (`counts` duruma göre, `more` başka bir sayfa olduğunu söyler).
 
-#### `choices`
-Hediye açılır listesi (dropdown) için plan seçenekleri: `plans` içindeki (`@/lib/site-data`) `"solo"` (ücretsiz temel plan) dışındaki her plan, `{ value, label }` olarak.
-
-#### `PlanRequests({ adminPath, words, language, open })`
+#### `PlanRequests({ words, language, open })`
 `open`, istek formunun kullanıcılar için şu an açık olup olmadığını söyler (`AdminPanel` `state.planRequests ?? false` geçirir); false iken üstte bir `words.off` notu görünür (admin yine de eski istekleri işleyebilir). Ayrıca `pre-registrations.module.css` (`pre` adıyla) ve `dashboard/games/[gameId]/game.module.css` (`game` adıyla) içindeki CSS'i yeniden kullanır.
 
 State: `status` (sekme), `answer`, `page`, `busy` (karara bağlanan isteğin id'si), `problem`, `gift` (hediye formu bir istekte açıkken `{ id, plan, months }`).
 
 - `load(wanted, upTo)`: `/api/admin/plan-requests?status=&page=` adresinden `0..upTo` sayfalarını arka arkaya çeker, birleştirir ve son cevabın `counts` ile `more` değerlerini birleştirilmiş listeyle saklar. Tüm sayfaları yeniden yüklemek bilerek yapılmıştır: karardan sonra liste küçülür, bu yüzden her sayfa yenilenir. Kötü durum kodunda hata fırlatır.
 - Effect: `status` ya da `page` her değiştiğinde yeniden yükler, hata olursa `words.loadFailed` gösterir.
-- `decide(request, decision)`: POST `/api/admin/plan-requests/decide`. Açık hediye formuyla onaylamada `{ id, decision, plan, months }` gönderir; aksi halde `{ id, decision }`. Başarıda hediye formu kapanır; başarısızlıkta açık kalır ve `words.errors[error]` ya da `words.failed` gösterir. Sonra her iki durumda da yeniden yükler.
-- `when`, `planName(id)` (planın adı, bilinmiyorsa ham id), `counts`.
+- `decide(request, decision)`: POST `/api/admin/plan-requests/decide`. Açık hediye formuyla onaylamada `{ id, decision, plan, months }` gönderir; aksi halde `{ id, decision }`. Başarıda hediye formu kapanır; başarısızlıkta açık kalır ve `words.errors[error]` ya da `words.failed` gösterir. Sonra her iki durumda da yeniden yükler; yalnızca admin kod sorusunu kapattıysa hiçbir şey olmaz.
+- `when`, `counts`. Plan adları `@/lib/plans` içindeki `planName(usePlans(), id)`'den gelir (bilinmiyorsa ham id), verilecek planlar `useGivable()`'dan: satılsın ya da satılmasın, silinmemiş her ücretli plan. Onaylamak kritiktir ve kodları sorar, reddetmek değildir.
 
-Ekran: sayılarla birlikte Pending / Approved / Rejected şeklinde bir segmentli anahtar, bir hata satırı, yüklenirken üç iskelet (skeleton) satır, "yok" metni ve bir liste. Her öğe bir avatar harfi (`@/lib/format` içindeki `toneOf` ile renklendirilir), başlık (şirket adı ya da kişi adı), e-posta, istenen ya da karara bağlanan tarih, bir Company/Individual etiketi, "mevcut plan -> istenen plan" (bir `Arrow` ile), amaç ve isteğe bağlı mesajı gösterir. Bekleyen bir istek için Approve, hediye formunu açar (plan select, 1..120 aralığına sıkıştırılan ay sayısı, Give, Cancel); plan varsayılanı istenen plan, ay varsayılanı 1'dir; Reject hemen karar verir (onay yok). Bir "more" düğmesi `page`'i artırır.
+Ekran: sayılarla birlikte Pending / Approved / Rejected şeklinde bir segmentli anahtar, bir hata satırı, yüklenirken üç iskelet (skeleton) satır, "yok" metni ve bir liste. Her öğe bir avatar harfi (`@/lib/format` içindeki `toneOf` ile renklendirilir), başlık (şirket adı ya da kişi adı), e-posta, istenen ya da karara bağlanan tarih, bir Company/Individual etiketi, "mevcut plan -> istenen plan" (bir `Arrow` ile), amaç ve isteğe bağlı mesajı gösterir. Bekleyen bir istek için Approve, hediye formunu açar (plan select, 1..120 aralığına sıkıştırılan ay sayısı, Give, Cancel); plan varsayılanı istenen plan (o artık yoksa hesabın planının bir üstündeki), ay varsayılanı 1'dir; Reject hemen karar verir (onay yok). Bir "more" düğmesi `page`'i artırır.
 
 Çağıranlar: `tab === "plan-requests"` iken `AdminPanel`.
 
@@ -209,7 +204,7 @@ Ekran: sayılarla birlikte Pending / Approved / Rejected şeklinde bir segmentli
 #### `Words`, `Status`, `Request`, `Answer`
 `Request` şunlara sahiptir: `id`, `email`, `displayName`, `method` (`"email"` ya da `"google"`), `status`, `createdAt`, `decidedAt`. `Answer`, plan isteklerindekiyle aynı biçimdedir.
 
-#### `PreRegistrations({ adminPath, words, language, open })`
+#### `PreRegistrations({ words, language, open })`
 `PlanRequests` ile aynı desen: `open` false ise `words.off` gösterir; sayfalı `load` (`/api/admin/pre-registrations` adresinden tüm `0..upTo` sayfaları); sayılı bir durum anahtarı; iskelet, boş metin, liste, "more" düğmesi.
 
 - `decide(request, decision)`: `{ id, decision }` ile POST `/api/admin/pre-registrations/decide`; başarısızlıkta `words.errors[error]` gösterir (ya da İngilizce "Couldn't do that. Try again."), ağ hatasında "Can't reach the server..." gösterir; her iki durumda da yeniden yükler.
@@ -224,8 +219,8 @@ Paddle ödeme sağlayıcısıdır. Bu kart geliri ve ön ödemeli bakiyeyi göst
 #### Tipler
 `Kind`, `"plan" | "overage" | "balance" | "other"` değerlerinden biridir (bir ödemenin ne için olduğu). `Sum`, `{ currency, payments, grossCents, feeCents, earningsCents, refundedCents }`'dir. `Revenue` şunlara sahiptir: `environment` (`"sandbox"` ya da `"production"`), `since`, `total` ve `month` (kind başına `Sum` listeleri), `expected` (`renewalsCents`, `usageCents`) ve `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`, `giftCents`). Sonuncusu ödeme olmadan verilendir, varsa kendi satırında durur. `kinds`, türlerin sabit sırasıdır.
 
-#### `Revenue({ adminPath, words, language })`
-`/api/admin/revenue`'yu bir kez çeker. Başarısız olursa ya da hâlâ yükleniyorsa hiçbir şey çizmez (hata metni yok). `fetch`'in `.catch`'i yoktur, bu yüzden ağ hatası yakalanmamış bir promise reddine (unhandled promise rejection) dönüşür ve kart gizli kalır. İç yardımcılar:
+#### `Revenue({ words, language })`
+`/api/admin/revenue`'yu bir kez çeker. Başarısız olursa ya da hâlâ yükleniyorsa hiçbir şey çizmez (hata metni yok). İç yardımcılar:
 
 - `money(cents, currency)`: cent'ler 100'e bölünüp biçimlendirilir; boş para birimi USD olur.
 - `table(period)`: satırları oluşturur (para birimi başına, kind başına bir satır). Büyük "net" sayı yalnızca USD satırlarını (ya da para birimi olmayan satırları) sayar: `earningsCents - refundedCents`. Diğer para birimleri tabloda görünür ama büyük sayıda görünmez. Satır yoksa `none` metnini gösterir; aksi halde her satır için ödeme sayısıyla birlikte Gross, Refunded, Net tablosunu gösterir.
@@ -257,7 +252,7 @@ Sayfa tek bir cevaptır, `GET /api/admin/mail?page=`. Her değişiklik `/api/adm
 #### `askEvery`, `liftCommand(region, tenant)`
 `askEvery`, bir kontrol sürerken iki bakış arasındaki 2 saniyedir. `liftCommand`, Amazon bir tenant'ı durdurduktan sonra onu yeniden gönderten bir `aws` komutunun metnidir. Sunucunun anahtarının buna hakkı yoktur, bu yüzden sayfa komutu yalnızca gösterir.
 
-#### `AdminMail({ adminPath, words, language })`
+#### `AdminMail({ words, language })`
 State: `view`, `senders` (şimdiye kadarki sayfalar birleşik), `page`, `busy`, `problem`, `said` (iyi bir haber), `asked`, `mailbox` (alttaki alan).
 
 - `load(upTo)`: tek bir sayfayı çeker. İlki gönderenlerin yerine geçer, sonrakiler eklenir, her geliştirici bir kez.
@@ -275,7 +270,7 @@ Ekran, yukarıdan aşağıya:
 6. "Mail atanlar" (`SenderRow`) ve "Daha fazla göster".
 7. "Bir adresi yeniden aç": geri dönmüş ya da bir maile spam demiş bir adres yeniden mail alır. Artık davet istemeyen biri davetsiz kalır.
 
-#### `planName(id)`, `RequestRow(...)` (özel)
+#### `RequestRow(...)` (özel)
 Tek bir istek: günde kaç tane, kim, hangi planda, ne zamandan beri ve ne için. Sayı bir alanda durur ve "Ver"den önce değiştirilebilir. "Reddet" hemen olur. Geliştirici iki durumda da bir mail alır.
 
 #### `SenderRow(...)` (özel)
@@ -285,11 +280,9 @@ Tek bir geliştirici, katlanmış. Açılınca haftası, neden durdurulduğu, ad
 
 ### İnce sekme sayfaları (`page.tsx`)
 
-Hepsi aynı biçimde server bileşenleridir, şu sırayla: `title: "Admin · Ansekai"` ve `robots: { index: false, follow: false }` içeren metadata (arama motorları bunu indekslememeli); `params.admin`'i okuyan, `@/lib/site-fetch` içinden `adminState(admin, cookieString, x-ansekai-client header)` çağıran ve hiçbir şey dönmezse `notFound()` çağıran iç async `Admin` fonksiyonu; ve `Admin`'i `<Suspense fallback={null}>` içine saran bir varsayılan dışa aktarım olan `AdminPage`. `PageProps<"/[admin]/...">` tipi, Next.js'in ürettiği route tipidir. `x-ansekai-client` başlığı, proxy'nin koyduğu istemcinin gerçek adresini taşır (belirsiz: nasıl kullanıldığı `adminState` içindedir).
+Hepsi aynı biçimde sunucu bileşenleridir: `robots: { index: false, follow: false }` ile `title: "Admin · Ansekai"` metadata'sı (arama motorları indekslememelidir) ve `<Suspense fallback={null}>` içinde `<AdminPage params={params} tab="..." />` çizen varsayılan export `Page`. `PageProps<"/[admin]/...">` tipi Next.js'in ürettiği route tipidir. Geri kalan her şeye, sayfayı kimin görebileceğine ve ne göstereceğine, tek bir yerde karar verilir: [`AdminPage`](part-3.md#admin-pagetsx--her-sayfanın-gösterdiği).
 
-Bu sayfaların hepsi `state.secondStep` değerini de kontrol eder. `false` ise (adminin henüz ikinci adımı yok) her sekme sayfası `next/navigation` içinden `redirect(`/${admin}`)` çağırır ve kök `page.tsx` paneli değil `<SecondStepGate adminPath language />` döndürür. `network/page.tsx` aynı kontrolü kendi `adminState` cevabında yapar.
-
-| Dosya | `AdminPanel`'e geçirilen sekme |
+| Dosya | `AdminPage`'e geçirilen sekme |
 |---|---|
 | `[admin]/page.tsx` | `site` |
 | `[admin]/docs/page.tsx` | `docs` |
@@ -301,12 +294,13 @@ Bu sayfaların hepsi `state.secondStep` değerini de kontrol eder. `false` ise (
 | `[admin]/observe/page.tsx` | `observe` |
 | `[admin]/operations/page.tsx` | `operations` |
 | `[admin]/plan-requests/page.tsx` | `plan-requests` |
+| `[admin]/plans/page.tsx` | `plans` |
 | `[admin]/pre-registrations/page.tsx` | `pre-registrations` |
 | `[admin]/setup/page.tsx` | `setup` |
 | `[admin]/stats/page.tsx` | `stats` |
 | `[admin]/users/page.tsx` | `users` |
 
-Tek fark `network/page.tsx`'tedir: `adminState` ile paralel olarak (`Promise.all`) ayrıca `adminNetwork(admin, cookie, client)` çağırır, ikisinden biri boşsa `notFound()` çağırır ve `network`'ü `AdminPanel`'e prop olarak geçirir. Kök `page.tsx`, `../admin-panel`'i `./admin-panel` olarak içe aktarır; diğerleri `../admin-panel` kullanır.
+Kök `page.tsx`, `./admin-page`'i içe aktarır; diğerleri `../admin-page` kullanır.
 
 ### CSS modülleri (bu klasörde, yukarıdaki dosyalar tarafından kullanılır)
 
@@ -333,7 +327,7 @@ Tek fark `network/page.tsx`'tedir: `adminState` ile paralel olarak (`Promise.all
 | sunucu ad / provider / region / adres / panel URL / AWS region / notlar en çok | 100 / 60 / 60 / 200 / 500 / 30 / 2000 | Girdi `maxLength` |
 | para birimi uzunluğu | 3, büyük harfe çevrilir | Sunucu para birimi girdisi |
 | hediye ayları | 1 ile 120, varsayılan 1 | Plan isteği hediye formunda sıkıştırılır |
-| `choices` | `solo` dışındaki tüm planlar | Hediye edilebilen planlar |
+| Verilecek planlar | `solo` dışındaki yaşayan her plan (`useGivable()`) | Hediye edilebilen planlar |
 | iskelet satırları | 3 | İstekler yüklenirken yer tutucular |
 | `kinds` (mağazalar) | npm, godot_assetlib, godot_store, unity | Mağaza türleri |
 | incident türleri | outage, maintenance, notice | Olay türleri |
@@ -344,10 +338,10 @@ Tek fark `network/page.tsx`'tedir: `adminState` ile paralel olarak (`Promise.all
 
 ## Isıran şeyler
 
-- Her fetch için `X-Ansekai-Admin` gerekir. Unutmak hata cevabı verir. Yeni her çağrıda aynı başlığı kullanın.
+- Her istek `useAdmin()` üzerinden gider. Kendi başına bir `fetch` kilitlenmiş tarafı yeniden açamaz ve kodları soramaz, `npm test` onu bulur.
 - Sayfalı listeler (`PlanRequests`, `PreRegistrations`) her değişiklikte 0'dan şu anki sayfaya kadar her sayfayı yeniden yükler. Çok sayfada bu çok sayıda istek demektir.
 - Gizli/otomatik olaylar: sunucunun açtığı olaylar kind, region ve zamanları kilitler. Bunların düzenlenmesine izin vermeyin, yoksa sunucu üzerine yazabilir (belirsiz: sunucu davranışı).
-- Silme ve kaldırma düğmeleri (incidents, listings, servers, plan isteği reddi, ön kayıt reddi) onay sormadan hemen çalışır. Yalnızca docs silme ve çıkma `ConfirmDialog` kullanır, Mail sayfasında da kapatmak, durdurmak ve bir adı geri almak. Sonuncusu geri alınamaz.
+- Silme ve kaldırma düğmeleri (incidents, listings, servers, plan isteği reddi, ön kayıt reddi) onay sormadan hemen çalışır. Yalnızca docs silme ve çıkma `ConfirmDialog` kullanır, Mail sayfasında da kapatmak, durdurmak ve bir adı geri almak. Sonuncusu geri alınamaz. Sunucunun kritik saydıkları kendi diyaloğundan sonra kodları da sorar.
 - Mail sayfasındaki bir değişiklik gönderenlerin ilk sayfasını geri getirir. Oraya bir liste ekleyen onu her route'un cevabına koymalıdır, onu `post_routes.cpp` içindeki `admin_page` yazar.
 - Birkaç hata yedeği sabit kodlanmış İngilizcedir. Diğer metinler sözlükten gelir, bu yüzden yeni metin eklerken iki dili de ekleyin.
 - `Revenue` her başarısızlıkta `null` döner, yani kart sessizce kaybolur.
@@ -356,11 +350,11 @@ Tek fark `network/page.tsx`'tedir: `adminState` ile paralel olarak (`Promise.all
 - `DocsEditor` içindeki editör `<html>` öğesine `overflow: hidden` koyar ve effect temizliğinde geri yükler. Temizliği kaldırmayın, yoksa sayfa kaydırılamaz kalır.
 - Markdown önizlemesi için `dangerouslySetInnerHTML` kullanılır; `renderMarkdown`'ı güvenli tutun.
 - Gelir için para değerleri cent'tir; sunucular ve AWS maliyetleri için düz tutarlardır. Karıştırmayın.
-- Her `page.tsx`, eksik state için `notFound()`'u korumalıdır; proxy'den sonraki ikinci duvardır.
+- `AdminPage`, eksik state için `notFound()`'u korumalıdır; proxy'den sonraki ikinci duvardır. Onsuz bir şey çizen sayfanın duvarı yoktur.
 
 ## Nasıl değiştirilir
 
-1. Kendi bileşeniyle yeni bir admin sekmesi ekleyin: `docs/page.tsx`'i kopyalayıp `tab="docs"`'u kendi sekme adınızla değiştirerek `[admin]/<name>/page.tsx` yazın; `X-Ansekai-Admin` kullanarak `/api/admin/<name>` adresinden yükleyen bir client bileşeniyle `<name>.tsx` oluşturun; metinleri `Dictionary["admin"]` altına ekleyin (`@/lib/i18n` içinde, iki dilde); ve `admin-panel.tsx` içinde `{tab === "<name>" && <Component ... />}` olarak çizin, sekmeyi oradaki sekme listesine de ekleyin (bölüm 1). `/api/admin` altındaki sunucu route'u da var olmalıdır.
+1. Kendi bileşeniyle yeni bir admin sekmesi ekleyin: `docs/page.tsx`'i kopyalayıp `tab="docs"`'u kendi sekme adınızla değiştirerek `[admin]/<name>/page.tsx` yazın; `/api/admin/<name>`'i `useAdmin().get` ile yükleyen ve `useAdmin().post` ile değiştiren bir client bileşeniyle `<name>.tsx` oluşturun; metinleri `Dictionary["admin"]` altına ekleyin (`@/lib/i18n` içinde, iki dilde); ve `admin-panel.tsx` içinde `{tab === "<name>" && <Component ... />}` olarak çizin, sekmeyi oradaki sekme listesine de ekleyin (bölüm 1). Sekmeyi `src/proxy.ts` içindeki `adminPages`'e ekleyin. `/api/admin` altındaki sunucu route'u da var olmalıdır; bir şey değiştiren route ayrıca `backend/src/site/critical.cpp` tablosunda durmalıdır, yoksa sunucu başlamaz.
 2. Yeni bir incident türü ekleyin: `incidents.tsx` içinde `Kind`'ı ve `["outage", "maintenance", "notice"]` listesini genişletin, etiketi `words.kinds` içine ekleyin, `incidents.module.css` içine `data-kind` için bir stil ekleyin ve sunucunun izin verdiği türleri değiştirin.
 3. Operations'a yeni bir mağaza türü ekleyin: `operations.tsx` içinde `Kind`'a ve `kinds`'a ekleyin, `words.kinds[...]` ve `words.urlExamples[...]` metinlerini ekleyin ve sunucu denetleyicisine (checker) bunu öğretin.
 4. Bir sunucu girdisine alan ekleyin: `operations.tsx` içinde `Server`, `ServerDraft` ve `emptyServer`'ı genişletin, sunucular formuna bir girdi ekleyin, liste öğesinde gösterin ve sunucu route'unu güncelleyin.

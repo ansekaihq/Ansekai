@@ -215,7 +215,7 @@ Bir loop satırı için SELECT sütun listesi: id, name, tick_rate, running, liv
 #### `loop_json(const Row&)`
 Loop'un JSON'unu oluşturur: `id`, `name`, `tickRate`, `running`, `updatedAt`, `liveVersion` (ya da null), `lastError` (ya da null), `stats`.
 
-#### `plan_json(const Plan&)`
+#### `limits_json(const Plan&)`
 `{maxLoops, maxTickRate, budgetMs}`.
 
 #### `panel_list` (GET `/api/game/loops?id=<game>`)
@@ -273,7 +273,7 @@ Her şeyi kaydeder, hepsi `RouteMode::Blocking` ile (handler veritabanında blok
 `running` olan ve `live_version` sahibi, oyunu ve kullanıcısı durdurulmamış loop'ları seçer (`games/games.hpp` içindeki `ANSEKAI_GAME_STOPPED("g","u")` makrosu) ve her birini `launch` eder.
 
 #### `apply_plan`
-Sahibin her oyunu için: önce hesabın diskteki önbelleği planın izin verdiğine iner (`cache::shrink_account`). Sonra çalışan loop'ları en eskiden başlayarak dolaşır; `plan.max_loops` sınırını aşanlar `running = false` ve `last_error = 'the plan allows fewer loops'` ile ayarlanır ve durdurulur; diğerleri yeni `budget_ms` değerini alır. Sonra planın en yükseğinin üstündeki her loop hızı veritabanında ve çalışan instance'larda düşürülür.
+Bu sunucunun bilmediği bir plan için hiçbir şey yapmaz: durdurduğu ve attığı şeyler kendiliğinden geri gelmez. Aksi hâlde sahibin her oyunu için: önce hesabın diskteki önbelleği planın izin verdiğine iner (`cache::shrink_account`). Sonra çalışan loop'ları en eskiden başlayarak dolaşır; `plan.max_loops` sınırını aşanlar `running = false` ve `last_error = 'the plan allows fewer loops'` ile ayarlanır ve durdurulur; diğerleri yeni `budget_ms` değerini alır. Sonra planın en yükseğinin üstündeki her loop hızı veritabanında ve çalışan instance'larda düşürülür.
 
 #### `stop_game`
 Önce `rooms::stop_game` (room'lar da kod çalıştırır), sonra oyunun çalışan tüm loop'larını sebeple birlikte `running = false` olarak işaretler ve burada çalışan her birini durdurur (`Host::stop_game`).

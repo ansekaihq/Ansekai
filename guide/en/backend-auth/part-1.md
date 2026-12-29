@@ -52,7 +52,7 @@ The account record that is passed around everywhere. Fields: `id` (uuid text), `
 Result of `google_user`: `Done`, or `EmailTaken` (the e-mail already belongs to a password account; joining them would let that password into this account, so it is refused).
 
 #### Function declarations
-`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `close_access`, `session_user`, `delete_session`. Each is explained under `accounts.cpp` below.
+`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `admin_session`, `open_admin`, `lock_admin`, `close_access`, `right_password`, `session_user`, `delete_session`. Each is explained under `accounts.cpp` below.
 
 ### `include/ansekai/auth/codes.hpp` — e-mail code API
 
@@ -69,7 +69,7 @@ What waits for a code: `email`, `user_id` (empty for a sign up, because the acco
 `check` (default `Gone`) and `ticket` (filled only when `Done`).
 
 #### Declarations
-`send_code`, `send_taken`, `check_code`, `fake_ticket`: see `codes.cpp`. `send_code` and `send_taken` always return a ticket, also when no mail goes out.
+`send_code`, `send_taken`, `send_nothing`, `check_code`: see `codes.cpp`. All that send return a ticket, also when no mail goes out.
 
 ### `include/ansekai/auth/crypto.hpp` — crypto API
 
@@ -91,20 +91,26 @@ Also declares `google_login_url` and `google_profile`.
 ### `include/ansekai/auth/plans.hpp` — plan table API
 
 #### `struct Plan`
-One row of limits. Fields in order: `id`; `game_limit` (optional, empty = no limit); `storage_bytes` (cloud saves of all games of the account: Player Data, Realtime Database, files and disk cache); `max_loops` (loops running at once in one game); `max_tick_rate` (ticks per second); `loop_budget_ms` (code time of all loops of a game in one second); `included_runs` (plugin runs per month that cost nothing; going over never stops a game); `max_file_size` (one file; a game may ask for less); `cache_memory` (in-memory cache this server always keeps for the account; more is lent while there is room); `cache_disk` (disk cache, counts against cloud saves); `dollars` (monthly price; usage above it comes on top); `max_room_tick_rate` (rooms tick at 1, 2, 4 ... up to this); `max_rooms` (rooms of one game open at once); `room_budget_ms` (time of shared threads that all rooms of a game take in one second); `max_room_regions` (regions a game picks for rooms); `included_cents` (usage per month the plan pays for; above it only what the developer allows in overage limits); `mail_accounts` (own mail accounts one game connects; empty = no limit of the plan, `game_mail` stops at 100); `mail_day` (mails a day from addresses of ours, for all games of the account together; 0 sends only tests. The admin can approve more for one account, see `mail_day()` in [backend-game-mail](../backend-game-mail/README.md)).
+One row of the table `plans` in memory. First what it is: `id` (small letters, digits and dashes, for good), `name` (what people read), `note_en` and `note_tr` (a few words below the price), `cents` (monthly price, 0 only for solo; usage above it comes on top), `featured` (the one the site puts forward), `stopped` and `deleted` (seconds since 1970, empty while that didn't happen).
 
-#### `kUnlimited`
-The string `"unlimited"`. A server of its own owner can give everyone the unlimited plan (Ansekai is open source).
+Then the limits: `game_limit` (optional, empty = no limit); `storage_bytes` (cloud saves of all games of the account: Player Data, Realtime Database, files and disk cache); `max_loops` (loops running at once in one game); `max_tick_rate` (ticks per second); `loop_budget_ms` (code time of all loops of a game in one second); `included_runs` (plugin runs per month that cost nothing; going over never stops a game); `max_file_size` (one file; a game may ask for less); `cache_memory` (in-memory cache this server always keeps for the account; more is lent while there is room); `cache_disk` (disk cache, counts against cloud saves); `max_room_tick_rate` (rooms tick at 1, 2, 4 ... up to this); `max_rooms` (rooms of one game open at once); `room_budget_ms` (time of shared threads that all rooms of a game take in one second); `max_room_regions` (regions a game picks for rooms); `included_cents` (usage per month the plan pays for; above it only what the developer allows in overage limits); `mail_accounts` (own mail accounts one game connects; empty = no limit of the plan, `game_mail` stops at 100); `mail_day` (mails a day from addresses of ours, for all games of the account together; 0 sends only tests. The admin can approve more for one account, see `mail_day()` in [backend-game-mail](../backend-game-mail/README.md)).
 
-Also declares `find_plan`, `choosable_plan`, `set_everyone_unlimited`, `everyone_unlimited`.
+#### `kSolo`, `kUnlimited`
+The free plan every account starts with, and the string `"unlimited"`. A server of its own owner can give everyone the unlimited plan (Ansekai is open source). It is part of the build and no row of the table.
+
+The functions are below, at [`src/auth/plans.cpp`](#srcauthplanscpp--the-plan-table).
+
+### `include/ansekai/auth/plan_store.hpp` — changes of the plan table
+
+Making, changing, stopping and deleting plans, and what one server tells another about a plan. See [`src/auth/plan_store.cpp`](#srcauthplan_storecpp--changes-of-the-plan-table).
 
 ### `include/ansekai/auth/routes.hpp` — session routes API (implementation in part 2)
 
-Declares: `is_json(request)` (true when the content type is JSON; a form of another site cannot send that type without a browser pre-check, which is a CSRF defence); `request_user(request)` (user of the session cookie; runs a query so it needs a Blocking route); `refuse_held(request)` (a suspended account may look but not change; empty result means go on); `signed_in(config, user, status)` (answer with the user and start a session in the cookie); `check_password(request, user_id, typed)` (a step that changes how an account signs in asks for the password again; empty means right, or the account has no password; guesses count like sign-ins); `known_device(request, name)` (has this browser signed in to the account before, asked by its email, the name of an admin or its id; only paths under `/api/auth` get the cookie); `add_routes(router, config)` (adds `/api/auth` routes; config must outlive the router). Used by `deploy_keys.cpp` (`request_user`, `is_json`) and others. (unclear: exact behaviors, the code is in `routes.cpp`, part 2.)
+Declares: `is_json(request)` (true when the content type is JSON; a form of another site cannot send that type without a browser pre-check, which is a CSRF defence); `request_user(request)` (user of the session cookie; runs a query so it needs a Blocking route); `refuse_held(request)` (a suspended account may look but not change; empty result means go on); `signed_in(config, user, status, proven = false)` (answer with the user and start a session in the cookie); `check_password(request, user_id, typed)` (a step that changes how an account signs in asks for the password again; empty means right, or the account has no password; guesses count like sign-ins); `known_device(request, name)` (has this browser signed in to the account before, asked by its email, the name of an admin or its id; only paths under `/api/auth` get the cookie); `add_routes(router, config)` (adds `/api/auth` routes; config must outlive the router). Used by `deploy_keys.cpp` (`request_user`, `is_json`) and others. (unclear: exact behaviors, the code is in `routes.cpp`, part 2.)
 
 ### `include/ansekai/auth/second_factor.hpp` — admin second step API (implementation in part 2)
 
-Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: does the account sign in with a second step. `ticket_for(db, user)`: after the password is right, a ticket the browser holds until the second step. `add_routes(router, config)`: `/api/auth/login/second` and the admin settings. The comment says it is a TOTP code (RFC 6238) or one of ten recovery codes, and needs no mail server, so a broken mail server cannot lock out whoever fixes it.
+Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: does the account sign in with a second step. `ticket_for(db, user, with_password = false)`: after the first step was right, a ticket the browser holds until the second step, and whether that step was the password. `ask(db, admin, password, code, codes)` and `ask_app(db, admin, code)`: an admin that is signed in proves itself again, empty means right. `add_routes(router, config)`: `/api/auth/login/second` and the admin settings. The comment says it is a TOTP code (RFC 6238) or one of ten recovery codes, and needs no mail server, so a broken mail server cannot lock out whoever fixes it.
 
 ### `src/auth/accounts.cpp` — accounts and sessions in Postgres
 
@@ -140,7 +146,15 @@ Inserts the admin: `display_name` = username, `is_admin` true, plan `live`. Retu
 #### `google_user(database, google_id, email, display_name, user)`
 Finds the user linked in table `identities` (provider `google`). If found, fills `user`, returns `Done`. If not, it opens a `db::Transaction` (a part of the outer one when the caller has one open), inserts a `users` row with no password and an `identities` row, and commits. Any `DatabaseError` undoes it; a unique violation returns `EmailTaken`; other errors rethrow. Output goes through the `user` reference. Callers: `routes.cpp`, `site/pre_registrations.cpp`. Edge: a hold on the account is kept in `user.hold`, the caller decides.
 
-#### `create_session(database, user)` -> `optional<string>`
+#### `right_password(database, user_id, password)`
+Is it the password of the account, false for one without a password.
+
+#### `admin_session(database, token)`, `open_admin(database, token)`, `lock_admin(database, token)`
+Where a session stands on the admin side: `open` until `sessions.admin_until`, `ready` for 10 minutes after a sign in with the password and the second step (`admin_ready_at`). `open_admin` opens it for `kAdminHours` (8), `lock_admin` takes both away.
+
+#### `create_session(database, user, proven = false)` -> `optional<string>`
+Proven sets `admin_ready_at` of an admin, and opens the admin side of one without an email: there is no inbox to ask.
+
 Makes a random token, stores only `sha256_hex(token)` with expiry `now() + 30 days`, returns the raw token (it goes to the cookie only). The row is only made while `users.access_epoch` is still the one of the given `user`, in one statement that holds the row of the account (`FOR SHARE`). Checking a password takes a tenth of a second, and a new password can come in that time: then nothing is made and the result is empty. The players module has a function of the same name for players.
 
 #### `close_access(database, user_id, keep = {})`
@@ -159,13 +173,13 @@ Table `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name
 #### Constants
 `kTicketSize = 32` bytes; `kLifeMinutes = 10`; `kMaxTries = 5` (wrong codes before the ticket dies); `kMaxCodes = 5` (mails of one purpose an e-mail gets while a code lives); `kMaxTickets = 1000` (tickets without a mail one e-mail has at once for one purpose); `kLetters` (32 capital letters and digits, without the ones that look alike: no `0`, `1`, `I`, `O`); `kCodeLetters = 8`.
 
-#### `new_code()` (private)
+#### `new_code()`, `shown_code(code)`
 Eight letters: takes 5 random bytes (40 bits) and picks one letter of `kLetters` for every 5 bits, so every code is equally likely.
 
 #### `code_hash(purpose, email, code)` (private)
 `sha256(purpose + ":" + email + ":" + code)`. Binds the code to its e-mail and its purpose, so the same letters for another e-mail or another step hash differently.
 
-#### `letters_of(code)` (private)
+#### `letters_of(code)`
 Turns letters into capitals and keeps only those of `kLetters`, so `"K7QM 4TXP"`, small letters and a space or a dash in between all work.
 
 #### `room_for_mail(database, purpose, email)` (private)
@@ -183,8 +197,8 @@ For when someone signs up with an e-mail that already has an account. To not rev
 #### `check_code(database, purpose, ticket, code)`
 Empty ticket returns `Gone` (default). Then one UPDATE adds 1 to `attempts` where ticket hash and purpose match, not expired and `attempts < 5`, returning the e-mail. A ticket of an account also needs the `access_epoch` the account has now: after a new password or e-mail the older ones are `Gone`, also one that went to an address the account left. Doing the count in the same statement means parallel guesses each use up a try. No row: `Gone`. Then it hashes `letters_of(code)` with the purpose and that e-mail and compares it in constant time (`same_text`) with the code of every live row of the e-mail and purpose that sent a mail, without stopping at the first match: any code that waits in the inbox for this step is right, whichever of the mails the person opened. No match gives `Wrong`. A match DELETEs the row of the ticket with `RETURNING` its data, and empties the `code_hash` of the row that held the code, so it opens no other ticket either. If the delete returned nothing (a parallel request won) it is `Gone`; else `Done` with the ticket. So a code works exactly once. Note: `loops.cpp` has an unrelated private `check_code` function; do not mix them up.
 
-#### `fake_ticket()`
-Returns 32 random bytes as hex. The routes hand this out for unknown e-mails so an attacker cannot tell if an account exists. It opens nothing.
+#### `send_nothing(database, purpose, email)`
+For an e-mail that must not learn whether it has an account, or that it can't have a code now. Does the work of `send_code` without a mail: `room_for_mail`, and a row with an empty `code_hash` and `mailed = false`. Returns a ticket no code opens. A wrong code gets `Wrong` five times and then `Gone`, like with a real one.
 
 ### `src/auth/crypto.cpp` — OpenSSL helpers
 
@@ -344,29 +358,71 @@ Trades the code at `config.google_token_url` for an `id_token`. Checks `iss` is 
 
 ### `src/auth/plans.cpp` — the plan table
 
-#### Constants
-`kMegabyte = 1,000,000`, `kGigabyte = 1,000 MB`, `kMillion`.
+The plans live in the table `plans` (migration `211_plans.sql`). This file keeps a copy of all rows in memory, the deleted ones too, by price and then by id. A look takes a `shared_ptr` under a short lock, a change puts another list in its place.
 
-#### `kPlans`
-Three plans (field order as in `Plan`):
+#### `plans_of_the_build()`
+The plans in memory until the database was read, the same three the migration writes. Unit tests work with them.
 - `solo`: 1 game, 1 GB storage, 1 loop, tick 5, loop budget 50 ms, 1M runs, 50 MB file, 1 MB cache memory, 50 MB cache disk, $0, room tick 8, 5 rooms, 500 ms room budget, 1 region, 200 cents included, 1 mail account a game, no mails from an address of ours but tests.
 - `studio`: 5 games, 50 GB, 5 loops, tick 20, 200 ms, 10M runs, 1 GB file, 32 MB cache memory, 500 MB cache disk, $49, room tick 32, 100 rooms, 2000 ms room budget, 3 regions, 2000 cents, 5 mail accounts, 1000 mails a day from addresses of ours.
 - `live`: unlimited games, 500 GB, 20 loops, tick 60, 1000 ms, 100M runs, 5 GB file, 256 MB cache memory, 5 GB cache disk, $299, room tick 128, 1000 rooms, 4000 ms room budget, 10 regions, 7500 cents, no limit of mail accounts, 10000 mails a day from addresses of ours.
 
-#### `kUnlimitedPlan`
-Huge numbers that only avoid overflow: no game limit, storage 10^6 GB, 100 loops, tick 60, 1000 ms loop budget, 10^6 million runs, 50 GB file, 256 MB cache memory, 1000 GB cache disk, $0, room tick 128, 10000 rooms, 4000 ms room budget, 100 regions, 0 cents, no limit of mail accounts, 10000 mails a day from addresses of ours (a real number: they all go over one account at Amazon). Its id is `kUnlimited`.
-
-#### `unlimited_for_everyone`
-A global `std::atomic<bool>`, default false.
+#### `unlimited_plan()`
+Huge numbers that only avoid overflow: no game limit, storage 10^6 GB, 100 loops, tick 60, 1000 ms loop budget, 10^6 million runs, 50 GB file, 256 MB cache memory, 1000 GB cache disk, $0, room tick 128, 10000 rooms, 4000 ms room budget, 100 regions, 0 cents, no limit of mail accounts, 10000 mails a day from addresses of ours (a real number: they all go over one account at Amazon).
 
 #### `find_plan(id)`
-If the global flag is set or the id is `"unlimited"`, returns the unlimited plan (a node hears `unlimited` as the plan of the account). Else finds by id, or `nullopt` for an unknown id. Many callers (billing, games, cache, loops, homes, game_mail).
+The limits an account has with this plan. While everyone is unlimited, and for the id `"unlimited"`, that is the unlimited plan (a node hears `unlimited` as the plan of the account). Else the row, also one of a deleted plan, or `nullopt` for an unknown id.
 
-#### `choosable_plan(id)`
-True for `solo`/`studio`/`live` only (so `unlimited` can only come from the server admin). Callers: billing, games routes, plan requests.
+#### `plan_or_free(id)`
+The same for a place that needs limits in any case. An id nobody knows gives the limits of solo and one line in the log, never undefined behavior.
+
+#### `plan_row(id)`, `all_plans()`, `living_plans()`, `sold_plans()`
+The table as it is, also while everyone is unlimited: for prices, names and what the admin does. All rows, those that aren't deleted, and those an account can take by itself (solo is always one).
+
+#### `plan_label(id)`
+The name in mails and on invoices. An unknown id stays as it is, no name is made out of an id.
+
+#### `plan_rank(id)`
+Price, then id, to tell which of two plans is the better one. An id that is no row is below every plan.
+
+#### `choosable_plan(id)`, `sellable_plan(id)`, `paid_plan(id)`, `part_of_the_build(id)`
+May the admin give it (every plan that isn't deleted); may an account take it by itself or ask for it (solo and what is sold); does it cost something; is it one of the three every server has.
+
+#### `plan_json(plan)`, `plans_json(plans)`, `budgets_json(plan)`
+A plan as every page and every server reads it: `{id, name, note: {en, tr}, cents, featured, sold, limits: {...}}`, null for no limit. The budgets `{loopMs, roomMs}` go apart, only the admin and other servers read them.
+
+#### `check_limits(limits, budgets, plan)`
+Reads that JSON into a plan and gives the name of the first field that is missing or out of its range, empty when all are fine. The one place that knows what a plan may give: it checks what the admin types and what a server hears from the main. The credit and the plugin runs are never below those of solo, files and the cache on disk are never larger than the cloud saves. The table has the same ranges as CHECKs, only the credit and the runs begin at 0 there.
+
+#### `read_plans(database, hold)`, `load_plans(database)`, `set_plans(plans)`
+`read_plans` gives the table as it stands in the database. With `hold` its rows stay held until the transaction of the caller ends: nobody changes a plan or gives one meanwhile. `load_plans` puts it into memory: at the start right after the migrations, and after each change. One at a time, so a look from before a change never replaces the one from after it. `set_plans` does the last part, tests without a database call it.
 
 #### `set_everyone_unlimited(bool)` / `everyone_unlimited()`
 Set and read the flag. The setter is called from `site/site.cpp` when settings load/change.
+
+### `src/auth/plan_store.cpp` — changes of the plan table
+
+Each change is a transaction of its own that waits in line (`db::line_up` "plans"), holds the row of its plan, and reads the plans into memory again. Inside the transaction of a caller it leaves the last step to the caller: `load_plans` after the commit, or memory would show what may be undone. Each gives nothing when it is done, or a `Refusal` with the status, the word and what belongs to it.
+
+#### `create(database, plan)`
+A new plan. `invalid_id`, `id_taken` (also the id of a deleted plan), `invalid_name`, `name_taken` (in any case, among living ones), `invalid_note`, `invalid_cents` (1 to 10,000 dollars), `invalid_limits` with `field`, `too_many_plans` (8).
+
+#### `change(database, id, name, note_en, note_tr, featured)`
+The words and the mark of the site, always possible. The name of solo is fixed. Putting one forward takes the mark from the one that had it.
+
+#### `change_limits(database, plan)`
+Limits and price, only while nobody ever had the plan (`ever_used`), else 409 `plan_used`: the bill reads them for months that are over, and a lower number stops loops nobody starts again.
+
+#### `stop`, `sell`, `remove`
+A stopped plan is sold to nobody, who has it keeps it, and the admin can still give it. Only a stopped plan is deleted: 409 `plan_in_use` with everything of `use_of`, or `plan_sold_lately` with the time from which on it can go, 24 hours after its last sale when it had a price of Paddle. The row stays for the bills and its id is never used again.
+
+#### `use_of(database, id, environment)`, `ever_used(database, id)`
+Who has a plan or will: accounts with up to five names, subscriptions that aren't canceled (production always, the sandbox only while it runs), gifts that run or begin, gifts of jams that wait, open requests. The second one looks at the whole past.
+
+#### `hold(database, id)`
+Takes the row `FOR SHARE`. Whoever gives a plan does it first in its transaction (`give_plan`, `change_plan`, a request, a gift for a jam, a subscription that comes in), so a delete at the same moment sees what they gave, or they find no plan any more.
+
+#### `definition(id)`, `learn(database, told)`
+What the main sends along with an account whose plan isn't one of the build, and what a node keeps of it. Numbers out of their range are refused, the plans of the build stay what they are, and the same definition again writes nothing.
 
 ## Settings, constants and limits
 
@@ -401,7 +457,7 @@ Set and read the flag. The setter is called from `site/site.cpp` when settings l
 - `check_code` takes the try before comparing. Do not move the count after the compare.
 - A code is used by DELETE...RETURNING. Keep it that way so two requests cannot both succeed. The row that held the code loses its hash in the same call.
 - A code belongs to its e-mail and purpose, not to one ticket. A ticket that sent no mail is still a valid ticket.
-- Anything that says "no account" for an unknown e-mail must go through `fake_ticket`, `send_taken` and `waste_password_check` to keep answers and timing equal.
+- Anything that says "no account" for an unknown e-mail must go through `send_nothing`, `send_taken` and `waste_password_check` to keep answers and timing equal.
 - `hash_password` and `verify_password` can throw `http::Busy`. Call them on blocking routes and let the HTTP layer answer.
 - Pass the game id for player passwords, and nothing for panel/admin, or you use the wrong pool.
 - `verify_login` expects a normalized e-mail (lowercase); it does not normalize.
@@ -410,12 +466,12 @@ Set and read the flag. The setter is called from `site/site.cpp` when settings l
 - Deploy keys do not work on nodes.
 - Google profile: unverified e-mails are refused; an e-mail that already has a password account returns `EmailTaken`.
 - When mail is off, codes are printed in the log (`std::cerr`).
-- `find_plan` returns unlimited for everything when the flag is set, even unknown ids.
+- `find_plan` returns unlimited for everything when the flag is set, even unknown ids. For a price, a name or a list ask `plan_row` and its neighbours.
 
 ## How to change it
 
 1. **Add a new code purpose** (for example "delete account"): add `inline constexpr const char *kX` in `codes.hpp` namespace `codes`; add a mail template in the mail module (outside this chunk); add a branch in `template_of` in `codes.cpp`; call `send_code` and `check_code` with it in `routes.cpp`.
 2. **Let deploy keys call a new route**: add `{"METHOD", "/path", "scope"}` to `kRoutes` in `deploy_keys.cpp` and raise the array size in `std::array<Route, 26>`. Make sure the route finds its game through `network::homes::request_game`.
 3. **Add a new deploy key scope**: add it to `kScopes` (and bump the array size) in `deploy_keys.cpp`, use it in `kRoutes`, and update the panel UI (outside this chunk).
-4. **Change a plan limit or add a plan**: edit `kPlans` in `plans.cpp` (and `std::array<Plan, N>`); add a field to `struct Plan` in `plans.hpp` and fill it in all three rows and `kUnlimitedPlan`. `choosable_plan` picks the new plan up automatically; billing may need a price (unclear: see billing module).
+4. **Add a limit to the plans**: a new migration with a column that has a default for the rows there are, a field in `struct Plan`, in both plan functions at the top of `plans.cpp`, in `plan_json` or `budgets_json`, in `check_limits` with its range, in `load_plans` and in `write()` of `plan_store.cpp`. A plan itself needs no code, the admin makes it.
 5. **Make password hashing stronger**: change `kMemoryKib`/`kIterations` in `crypto.cpp`. Old hashes still verify.

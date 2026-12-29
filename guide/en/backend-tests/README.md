@@ -4,7 +4,7 @@
 
 `Ansekai/backend/tests` is the test folder of the backend. The backend is the server program called `ansekai` (the game backend: accounts, games, rooms, files, billing and more). This folder holds three kinds of tests. Each kind answers a different question.
 
-1. **Unit tests** (C++, 17 programs next to `CMakeLists.txt`). A unit test calls one function or class and checks the result. There is no server, no database, no network. Example: `passwords_verify()` in `auth_test.cpp` hashes a password and checks that the right password verifies and a wrong one does not.
+1. **Unit tests** (C++, 21 programs next to `CMakeLists.txt`). A unit test calls one function or class and checks the result. There is no server, no database, no network. Example: `passwords_verify()` in `auth_test.cpp` hashes a password and checks that the right password verifies and a wrong one does not.
 2. **End-to-end tests, "e2e"** (Python, in `e2e/`). The runner `e2e/__main__.py` starts the real `ansekai` binary against a real PostgreSQL database (and a ScyllaDB container for network usage), starts fake outside services (fake Google, fake Paddle, fake itch.io, fake mail server, fake Amazon SES, fake Discord/Telegram, fake GitHub/stores/AWS), and then talks to the server over HTTP, WebSocket, TCP, UDP and QUIC like a real client. Small Node scripts (`*.mjs`) play the Web SDK. If one check fails, the run prints `FAILED in <test>: <name>` and exits with code 1.
 3. **Fuzzers** (C++ with libFuzzer, in `fuzz/`). A fuzzer feeds random bytes to a parser, to the reader of pictures or to the Luau sandbox and checks that nothing crashes, leaks or breaks a rule. They build only with clang and `ANSEKAI_FUZZ=ON`.
 
@@ -28,7 +28,7 @@ Nothing in the product calls this folder. It only calls the product.
 
 ```
 developer / CI                       (who calls the tests)
-  |  ctest                           -> 17 unit programs + the "e2e" test
+  |  ctest                           -> 21 unit programs + the "e2e" test
   |  python3 tests/e2e <binary>      -> the e2e runner (CI does this one directly)
   |  .github/scripts/backend-ci.sh   -> modes e2e, tsan, asan, fuzz
   v
@@ -52,7 +52,10 @@ Each row links to the part file that explains every function of that file. The p
 |---|---|---|
 | `CMakeLists.txt` | registers the unit tests and the e2e test with CTest | [part 1](part-1.md#ansekaibackendtestscmakeliststxt--registers-the-unit-tests-and-the-e2e-test-with-ctest) |
 | `auth_test.cpp` | unit tests for passwords, tokens, emails, cookies and the env file | [part 1](part-1.md#ansekaibackendtestsauth_testcpp--unit-tests-for-passwords-tokens-emails-cookies-and-the-env-file) |
+| `plans_test.cpp` | unit tests for the plans in memory: order, names, ranges of the limits | [part 1](part-1.md#ansekaibackendtestsplans_testcpp-and-plan_store_testcpp--tests-of-the-plans) |
+| `plan_store_test.cpp` | the changes of the plan table on a real database, `e2e/plans.py` runs it | [part 1](part-1.md#ansekaibackendtestsplans_testcpp-and-plan_store_testcpp--tests-of-the-plans) |
 | `billing_test.cpp` | unit tests for the money rules of billing | [part 1](part-1.md#ansekaibackendtestsbilling_testcpp--unit-tests-for-the-money-rules-of-billing) |
+| `prices_test.cpp` | unit tests for the prices of the plans: the book, whose a code is, the list of the env file | [part 1](part-1.md#ansekaibackendtestsprices_testcpp--unit-tests-of-the-prices-of-the-plans) |
 | `e2e/__main__.py` | the e2e runner: plan, name picking, environment, server start and stop | [part 1](part-1.md#ansekaibackendtestse2e__main__py--the-e2e-runner-plan-name-picking-environment-server-start-and-stop) |
 | `e2e/accounts.py` | e2e tests of panel accounts: sign up, mails, codes, CORS, SQL injection, Google, ordering, profile | [part 1](part-1.md#ansekaibackendtestse2eaccountspy--e2e-tests-of-panel-accounts-sign-up-mails-codes-cors-sql-injection-google-ordering-profile) |
 | `e2e/alerts.py` | e2e tests of /api/health, alert channels (Discord, Telegram, email), the node watchdog and Telegram linking | [part 1](part-1.md#ansekaibackendtestse2ealertspy--e2e-tests-of-apihealth-alert-channels-discord-telegram-email-the-node-watchdog-and-telegram-linking) |
@@ -70,6 +73,7 @@ Each row links to the part file that explains every function of that file. The p
 | `e2e/amazon.py` | an Amazon SES of the tests, with tenants and the queue | [part 2](part-2.md#ansekaibackendtestse2eamazonpy-an-amazon-ses-of-the-tests) |
 | `e2e/games.py` | games, modules, players, SDK access | [part 2](part-2.md#ansekaibackendtestse2egamespy--games-modules-players-sdk-access) |
 | `e2e/jams.py` | game jams: codes, places, limits and their end, sign up with a code, gifts, nodes | [part 7](part-7.md#ansekaibackendtestse2ejamspy--game-jams) |
+| `e2e/plans.py` | plans of the admin: the page Plans, codes of Paddle, checkouts, the import, their limits on the main and on nodes, everyone unlimited | [part 7](part-7.md#ansekaibackendtestse2eplanspy--plans-of-the-admin) |
 | `e2e/kumi.mjs` | Node bridge to the panel's Kumi compiler | [part 2](part-2.md#ansekaibackendtestse2ekumimjs--node-bridge-to-the-panels-kumi-compiler) |
 | `e2e/kumi.py` | Kumi graphs saved, published and run | [part 2](part-2.md#ansekaibackendtestse2ekumipy--kumi-graphs-saved-published-and-run) |
 | `e2e/latency.py` | rooms on far nodes with a slow network, and node failures | [part 3](part-3.md#ansekaibackendtestse2elatencypy--rooms-on-far-nodes-with-a-slow-network-and-node-failures) |
@@ -89,6 +93,7 @@ Each row links to the part file that explains every function of that file. The p
 | `e2e/sdk_fps.mjs` | two players play the FPS example | [part 5](part-5.md#ansekaibackendtestse2esdk_fpsmjs--two-players-play-the-fps-example) |
 | `e2e/sdk_room.mjs` | the Web SDK inside a room, prints what it saw | [part 5](part-5.md#ansekaibackendtestse2esdk_roommjs--the-web-sdk-inside-a-room-prints-what-it-saw) |
 | `e2e/sdk_sync.mjs` | synced objects of the Web SDK | [part 5](part-5.md#ansekaibackendtestse2esdk_syncmjs--synced-objects-of-the-web-sdk) |
+| `e2e/admin_gate.py` | the gate of the admin side: opening it, the codes of critical actions, the table, every kind of mail | [part 5](part-5.md#ansekaibackendtestse2eadmin_gatepy--the-gate-of-the-admin-side) |
 | `e2e/security.py` | second factor, rate limits and slow-client defences | [part 5](part-5.md#ansekaibackendtestse2esecuritypy--second-factor-rate-limits-and-slow-client-defences) |
 | `e2e/server_code.py` | tests for plugins, loops, physics, hostile code, plugin settings, deploy keys and the CLI | [part 6](part-6.md#ansekaibackendtestse2eserver_codepy--tests-for-plugins-loops-physics-hostile-code-plugin-settings-deploy-keys-and-the-cli) |
 | `e2e/storage.py` | tests for files (storage module) and cache | [part 6](part-6.md#ansekaibackendtestse2estoragepy--tests-for-files-storage-module-and-cache) |
@@ -113,6 +118,7 @@ Each row links to the part file that explains every function of that file. The p
 | `cache_test.cpp` | what goes when the cache gets smaller | [part 8](part-8.md#ansekaibackendtestscache_testcpp--what-goes-when-the-cache-gets-smaller) |
 | `code_test.cpp` | code, bodies and steps that end in time | [part 8](part-8.md#ansekaibackendtestscode_testcpp--code-bodies-and-steps-that-end-in-time) |
 | `crashes_test.cpp` | code the server died with | [part 8](part-8.md#ansekaibackendtestscrashes_testcpp--code-the-server-died-with) |
+| `critical_test.cpp` | unit tests for the table of critical admin actions: a route nobody decided about, and texts of a request in quotes | [`site`, how it is tested](../../../backend/src/site/ARCHITECTURE.md) |
 | `docs_search_test.cpp` | the search over the docs | [part 8](part-8.md#ansekaibackendtestsdocs_search_testcpp-the-search-over-the-docs) |
 | `game_mail_test.cpp` | what may go into a mail of a game and where a connection may go | [part 8](part-8.md#ansekaibackendtestsgame_mail_testcpp-what-may-go-into-a-mail-and-where-it-may-go) |
 | `http_test.cpp` | HTTP parser, router and response head | [part 8](part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-and-response-head) |

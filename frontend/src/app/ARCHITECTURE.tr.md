@@ -8,7 +8,7 @@ Kapsam: `Ansekai/frontend/src/app` içindeki `page.tsx`, `layout.tsx`, `robots.t
 - `page.tsx` açılış sayfasıdır. `LandingPage` -> `Suspense` -> `SiteLanding` -> `StructuredData` + `Landing`. `generateMetadata` `<head>` kısmını doldurur.
 - `robots.ts` `/robots.txt` isteğine cevap verir.
 - `not-found.tsx` ve `error.tsx` ikisi de `LostPage` (`components/site/lost-page`) çizer, içine bir "çıkış yolları" listesi verir.
-- Kullandıkları yardımcılar: `getSite`, `siteOrigin` (`src/lib/site.ts`), `landingContent` (`src/lib/landing.ts`), `publicOffers`, `listed`, `monthlyPrice` (`src/lib/listing.ts`), `heroScenes`, `heroStyle`, `heroPick` (`src/lib/hero.ts`), `plans`, `crew`, `pictureAlt` (`src/lib/site-data`).
+- Kullandıkları yardımcılar: `getSite`, `siteOrigin` (`src/lib/site.ts`), `landingContent` (`src/lib/landing.ts`), `publicOffers`, `listed`, `monthlyPrice`, `plansOnShow` (`src/lib/listing.ts`), `cardsOf` (`src/lib/plan-cards.ts`), `heroScenes`, `heroStyle`, `heroPick` (`src/lib/hero.ts`), `crew`, `pictureAlt` (`src/lib/site-data`).
 
 ## Ana veri akışları
 
@@ -99,7 +99,7 @@ Bu kodda yok. Server component'ler async fonksiyonlardır, `Promise.all` ile par
 
 ## Nasıl test edilir
 
-Bu modülü kapsayan test dosyası yok (`frontend` içindeki tek testler Kumi ile ilgili `src/lib/kumi/layout.test.ts`, `import.test.ts`, `compile.test.ts`). (belirsiz: başka yerde çalışan bir tarayıcı e2e testi.)
+Bu modülü kapsayan test dosyası yok (`npm test`, `src/lib` testlerini, onlarla birlikte admin tarafında yardımcısının dışından geçen istekleri arayan bir bakışı, ve Kumi testlerini çalıştırır). (belirsiz: başka yerde çalışan bir tarayıcı e2e testi.)
 
 ## Nasıl eklenir / değiştirilir
 
@@ -109,5 +109,5 @@ Bu modülü kapsayan test dosyası yok (`frontend` içindeki tek testler Kumi il
 - Resimlerin yer tutucusu: `globals.css` ve `layout.tsx` içindeki `pictures` betiği.
 - Bot kuralları: `robots.ts` içindeki `disallow` listesini düzenle.
 - Yazı tipi veya telefon çubuğu rengi: `layout.tsx` içindeki `display`, `body`, `viewport`.
-- Arama fiyatlarına yeni plan: kimliğini `StructuredData` içindeki `sellable` listesine ekle (`PlanId` olmalı).
+- Planlar ve fiyatları; sayfada, arama motorlarının verisinde ve `llms.txt`'te: üçü de `cardsOf(plansOnShow(...))` kartlarını gösterir, yani yöneticinin sattığı bir plan hepsindedir. Kart yoksa bölüm, `offers` ve `llms.txt`'in o kısmı da yoktur.
 - "Listed" kuralını değiştirmek: `generateMetadata`, `robots` ve `listed` üçünü birlikte değiştir.

@@ -40,10 +40,10 @@ The language of a page: `site-fetch.ts` reads the site settings and uses `isLang
 
 ### `Ansekai/frontend/src/lib/auth.ts` — types of backend answers and the server-side fetchers
 
-The first line is `import "server-only"`, so Next.js refuses to bundle this file into browser code. It imports `cookies` and `headers` from `next/headers`, `redirect` from `next/navigation`, the type `Billing` from `billing.ts`, `backendHeaders` and `backendUrl` from `site-fetch.ts`, and the type `PlanId` from `site-data.ts`.
+The first line is `import "server-only"`, so Next.js refuses to bundle this file into browser code. It imports `cookies` and `headers` from `next/headers`, `redirect` from `next/navigation`, the type `Billing` from `billing.ts`, `backendHeaders` and `backendUrl` from `site-fetch.ts`, and the type `OwnPlan` from `plans.ts`.
 
 #### `type User`
-The logged-in account as `/api/auth/me` returns it. Fields: `id`, `email`, `displayName`, `avatar` (address of the picture, or null), `plan` (a `PlanId`, or `"unlimited"` when the admin lifted every limit for everyone), `gameLimit` (null means no limit), `isAdmin`, `adminPath` (only the admin gets it; the admin page lives on a hidden path), `lockedGames` (games over the plan's game limit, stopped), `lockedByPayment` (the last subscription ended because a payment failed, not because of a cancel), `paymentFailed` (Paddle could not take a payment; Paddle is the payment company), `hold` (null, or `{status: "suspended" | "banned", until}`; `until` null means for good), `hasPassword` (only `/api/auth/me` tells it; an account that signs in with Google alone has none).
+The logged-in account as `/api/auth/me` returns it. Fields: `id`, `email`, `displayName`, `avatar` (address of the picture, or null), `plan` (the id, or `"unlimited"` when the admin lifted every limit for everyone), `planInfo` (an `OwnPlan`: name, price a month, whether a dearer one is sold, and its limits, also for a plan nobody can buy any more; read it with `ownPlan` of `plans.ts`), `gameLimit` (null means no limit), `isAdmin`, `adminPath` (only the admin gets it; the admin page lives on a hidden path), `lockedGames` (games over the plan's game limit, stopped), `lockedByPayment` (the last subscription ended because a payment failed, not because of a cancel), `paymentFailed` (Paddle could not take a payment; Paddle is the payment company), `hold` (null, or `{status: "suspended" | "banned", until}`; `until` null means for good), `hasPassword` (only `/api/auth/me` tells it; an account that signs in with Google alone has none).
 
 #### `type Game`
 One row of the games list: `id`, `name`, `locked` (optional; over the game limit, so stopped and its settings cannot change), `createdAt`, `region` (picked once; the game stays on a server of that region), `down` (the server that holds the game stopped answering), `pending` (its server did not take the game yet; the main keeps trying for a while).
@@ -106,16 +106,16 @@ For the `/connect` consent page. Returns null without calling the backend if the
 
 ### `Ansekai/frontend/src/lib/billing.ts` — money and subscription types and text helpers
 
-Imports the type `PlanId` and the value `plans` (the plan list with names and price strings like `"$12"`) from `site-data.ts`. Pure functions, no network. Usable on server and in the browser.
+Imports `freePlan` and the type `Plan` from `plans.ts`. Pure functions, no network. Usable on server and in the browser.
 
 #### `type Interval`
 `"month" | "year"`.
 
 #### `type Subscription`
-A Paddle subscription as the backend keeps it: `id`, `status` (`"active" | "trialing" | "past_due"`), `plan`, `interval`, `periodEndsAt`, `cancelAt` (a cancel that waits for the end of the period), `paidPlan` and `paidUntil` (a dearer plan that was paid for until `paidUntil` after a move to a cheaper plan; both can be null).
+A Paddle subscription as the backend keeps it: `id`, `status` (`"active" | "trialing" | "past_due"`), `plan`, `planName`, `interval`, `cents` and `currency` (what it really costs, which can be another price than the one the plan is sold for now; missing until Paddle was asked), `periodEndsAt`, `cancelAt` (a cancel that waits for the end of the period), `paidPlan`, `paidPlanName` and `paidUntil` (a dearer plan that was paid for until `paidUntil` after a move to a cheaper plan; both can be null).
 
-#### `type Offer` and `type Offers`
-`Offer` = what Paddle sells a plan for now: `cents`, `currency`, and an optional `trial` (`{interval: "day"|"week"|"month"|"year", frequency}`). The backend reads it from Paddle so the site never shows a price different from the checkout. `Offers` = a partial map plan -> interval -> `Offer`.
+#### `type Offer`, `type Offers` and `type Intervals`
+`Offer` = what Paddle sells a plan for now: `cents`, `currency`, and an optional `trial` (`{interval: "day"|"week"|"month"|"year", frequency}`). The backend reads it from Paddle so the site never shows a price different from the checkout. `Offers` = a partial map plan -> interval -> `Offer`. `Intervals` = a partial map plan -> the intervals it can be bought for; a plan without a code of Paddle has none.
 
 #### `type UsageCharge`
 Use above the plan's credit, charged every week and before a cancel. Fields: `at`, `cents`, `status` (`"charged" | "waiting" | "failed" | "uncollectible" | "unsure"`), `reason` (`"week" | "cancel" | "end"`), `months` (how much of it belongs to each month), `refundedCents` (refunds and chargebacks in Paddle), `fromBalance` (paid from the balance, not the card).
@@ -138,20 +138,20 @@ A union. `{ enabled: false, note? }` — payments off; `note` is the admin's tex
 #### `type Balance`
 Money paid ahead (Solo plan games spend it on regions above their plan). `cents` (under zero once use went past it), `stopRegionsCents` (regions above the free ones take no new rooms once it is down to this), `stopGameCents` (the game takes nothing new at this level; what runs ends with the rest), `amounts` (preset amounts), `minCents` and `maxCents` (any amount between can be typed), `topups` (`{at, cents, refundedCents}`), `gifts` (`{at, cents}`, given by the admin and paid by nobody).
 
-#### `monthsInYear`
-Constant `10`. A year costs ten months (two come free).
+#### `monthsInYear` (private)
+Constant `10`. A year costs ten months (two come free). Only a guess for the time without a price of Paddle.
 
-#### `dollarsOf(plan, interval = "month")`
-Reads the plan's `price` string from `plans`, strips everything except digits and dots, and converts to a number (0 when the plan is unknown or the text has no number). For `"year"` multiplies by `monthsInYear`. Example: price `"$12"` gives 12 per month and 120 per year. Used by the checkout form and the apply page.
+#### `buyable(plan, interval, intervals)`, `shownInterval(plan, wanted, intervals)`
+Whether a plan can be bought for an interval: the free one always, and every one while `intervals` is null (payments are off, the list prices are all there is). `shownInterval` is the interval a card shows: a plan that isn't sold for a year keeps its month, and one that isn't sold at all, like a stopped plan somebody still has, has the price a month. `billing.test.ts` tests it.
 
 #### `money(amount, currency = "USD")`
 Formats with `Intl.NumberFormat("en-US", {style: "currency"})`. Whole numbers show no decimals, others show two (`minimumFractionDigits: amount % 1 === 0 ? 0 : 2`). Example: `money(12)` = `"$12"`, `money(12.5)` = `"$12.50"`.
 
 #### `priceText(plan, interval, offers?)`
-If Paddle's `offers[plan][interval]` exists, formats its cents and currency. Otherwise falls back to `"$" + dollarsOf(plan, interval)` with thousands separators. Used by the plan picker, subscription card and checkout form.
+If Paddle's `offers[plan][interval]` exists, formats its cents and currency. Otherwise the price of the plan (`plan.cents`), a year as ten months. `plan` is a plan with its `id` and `cents`. Used by the cards of the landing, the plan picker and the checkout form.
 
 #### `twelveMonthsText(plan, offers?)`
-What a year would cost month by month (12 times the monthly price), shown struck through beside the yearly price. Uses the Paddle monthly offer if known, else `dollarsOf(plan, "month") * 12`.
+What a year would cost month by month (12 times the monthly price), shown struck through beside the yearly price. Uses the Paddle monthly offer if known, else twelve times `plan.cents`.
 
 #### `trialText(trial)`
 Returns `""` for no trial, else `for <frequency> <interval>` with an `s` added unless frequency is 1. Examples: `for 14 days`, `for 1 month`. English only.
@@ -161,9 +161,6 @@ Returns `""` for no trial, else `for <frequency> <interval>` with an `s` added u
 
 #### `dayText(iso)`
 Formats an ISO date as `12 December 2026` using `en-GB` and time zone UTC. Returns `""` for null. Used by the subscription card and balance view.
-
-#### `planName(plan)`
-The display name of a plan from `plans`, or `""` if null, undefined or unknown.
 
 ### `Ansekai/frontend/src/lib/color.ts`: colors, and how well they can be read
 
@@ -322,7 +319,7 @@ Returns the first app whose `match` tests true on the name, or null. Used by `co
 
 | Name | Value | Meaning |
 |---|---|---|
-| `monthsInYear` (billing.ts) | 10 | A year is priced as ten months. |
+| `monthsInYear` (billing.ts) | 10 | A year is priced as ten months while Paddle has no price for it. |
 | `centsOf` upper limit | 100000 dollars | Bigger typed amounts give null. |
 | `pausedNote` | "Online purchases are paused..." | Default checkout text when payments are off. |
 | `contrast` (color.ts) | 1 to 21 | Not to read at all, up to black on white. |
@@ -345,9 +342,8 @@ Returns the first app whose `match` tests true on the name, or null. Used by `co
 - The fetchers behave differently on failure. `getCurrentUser`, `getBilling`, `getPlanRequest` swallow every error and give a safe default. `getGames` and `getGame` throw on non-OK. `getRegions` returns an empty value on non-OK but throws on a network error. `getOAuthRequest` returns null on non-OK but throws on a network error. A failing backend can therefore look like "logged out" or "payments off".
 - `getGame` calls `redirect()` on 503. It throws internally, so do not wrap it in a `try/catch` that swallows the error.
 - `getBilling` returning `{enabled: false}` on an error means a temporary backend problem shows the "payments are paused" text.
-- `Billing` is a union: check `billing.enabled` first. `offers` can be null even when enabled (Paddle unreachable); the helpers (`priceText`, `twelveMonthsText`) then use the site price from `plans`.
-- Prices shown by the site must match the checkout. Prefer `priceText` with the live `offers` instead of `dollarsOf`.
-- `dollarsOf` reads the price from a display string in `site-data.ts`. If someone changes the price text format (for example to "12 USD"), strip rules still read digits and dots only, but a string like "$1.2k" would break it.
+- `Billing` is a union: check `billing.enabled` first. `offers` can be null even when enabled (Paddle unreachable); the helpers (`priceText`, `twelveMonthsText`) then use the price of the plan.
+- Prices shown by the site must match the checkout: use `priceText` with the live `offers`. What a subscription costs is in the subscription itself (`cents`), never in what the plan is sold for now.
 - `color.ts` expects a checked color. `contrast` and `lettersOn` give nonsense for a text like `red`, ask `isHex` first when a person typed it.
 - `contrast` and `lettersOn` are also on the server (`contrast` and `letters_on` in `filling.cpp`). Change both sides.
 - `i18n.ts`: `turkish` is typed `Dictionary`, so adding a key to `english` without adding it to `turkish` (or the reverse) is a compile error. That is on purpose.

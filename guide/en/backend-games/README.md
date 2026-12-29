@@ -20,7 +20,7 @@ Panel (browser, the owner)
  games/routes.cpp  ---->  games/modules.cpp  ---->  PostgreSQL (games, game_modules, ...)
       |                        |
       |                        +--> players:: (token and guest settings)
-      +--> games/games.cpp ----+--> auth::find_plan, usage::account_totals
+      +--> games/games.cpp ----+--> auth::plan_or_free, usage::account_totals
       +--> games/limit.cpp ----+--> loops::stop_game, players::follow_hold
       +--> homes:: (network/homes: place, open_remote, stop_remote, push_user)
       +--> billing::, mail::, cache::drop_game, limits::parse_policy

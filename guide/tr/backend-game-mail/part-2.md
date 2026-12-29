@@ -286,7 +286,7 @@ Bir hesap için şimdi gidebilecek mailler.
 5. İş şeridine gider. Arada veritabanı gittiyse mailler sonraki turda geri verilir.
 
 #### `places_of_plans()` (özel)
-Her planın bir oyunun kaç hesabının göndermesine izin verdiği, SQL olarak.
+Her planın bir oyunun kaç hesabının göndermesine izin verdiği, SQL olarak: silinenler dahil tablodaki bütün planlar ve sınırsız plan üzerinde bir `CASE`. İd'ler metnin içinde durur, veritabanı küçük harf, rakam ve çizgi dışında işareti olan bir id almaz.
 
 #### `look_for_mails(sender, database, tests_only)` (özel)
 Bekleyen maili olan hesaplar. Şimdi gönderemeyeni sorgu dışarıda bırakır, böylece duran hesaplar diğerlerini gizlemez. Kodlar kodun maillerinden önce, sonra en uzun süre önce sıra gelen. Denemelerde arama maillerden başlar: dinlenen ya da denenmemiş bir hesap da bir deneme gönderir.
@@ -406,6 +406,6 @@ Bunlar [backend-migrations, bölüm 2](../backend-migrations/part-2.md) içinde 
 
 **Kodun bir mailini reddetmek için yeni bir sebep.** `place` içine INSERT'ten önce, cümlesini de `log_line`'a ekleyin. Kelimeyi oyunların kodu görür, bu yüzden belgelere de ekleyin.
 
-**Bir plan için başka bir hesap sayısı.** `auth/plans.cpp` içindeki `mail_accounts`. `places_of_plans` onu her turda okur.
+**Bir plan için başka bir hesap sayısı.** Planın `mail_accounts` değeri, admin plan yapılırken verir. `places_of_plans` onu her turda okur.
 
 **Sayfanın yeni bir route'u.** `caller_of` ya da `designer_of` ve bir kural kullanın. Maillerin gittiği yeri değiştiriyorsa yolunu `tell_owner`'a ekleyin.

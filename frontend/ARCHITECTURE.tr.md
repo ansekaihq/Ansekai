@@ -54,7 +54,7 @@ Tek node süreci, tek olay döngüsü. Kilit yok, worker yok. En üstteki `await
 - Güvendiği: soket adresi; `X-Forwarded-For` yalnızca `ANSEKAI_TRUST_PROXY=true`, soket loopback ise ve o zaman yalnızca son eleman.
 - Denetlediği: gelen `x-ansekai-client` ve `x-ansekai-frontend` her zaman ezilir. Backend bunları yalnızca doğru sır ve yerel soketle kabul eder (`backend/src/http/server.cpp`).
 - Her yoldaki başlıklar: `X-Frame-Options: DENY` ve `frame-ancestors 'none'`, `base-uri 'self'`, `object-src 'none'` içeren bir Content-Security-Policy.
-- Admin tarafı: `proxy.ts` içinde `adminState` ile kapılı; `[admin]/plan-requests/page.tsx` gibi sayfalar da kendileri `adminState` çağırır.
+- Admin tarafı: `proxy.ts` içinde `adminState` ile kapılı; her sayfa yeniden sorar (`src/app/[admin]/admin-page.tsx`). Kilitli bir oturum proxy'den geçer ve yalnız kilit ekranını alır.
 - Servis `ansekai-web` kullanıcısıyla, `ProtectSystem=strict` ile çalışır; `/etc/ansekai` gizlidir (env dosyası hariç).
 - API, OAuth ve MCP proxy ile kapılanmaz; backend kapılar.
 
@@ -64,7 +64,7 @@ Gezinme başına bir backend çağrısı (`/api/site`), admin yollarında ve bir
 
 ## Testler
 
-Bu dört dosyayı doğrudan kapsayan test dosyası yok. `npm test` yalnızca `src/lib/kumi/compile.test.ts`, `import.test.ts`, `layout.test.ts` çalıştırır. Asıl denetim, deploy değişikliğinden sonra `deploy/test/run.sh`.
+Bu dört dosyayı doğrudan kapsayan test dosyası yok. `npm test` yalnızca `src/lib` testlerini (planların metinleri, bir kartın gösterdiği aralık, uygulamanın kodları ve admin tarafının yardımcısının dışından istek göndermediği) ve `src/lib/kumi` testlerini çalıştırır. Asıl denetim, deploy değişikliğinden sonra `deploy/test/run.sh`.
 
 ## Nasıl eklenir veya değiştirilir
 

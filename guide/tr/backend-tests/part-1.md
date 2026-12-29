@@ -1,11 +1,11 @@
-# backend-tests — bölüm 1: CMake bağlantıları, iki C++ birim testi, e2e çalıştırıcı, hesaplar, uyarılar, faturalama ve link istemcileri
+# backend-tests — bölüm 1: CMake bağlantıları, hesapların, planların, fiyatların ve faturalamanın C++ birim testleri, e2e çalıştırıcı, hesaplar, uyarılar, faturalama ve link istemcileri
 
 ## Bu bölüm ne anlatır
 
-Ansekai oyun backend'idir (sunucu programı, adı `ansekai`). Tsunagi onun io_uring tabanlı ağ motorudur, Kura nesne deposudur, Kumi görsel/Luau betik sistemidir. "main" bir sunucu filosunun (fleet) ilk sunucusudur, "node" main'e katılan diğer her sunucudur, "module" bir oyunun açılıp kapatılabilen özelliğidir (örneğin `auth` modülü), "link" ise "Self protokolü" ile konuşan bir oyun istemcisi bağlantısıdır (Self protokolü, Ansekai'nin TCP ve UDP üzerinde kullandığı mühürlü paket biçimidir). Bu bölüm, test klasörü `Ansekai/backend/tests` içindeki ilk sekiz dosyayı kapsar:
+Ansekai oyun backend'idir (sunucu programı, adı `ansekai`). Tsunagi onun io_uring tabanlı ağ motorudur, Kura nesne deposudur, Kumi görsel/Luau betik sistemidir. "main" bir sunucu filosunun (fleet) ilk sunucusudur, "node" main'e katılan diğer her sunucudur, "module" bir oyunun açılıp kapatılabilen özelliğidir (örneğin `auth` modülü), "link" ise "Self protokolü" ile konuşan bir oyun istemcisi bağlantısıdır (Self protokolü, Ansekai'nin TCP ve UDP üzerinde kullandığı mühürlü paket biçimidir). Bu bölüm, test klasörü `Ansekai/backend/tests` içindeki on bir dosyayı kapsar:
 
 - `CMakeLists.txt`: CMake'e hangi testlerin var olduğunu söyler.
-- `auth_test.cpp` ve `billing_test.cpp`: iki küçük C++ birim testi (sunucu yok, veritabanı yok).
+- `auth_test.cpp`, `plans_test.cpp`, `billing_test.cpp` ve `prices_test.cpp`: küçük C++ birim testleri (sunucu yok, veritabanı yok), bir de e2e çalışmasının veritabanında çalışan `plan_store_test.cpp`.
 - `e2e/__main__.py`: uçtan uca ("e2e") test takımının çalıştırıcısı. Gerçek sunucuyu başlatır ve Python testlerini sırayla çalıştırır.
 - `e2e/accounts.py`, `e2e/alerts.py`, `e2e/billing.py`: panel hesapları, sağlık ve uyarılar, ve para için e2e takımları.
 - `e2e/clients.py`: küçük test istemcileri (mühürlü TCP/UDP linkleri, bir WebSocket istemcisi, bir ML-KEM yardımcısı). Bunlar test değildir, diğer takımların kullandığı araçlardır.
@@ -16,8 +16,8 @@ Ansekai oyun backend'idir (sunucu programı, adı `ansekai`). Tsunagi onun io_ur
 
 ```
 ctest
- |- http_test, auth_test, limits_test, tokens_test, realtime_test,
- |  rooms_test, billing_test, thread_pool_test, link_test, shares_test, cache_test,
+ |- http_test, auth_test, critical_test, limits_test, tokens_test, realtime_test,
+ |  rooms_test, billing_test, prices_test, plans_test, plan_store_test, thread_pool_test, link_test, shares_test, cache_test,
  |  members_test, code_test, game_mail_test, mail_pictures_test, docs_search_test, crashes_test   (her biri tek bir C++ çalıştırılabilir dosyası, düz main())
  '- e2e  =  python3 tests/e2e <ansekai ikili dosyasının yolu> [names...]
         |
@@ -41,7 +41,7 @@ Her e2e test fonksiyonu sunucuyla `harness.py` içindeki yardımcılar üzerinde
 Tek bir küçük dosya. Bir CMake fonksiyonu tanımlar ve onu her birim testi için kullanır, sonra e2e testini ekler.
 
 #### `ansekai_add_test(name source)` (CMake fonksiyonu)
-`source` dosyasından bir çalıştırılabilir dosya üretir, onu `ansekai_core` ile (sunucu kodunu tutan kütüphane) bağlar, `-Wall -Wextra` ile derler ve `ctest` çalıştırsın diye `add_test` ile kaydeder. Şunlar için çağrılır: `http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test` ve derlemede sanitizer yoksa `crashes_test`. Bu bölümde yalnızca `auth_test` ve `billing_test` vardır.
+`source` dosyasından bir çalıştırılabilir dosya üretir, onu `ansekai_core` ile (sunucu kodunu tutan kütüphane) bağlar, `-Wall -Wextra` ile derler ve `ctest` çalıştırsın diye `add_test` ile kaydeder. Şunlar için çağrılır: `http_test`, `auth_test`, `critical_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `prices_test`, `plans_test`, `plan_store_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test` ve derlemede sanitizer yoksa `crashes_test`. Bu bölümde `auth_test`, `billing_test`, `prices_test`, `plans_test` ve `plan_store_test` vardır.
 
 #### `e2e` testinin kaydı
 Python 3 yorumlayıcısını bulur (`find_package(Python3 ... REQUIRED)`; o yoksa yapılandırma (configure) başarısız olur) ve `python3 <tests dir>/e2e $<TARGET_FILE:ansekai>` komutunu çalıştıran `e2e` adlı bir test kaydeder. Python bir klasörü çalıştırırken onun `__main__.py` dosyasını çalıştırır, bu yüzden yalnızca klasör yolu yeterlidir. Generator expression, derlenmiş `ansekai` ikili dosyasının yolunu ilk argüman olarak verir. Zaman aşımı 900 saniyedir (`TIMEOUT 900`). Bir yorum, `postgres` kullanıcısına güvenen (parolasız) yerel bir PostgreSQL gerektiğini söyler.
@@ -80,6 +80,12 @@ Geçici bir `ansekai_env_test` dosyası yazar: bir yorum, düz bir `KEY=value`, 
 #### `main()`
 Sekiz testi sırayla çağırır ve `ok` yazar. Herhangi bir başarısızlık süreci abort eder, böylece ctest bunu bir çökme olarak görür.
 
+### `Ansekai/backend/tests/plans_test.cpp` ve `plan_store_test.cpp` — planların testleri
+
+`plans_test` veritabanı istemez: derlemenin üç planı, kimsenin bilmediği id'ler, adlar, planların sırası, durdurulan ve silinenler (`set_plans` ile), her limitin en azı, en çoğu ve bir adım ötesi, bir de herkes sınırsızken limitlerin değiştiği ama tablonun değişmediği.
+
+`plan_store_test` bütün migration'ları almış bir veritabanının adresini ister, yoksa bunu söyler ve sorunsuz biter. `e2e/plans.py` içindeki `test_plan_store` onu çalışmanın veritabanında çalıştırır. Her değişiklik ve reddettiği her kelime, bir planın silinmesini engelleyen her şey, biri planı verirken silme ve tersi, tek yer varken aynı anda altı yeni plan, geri alınan bir transaction içindeki değişiklik ve bir sunucunun diğerinden aldığı.
+
 ### `Ansekai/backend/tests/billing_test.cpp` — faturalamanın para kuralları için birim testleri
 
 `ansekai/billing/money.hpp` içindeki saf aritmetiği test eder (veritabanı yok, Paddle yok). Paddle ödeme sağlayıcısıdır. "Credit" (kredi) bir planın içerdiği kullanımın sent cinsinden değeridir. "Overage" (aşım) bu kredinin üstündeki kullanımdır ve sonradan aboneye faturalanır. Yukarıdakiyle aynı `ANSEKAI_CHECK` makrosu vardır. Test edilen fonksiyonlar: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome` ve `Outcome` enum'u.
@@ -93,6 +99,9 @@ Sekiz testi sırayla çağırır ve `ok` yazar. Herhangi bir başarısızlık s�
 #### `plans_of_months()`
 `plan_of_month(hesabın o ayda sahip olduğu planlar, şimdiki plan)` kredisi sayılacak planı seçer. Kanıtlar: `live` ile başlayıp `solo`ya geçen bir ay `live` kalır; `solo` sonra `studio` `studio` verir; listedeki tek plan "şimdiki"nden üstün gelir; `unlimited`, `solo`yu yener; boş bir geçmiş şimdiki planı verir; ve gerçek bir plan olmayan bir ad (`nonsense`) yok sayılır, şimdiki plan kullanılır. (Kural: en çok krediye sahip plan kazanır.)
 
+#### `plans_with_the_same_credit()`
+`set_plans` ile belleğe üç plan daha koyar. Kanıtlar: Solo kadar kredisi olan ücretli bir plan Solo gibi faturalanmaz; kredisi aynı olan ikisinden daha çok çalıştırması olan, sonra daha pahalı olan sayılır, hangi sırayla gelirse gelsin; silinmiş bir plan yine sayılır.
+
 #### `ranges()`
 `month_range("2026-12")` `("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")` çiftini verir: Aralık bir sonraki yıla taşar. Şubat 2026 bitiş olarak 1 Mart'ı verir. Çift, başlangıç dahil, bitiş hariç olacak şekilde PostgreSQL'in okuduğu UTC zaman damgalarıdır.
 
@@ -104,6 +113,10 @@ Sekiz testi sırayla çağırır ve `ok` yazar. Herhangi bir başarısızlık s�
 
 #### `main()`
 Beş testi çalıştırır, `billing tests passed` yazar, 0 döndürür.
+
+### `Ansekai/backend/tests/prices_test.cpp` — planların fiyatlarının birim testleri
+
+Bir ortamın defteri okunur ve yazılır, tutarlardan önceki bir sürümünki ve tuhaf girdileri olan bir defter de. Bir Paddle fiyatı, içinde ne eksik olursa olsun okunur. `replace` satılmış olanı hatırlar, `owner_of` bir kodun kimin olduğunu bulur, `still_sold` bir planın durdurulmasından ve bir fiyatın değişmesinden sonra bir gün sayar. `read_list` bir env dosyasının iyi satırlarını alır ve diğer hepsini adıyla söyler.
 
 ### `Ansekai/backend/tests/e2e/__main__.py` — e2e çalıştırıcı: plan, ad seçimi, ortam, sunucu başlatma ve durdurma
 
@@ -236,17 +249,20 @@ Paddle ödeme sağlayıcısıdır (merchant of record). Ansekai'de bir geliştir
 - `WEBHOOK_SECRET = "pdl_ntfset_test_secret"`: sunucunun webhook'ları doğruladığı sır.
 - `PRICES`: (plan, interval) çiftini bir fiyat id'sine eşleyen harita: `pri_studio_month`, `pri_studio_year`, `pri_live_month`, `pri_live_year`.
 - `AMOUNTS`: Paddle'ın bunları sattığı sent cinsinden tutarlar, dize olarak: 4900, 49000, 29900, 299000. Yorum: aylık Studio iki ücretsiz haftayla gelir.
-- `OTHER_PRICES`: adminin seçebileceği ek fiyatlar: denemesiz bir Studio aylık ikizi (`pri_studio_month_again`), daha ucuz bir Studio (`pri_studio_month_new`, 3900) ve onun ikizi (`pri_studio_month_new_again`), arşivlenmiş bir fiyat ve yenilenmeyen bir fiyat (interval `None`). Tuple biçimi (amount, interval, status).
+- `OTHER_PRICES`: adminin seçebileceği ek fiyatlar: denemesiz bir Studio aylık ikizi (`pri_studio_month_again`), daha ucuz bir Studio (`pri_studio_month_new`, 3900) ve onun ikizi (`pri_studio_month_new_again`), arşivlenmiş bir fiyat ve yenilenmeyen bir fiyat (interval `None`). Tuple biçimi (amount, interval, status). `plans.py` kendi kodlarını ekler; dördüncü parça, fiyatın alışılmış olmayan alanlarıdır.
 - `USAGE_PRODUCT = "pro_usage"`: kullanım tahsilatlarının altına girdiği ürün id'si.
-- `paddle`: sahtenin bellek içi durumu: `customers`, `transactions`, `subscriptions`, `patches`, `charges`, `portals`, `notifications`, `replays`, `calls` (`("charge", sub_id)` gibi sıralı liste), `charge_answer` (`"ok"`, `"refused"`, `"lost"` veya `"broken"`), `charged` (Paddle'ın "yaptığı" işlemler), `refusing` (kartı bir denemeyi bitirmeyi reddeden aboneliklerin id'leri).
+- `paddle`: sahtenin bellek içi durumu: `customers`, `transactions`, `subscriptions`, `patches`, `charges`, `portals`, `notifications`, `replays`, `calls` (`("charge", sub_id)` gibi sıralı liste), `charge_answer` (`"ok"`, `"refused"`, `"lost"` veya `"broken"`), `charged` (Paddle'ın "yaptığı" işlemler), `refusing` (kartı bir denemeyi bitirmeyi reddeden aboneliklerin id'leri). `looked_up`, admin tarafının sorduğu kodlardır; `no_products` ise anahtarın yalnızca fiyatları okuyabilmesidir.
 - `KEYS`: sahtenin kabul ettiği iki bearer anahtarı (sandbox ve production test anahtarları).
 - `ids`: id üretmek için bir `itertools.count(1)`.
 
 #### `paddle_price(price)`
-Sahte için bir Paddle fiyat nesnesinin JSON'unu kurar: tutar ve interval `OTHER_PRICES` veya `AMOUNTS` içinden (id `year` içeriyorsa interval `year`), yalnızca `pri_studio_month` ve `pri_studio_month_new` için 14 günlük deneme, bir faturalama döngüsü (yenilenmiyorsa yok) ve `Studio` veya `Live` ürün adı.
+Sahte için bir Paddle fiyat nesnesinin JSON'unu kurar: tutar ve interval `OTHER_PRICES` veya `AMOUNTS` içinden (id `year` içeriyorsa interval `year`), yalnızca `pri_studio_month` ve `pri_studio_month_new` için 14 günlük deneme, bir faturalama döngüsü (yenilenmiyorsa yok) ve `Studio` veya `Live` ürün adı. Arkasında `_live` olan bir kod production'ınkidir ve aynı tutardadır. Abonelikler, Paddle'ınkiler gibi fiyatın tamamını taşır.
+
+#### `class PlansPage`
+Admin tarafının Planlar sayfası: `get`, `plan`, içinde yoksa gövdeye şimdiki revision'ı koyan `post`, ve `pri_a` ya da `pri_a:pri_denemesiz_hali` gibi kodlar için `sell_for(plan, month, year, environment)`.
 
 #### `environment()`
-Ödemeler için sunucu ortamı: sandbox modu, sahteye API URL'si, API anahtarı, webhook sırrı, client token, `ANSEKAI_PADDLE_PRICES` (`plan:interval:price` virgüllü listesi, `pri_studio_month` için dördüncü bir parçayla, denemesiz fiyat), kullanım ürünü, tam bir ikinci `ANSEKAI_PADDLE_PRODUCTION_*` değer kümesi (admin, admin tarafında production'a geçebilir) ve hızlandırmalar: `ANSEKAI_BILLING_USAGE_EVERY=2`, `ANSEKAI_BILLING_CHECK_EVERY=2`, `ANSEKAI_BILLING_WEEK=3`, `ANSEKAI_SPEND_CHECK_EVERY=1`.
+Ödemeler için sunucu ortamı: sandbox modu, sahteye API URL'si, API anahtarı, webhook sırrı, client token, `ANSEKAI_PADDLE_PRICES` (`plan:interval:price` virgüllü listesi, `pri_studio_month` için dördüncü bir parçayla, denemesiz fiyat; ilk başlangıç listeyi veritabanına alır), kullanım ürünü, tam bir ikinci `ANSEKAI_PADDLE_PRODUCTION_*` değer kümesi (admin, admin tarafında production'a geçebilir) ve hızlandırmalar: `ANSEKAI_BILLING_USAGE_EVERY=2`, `ANSEKAI_BILLING_CHECK_EVERY=2`, `ANSEKAI_BILLING_WEEK=3`, `ANSEKAI_SPEND_CHECK_EVERY=1`.
 
 #### `stamp(moment=None)`
 Bir zamanı Paddle'ın yaptığı gibi mikrosaniyeli ve `Z` ile bir ISO UTC dizesi olarak biçimlendirir.
@@ -347,7 +363,7 @@ Planın üstünde kullanılan ödenir ve yalnızca bu sunucunun bir checkout'u p
 - Çağrı sınırı: art arda 25 checkout en az beş 429 verir.
 
 #### `test_trials(admin, path)`
-Denemeler için admin anahtarı. `GET /api/admin/payments` `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` gösterir (Paddle'dan okunur) ve live `trial: None` taşır. Yalnızca ücretli planlar ve boolean'lar kabul edilir (`solo` veya `"no"` için 400); bir geliştirici 404 alır. Studio denemelerini kapatmak: landing teklifi deneme göstermez, ilk ödeme `trial` false ve fiyat `pri_studio_month_again` verir ve yine de başlayan bir deneme aboneliği hemen aktive edilir. `finally` onu tekrar açar; teklifin yine denemesi vardır.
+Planlar sayfası Studio'nun denemesini Paddle'daki haliyle gösterir, Live'ın denemesi yoktur. `/api/admin/plans/trial` yalnızca ücretli planları ve boolean'ları kabul eder, bir geliştirici 404 alır ve ödemelerin rotasındaki `trials` reddedilir. Studio'nun denemesini kapatmak: landing teklifi deneme göstermez, ilk ödeme `trial` false ve fiyat `pri_studio_month_again` verir ve yine de başlayan bir deneme aboneliği hemen aktive edilir. Kapatılmadan önce süren bir deneme, başka bir olaydan ve fiyatı olmayan aboneliklere saatlik bakıştan sonra da deneme kalır; o bakış ücretli olanı sorar, onu sormaz. `finally` onu tekrar açar; teklifin yine denemesi vardır.
 
 #### `test_payment_orders(admin, path)`
 Olaylar ve tıklamalar her sırada. Ödemesinden önce gelen bir iade, bakiyede yalnızca kalanı bırakır. On iki kez aynı anda bir aboneliğin bitişi ve adminin hediyesi: hediye her seferinde sayılır. On altı kez aynı anda bir ödeme ve iadesi, bir top-up ve karttan bir tahsilat için: hiçbir iade kaybolmaz. Bir hesabın iki aboneliği: `GET /api/billing` iyi olanı ve diğerini gösterir, iptal ikisini de bitirir, geri almak gösterileni ya da isteğin adını verdiğini tutar. İptal edilen bir denemeden hiç tahsilat yapılmaz, ilk abonelik denemesini korur, sonraki bir deneme etkinleştirilir.
@@ -356,7 +372,7 @@ Olaylar ve tıklamalar her sırada. Ödemesinden önce gelen bir iade, bakiyede 
 Ödemeler kapanır, açılır, yine kapanır ve açılır, bir anda üç kez de. Kapalıyken 80 dolar kullanan bir hesap borçsuz ve bütün kredisiyle başlar, yüklediği bakiye kalır ve yalnızca sonraki kullanım ödenir; ayın eğrisi ve örnekleri aynısını sayar. Aradan önce on dolar borcu olan, sonrasında tam o kadar borçludur ve bir kez tahsil edilir. Admin bir planı ödemeler geri gelir gelmez bitirir: önceki borç onunla tahsil edilir. Bir Solo ayı, sonraki bir planın kartından hiç tahsil edilmez. Kapalıyken bir game jam'in katılımcılarına bakiye verilemez. `billing_spans.started_at` değerini bekler.
 
 #### `test_paddle_hangs(admin, path)`
-Testlerin Paddle'ı çağrıları alır ve hiçbir şey söylemez (`paddle["answering"]` temizlenir, `paddle["holding"]` tuttuğu yoldur). Herkese açık fiyatlar için kırk istek, dört saniye içinde fiyatsız cevaplanır; o sırada bir hesaba hizmet verilir ve fiyatlar Paddle ile geri gelir. Sonra aynı anda on top-up: üçü bekler, yedisi hemen 503 `paddle_busy` alır ve diğer herkese hizmet verilir.
+Testlerin Paddle'ı çağrıları alır ve hiçbir şey söylemez (`paddle["answering"]` temizlenir, `paddle["holding"]` tuttuğu yoldur). Herkese açık fiyatlar için kırk istek, dört saniye içinde fiyatlarla birlikte tutulanlarla, hiçbiri yoksa fiyatsız cevaplanır; o sırada bir hesaba hizmet verilir ve fiyatlar Paddle ile geri gelir. Sonra aynı anda on top-up: üçü bekler, yedisi hemen 503 `paddle_busy` alır ve diğer herkese hizmet verilir.
 
 #### `test_payments_of_many(admin, path)`
 Kullanımı olan 1500 hesap: ödemeleri kapatıp açmak saniyeler içinde cevaplanır, hesaplar ölçülürken sunucu herkese cevap verir ve o zamana kadar kullandıklarının fiyatı yoktur. Sonra sunucu her birinin kurallarını yazarken farklı anlarda silinirler ve sunucu çalışmaya devam eder.
@@ -374,11 +390,7 @@ ScyllaDB ister. Loop çalıştırmış bir sunucu unutulur, onun adıyla katıla
 ScyllaDB ister. Main, 1.19.0'ın iki kez saydığı bir satırla ve gossip sunucudan hiçbir şey duymazken başlar: sürümü bilinene kadar hiçbir şey değişmez, sonra iki kez gelen gider. Şimdiki bir sürümde olup görülenden azını söyleyen bir sunucuda sayılmış olan kalır.
 
 #### `test_prices(admin, path)`
-Admin satılan fiyatları seçer. İç yardımcılar `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
-- Başta env dosyası satar (`fromEnv` true) ve `places` env Studio aylığını "again" ikiziyle içerir. `available` yalnızca aktif, yenilenen fiyatları listeler (arşivlenmiş olan ve yenilenmeyen sunulmaz). Yalnızca admin (aksi halde 404) ve yalnızca iki ortam (`elsewhere` 400 verir).
-- Kayıtta doğrulama: arşivlenmiş veya yenilenmeyen veya aylık olarak yıllık fiyat `price_not_sold` verir; başka bir tutarı olan veya hâlâ denemesi olan bir "denemesiz" fiyat `price_not_same` verir; bir `solo` yeri, yinelenen bir yer veya boş bir liste 400 verir. Teklif hâlâ 4900'dür.
-- Eski fiyat üzerinde bir abonelik yapılır. Admin daha ucuz Studio'yu (3900) seçer; landing 3900'ü hemen gösterir ve bir ödeme `pri_studio_month_new` satar. `past_due` olan eski bir abonelik yine de kabul edilir ve Studio'yu korur (eski fiyatlar hâlâ sayılır).
-- `finally`, env dosyasına geri dönen `sell(None)` çağırır (`fromEnv` true, 4900) ve `site_settings.prices->sandbox->old` seçilen fiyatı hâlâ "old" olarak tutar.
+`PlansPage` ile Studio için başka bir kod ve geri dönüş. İlk başlangıç env dosyasındaki kodları, Paddle'ın onlar için aldığı tutarla birlikte almıştır. Önceki yol (`/api/admin/payments` üzerinde `sell`) 400 alır ve hiçbir şeyi taşımaz. Arşivlenmiş, yenilenmeyen ve bilinmeyen bir kod `price_not_sold`, tutarı başka ya da denemesi olan bir ikiz `price_not_same` verir. Sonra daha ucuz bir Studio (3900): landing onu hemen gösterir, bir ödeme `pri_studio_month_new` satar, admin bir mail alır. Eski kodda `past_due` olan bir abonelik yine kabul edilir, Studio'yu korur ve sayfası ödediği 4900'ü gösterir. `finally` ilk kodu yeniden kaydeder, o kendi planına geri dönebilir.
 
 ### `Ansekai/backend/tests/e2e/clients.py` — test istemcileri: mühürlü TCP ve UDP linkleri, WebSocket istemcisi, ML-KEM yardımcısı, limit yardımcıları
 

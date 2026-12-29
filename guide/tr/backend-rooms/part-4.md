@@ -79,7 +79,7 @@ Bir JSON nesnesinden metin alanını okur. Alan yoksa veya metin değilse boş m
 
 Panelin erişim denetimi. İstekten giriş yapmış kullanıcıyı alır (`auth::request_user`), id'nin UUID'ye benzediğini denetler ve oyunun o kullanıcıya ait olduğunu denetler (`games::find_game`). Oyun id'sini veya hiçbir şey döndürür. Hiçbir şey döndürdüğünde tüm panel rotaları 404 `game_not_found` yanıtlar (böylece yabancı biri oyunun var olup olmadığını anlayamaz).
 
-#### `plan_json(plan)`
+#### `limits_json(plan)`
 
 Panel için plandan `{maxTickRate, maxRooms}` üretir. Plan, bu dosyanın her yerinde olduğu gibi [`jams::plan_of`](../backend-jams/part-1.md#plan_ofdatabase-game_id)'tan gelir: sahibin planı, bu oyunun game jam'inin ekledikleriyle.
 

@@ -32,7 +32,7 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 |---|---|---|
 | Kök anahtar sahibi (sahip, sunucu dışı) | her sunucunun kuracağı şey | yok |
 | Main sunucu süreci | ana veritabanı, bilet imzalama anahtarı, ağ anahtarı | yok |
-| Admin (`is_admin`) | site ayarları, kullanıcılar, ödemeler, ağ | panelin ötesinde sahiplerin oyun verisi |
+| Admin (`is_admin`) | oturumu admin tarafını açık tuttuğu sürece site ayarları, kullanıcılar, planlar, ödemeler, ağ | panelin ötesinde sahiplerin oyun verisi; yalnızca bir oturumun sözüyle kritik bir iş |
 | Oyun sahibi (giriş yapmış panel kullanıcısı) | kendi oyunları, kodu, ayarları | başka sahiplerin oyunları (404 döner) |
 | Node sunucu | üzerine yerleşen oyunlar, sahiplerin hesap kopyası | main'in sırları, başka node'ların oyunları |
 | Oyun istemcisi / oyuncu | kendi oturumu, kendi verisi, oyun anahtarının açık route'ları | geri kalan her şey; her gövde, başlık ve token düşmandır |
@@ -65,6 +65,9 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 | Bilet özel anahtarı, ağ sırrı, gossip anahtarı, üye sırları | veritabanı `site_settings`, `network_members.secret` (main), AES-256-GCM ile kilitli | üye çağrısı sahteciliği, üye imzalama, sürüm indirme |
 | ScyllaDB şifresi | veritabanı `site_settings.scylla_password`, AES-256-GCM ile kilitli, her sunucuda; ya da env dosyası | ortak kullanım ve logları okuyup yazmak |
 | Admin doğrulayıcı sırları | veritabanı `users.totp_secret`, `users.totp_pending`, AES-256-GCM ile kilitli | admin ikinci adımını geçmek |
+| Bir adminin e-postası | sunucunun dışında bir posta kutusu, adresi `users.email` içinde | admin tarafını açan ve kritik işleri onaylayan kodlar oraya gider; parola ve uygulama olmadan oraya kod gitmez |
+| Bir oturumun açık admin tarafı | veritabanı `sessions.admin_until`, en çok 8 saat | her şeye bakmak ve sıradan olanı değiştirmek |
+| Admin tarafının biletleri | veritabanı `admin_confirms`: biletin, kodun ve isteğin SHA-256'sı ve sözler, 10 dakika | admin tarafını açmak ya da tek bir kritik işi geçirmek |
 | Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar, oyuncuların kodları ve maillerinin altındaki linkler ondan gelen anahtarlarla yapılır; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
 | Ağ anahtarı (`ansekai-net:...`) | her üyenin `site_settings` tablosu | sürüm indirmek; kimseyi ağa almaz |
 | Katılım kodu (`ansekai-join:...`) | admine bir kez gösterilir, veritabanında SHA-256'sı vardır (`network_invites`) | tek bir sunucuyu bir kez ve bir saat içinde ağa alır |
@@ -75,6 +78,7 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 | Oyunların mail hesaplarının girişleri | oyunun home'undaki veritabanı `game_mail_accounts.password`, ait oldukları sunucuyla birlikte AES-256-GCM ile kilitli | geliştirici adına mail göndermek |
 | Amazon SES anahtarı | main'in ayar dosyası (`ANSEKAI_SES_*`); yalnız oyunların domain'inden mail atabilen ve tek bir kuyruğu okuyabilen bir IAM kullanıcısı (`deploy/ses.sh`) | oyunların adreslerinden mail atmak |
 | Paddle API anahtarı ve webhook sırrı | env dosyası | ödemeler |
+| Planlar ve fiyat kodları | main'in veritabanında `plans` ve `site_settings.prices`, bir node'da hesaplarının planları | bir hesabın ne kullanabileceği, bir abonenin ne ödediği |
 | Telegram token'ı | `site_settings.alerts` (`site/ARCHITECTURE.md`) | uyarı kanalı |
 | Oyuncu dosyaları ve bulut kayıtları | Kura (`config.storage_path`) ve PostgreSQL | oyuncu gizliliği |
 | Oda ve link erişilebilirliği | tüm sunucular | ürünün kendisi |
@@ -90,8 +94,8 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 | S | Panelden veya "yerel"den geliyormuş gibi sahte istek (setup, `/metrics`) | `http::from_frontend` loopback ve sabit zamanlı sır eşleşmesi ister, `backend/src/http`; `site::is_local`, `backend/src/site/site.cpp` |
 | S | Çalınmış tarayıcı oturumu | çerezler yalnız token'ın SHA-256'sını saklar; `SameSite`; hassas adımlarda parola yeniden sorulur; parola veya e-posta değişimi diğer oturumları, bekleyen kodları ve programların tuttuklarını hepsi için aynı anda bitirir (`close_access`) (`backend/src/auth/ARCHITECTURE.md`) |
 | T | Siteler arası form gönderimi | her POST JSON içerik tipi ister; oturum çerezli ve yabancı `Origin`'li değiştiren metot 403 alır (`site::gate`) |
-| R | Kim ne yaptı | admin ve oyun olayları log ve uyarılara gider (`backend/src/logs`, `site/alerts.cpp`) |
-| I | Hesap sorgulama (enumeration) | alınmış ve boş e-posta için aynı cevap; olmayan hesap için sahte Argon2 kontrolü (`waste_password_check`) |
+| R | Kim ne yaptı | admin ve oyun olayları log ve uyarılara gider (`backend/src/logs`, `site/alerts.cpp`); admin tarafının kritik bir işi ayrıca postayla her admine gider (`site/critical.cpp`) |
+| I | Hesap sorgulama (enumeration) | alınmış ve boş e-posta için aynı cevap, unutulan bir parolada giriş kapalıyken ve kodu yalnız bir admin alırken de; olmayan hesap için sahte Argon2 kontrolü (`waste_password_check`) |
 | I | Veritabanındaki sırlar | `site_settings` içindeki ağ sırrı, gossip anahtarı, bilet ve üye özel anahtarları, üye sırrı, ScyllaDB şifresi ve uyarı token'ları, main'in `network_members.secret` içinde tuttuğu node sırları ve admin doğrulayıcı sırları (`users.totp_secret`, `users.totp_pending`) bir dosyadaki anahtarla AES-256-GCM ile kilitlidir (`site/secrets.cpp`, `secret_key_path`), bu yüzden tek başına veritabanı kopyası hiçbirini göstermez; kilitten önceki düz bir değer sonraki açılışta kilitlenir; anahtarı sitenin, bir node'un ya da bir adminin sırlarını açamayan bir sunucu açılmaz (`seal_stored`); cevaplar sırlar için boolean gösterir; herkese açık ayarlar sır taşımaz (`site/ARCHITECTURE.md`) |
 | D | Giriş kaba kuvveti | 8 karakterlik kodlar (40 rastgele bit), bilet başına 5 deneme; bir hesabın yanlış parolaları: adres başına 15 dakikada 10, her yerden 50 olduktan sonra adres başına 3, sunucunun kendi makinesi de sayılır (`limits::Guesses`); ikinci adım bilet başına 5 deneme, 15 dakikada 10 yanlış kod; her deneme karşılaştırılmadan önce alınır (`auth/ARCHITECTURE.md`) |
 | D | Yanlış denemelerle hesabın sahibini dışarıda bırakmak | doğru parolalar sayılmaz ve her adresin kendi denemeleri vardır; daha önce giriş yapmış bir tarayıcı hem parola hem ikinci adım için ayrı sayılır (`known_device`); bir kod yaşarken 5 posta almış bir e-posta en yeni kodla açılan biletler alır (`auth/codes.cpp`) |
@@ -160,26 +164,36 @@ Diğer: Üye route'ları kendilerini gizlemek için asla 403, hep 404 döner. `P
 
 ## 4. Admin paneli
 
-Parçalar: gizli yol, admin başlığı, TOTP, kurulum sihirbazı, yalnız yerel kapılar.
+Parçalar: gizli yol, admin başlığı, TOTP, kilit açma, kritik işlerin kodu, kurulum sihirbazı, yalnız yerel kapılar.
 
 - **Kurulum sihirbazı** (`POST /api/setup`, `site/site.cpp`): yalnız `is_local` (loopback ve frontend sırrı) olan istekte ve yalnız `setup_done = false` iken. `install.sh`'ın yeni bir sunucu için ürettiği `ANSEKAI_SETUP_TOKEN` ayarlıysa bu kod da gerekir (sabit zamanlı karşılaştırma): makinede bir hesabı olmak yetmez. Yazma `UPDATE ... WHERE setup_done = false RETURNING id` olduğundan yalnız bir kurulum kazanır. Kurulum admin yolunu üretir (`random_token(kAdminPathBytes)`).
 - **Gizli admin yolu**: panel `X-Ansekai-Admin: <yol>` gönderir; `admin_of` bunu saklanan yolla sabit zamanlı karşılaştırır, sonra `is_admin` olan giriş yapmış kullanıcı ister; aksi halde route 404 `not_found` döner (`site::admin_of`). Tüm `/api/admin/*` route'ları buradan geçer.
-- **TOTP**: her admin bir doğrulayıcı uygulaması ve kurtarma kodları kurmak zorundadır (ikinci adımı olmayan admin `admin_of`'tan hiçbir şey alamaz, yalnız kurulum route'ları `admin_before_second_step` kullanır; `auth/second_factor.cpp`, `/api/admin/second-factor/*`). Açıkken giriş ikinci adım bileti döndürür; bilet başına 5 deneme, 15 dakikada 10 yanlış kod; deneme kod karşılaştırılmadan önce alınır, adminin kendi tarayıcılarınınki başkalarınınkinden ayrı sayılır; TOTP adımı tek kullanımlık (`UPDATE ... WHERE totp_last_step < $2`); kurtarma kodları 16 karakterdir (64 rastgele bit), tek kullanımlıktır (`used_at IS NULL`) ve birinin kullanılması adminlere haber verilir. Açmak parolayı yeniden sorar (`check_password`), kapatmak ve yeni kurtarma kodları doğru bir kod ister.
-- **Admin girişi posta kodu istemez**, bilerek: bozuk bir posta sunucusu, onu düzeltecek kişiyi dışarıda bırakmasın (`auth/routes.cpp`).
+- **TOTP**: her admin bir doğrulayıcı uygulaması ve kurtarma kodları kurmak zorundadır (ikinci adımı olmayan admin `admin_of`'tan hiçbir şey alamaz, yalnız kurulum route'ları `admin_before_second_step` kullanır; `auth/second_factor.cpp`, `/api/admin/second-factor/*`). Açıkken giriş ikinci adım bileti döndürür; bilet başına 5 deneme, 15 dakikada 10 yanlış kod; deneme kod karşılaştırılmadan önce alınır, adminin kendi tarayıcılarınınki başkalarınınkinden ayrı sayılır; TOTP adımı tek kullanımlık (`UPDATE ... WHERE totp_last_step < $2`); kurtarma kodları 16 karakterdir (64 rastgele bit), tek kullanımlıktır (`used_at IS NULL`) ve birinin kullanılması adminlere haber verilir. Açmak parolayı yeniden sorar (`check_password`), kapatmak ve yeni kurtarma kodları kritik işlerdir.
+- **Kilit açma** (`site/critical.cpp`): giriş yapmış bir oturum, admin tarafının ne istediğinden başka hiçbir şey görmez. Parola, uygulamanın bir kodu (asla kurtarma kodu değil) ve admine postalanan bir kod onu 8 saatliğine açar (`sessions.admin_until`). Parola ve uygulamayla yapılan bir giriş 10 dakika boyunca ikisinin yerine geçer; Google üzerinden ya da yeni bir paroladan sonraki geçmez. Çıkış, kilitleme, yeni parola ve yeni e-posta onu bitirir.
+- **Kritik işler**: tek bir tablo admin tarafının her POST route'unu ve kritik olup olmadığını yazar; sunucu, içinde olmayan bir route'la başlamaz. Kritik bir istek yalnız bir bilet ve onun koduyla çalışır (`X-Ansekai-Confirm`). Bilet için admin parolasını ve uygulamanın bir kodunu yeniden verir, sonra işin veritabanından okunan sözleriyle birlikte bir kod postalanır. Kod bu tek isteği açar: bilet metod, yol, gövde, hesap ve oturum üzerinden bir SHA-256 tutar. 10 dakika yaşar, 5 deneme alır, her deneme bir şey karşılaştırılmadan önce sayılır, bir kez çalışır ve yeni bir parola ya da e-postayla biter. İşten sonra her admine posta gider. Kritik olanlar: ağ (giren ve çıkan sunucular, anahtarlar, taşıma, dağıtımlar, ScyllaDB girişi), hesapların askıları ve planları, planlar ve fiyatları, ödemeler, kimin girebileceği ve kaydolabileceği, satıcı, uyarıların nereye gittiği, oyunların postaları ve sayıları, game jam'ler ve hediyeler, bir docs sayfasını silmek ve ikinci adımın kendisi. Metinler, resimler, olaylar, bakmak ve testler sıradan kalır.
+- **`ansekai --admin-code`** en yeni açık bilet için yeni bir kod yazar. Sunucunun ayar dosyasını ister; onu okuyabilen zaten veritabanını da değiştirebilir.
+- **Posta kutusu girişte değil, admin tarafında sorulur** (`auth/routes.cpp`, `site/critical.cpp`): giriş parolayı ve uygulamayı ister, admin tarafını açmak ayrıca postadaki kodu. Bozulan bir posta sunucusu, onu düzeltecek kişiyi dışarıda bırakmaz: posta sunucusu yoksa kod sunucunun log'unda durur, `--admin-code` da makinede bir kod yazar. Hiç e-posta vermemiş bir admin tarafı parola ve uygulamayla açar, bir e-posta olana kadar hiçbir kritik iş geçmez, vermek de parolayı ve uygulamanın bir kodunu ister.
 - **Özel site ve node'lar**: izin verilmeyen her şeye 404 (`site::gate`).
 - **`/metrics`** `is_local` veya env dosyasındaki bearer token ister (`metrics/metrics.cpp` `may_scrape`).
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
 | S | Admin yolunu tahmin | 64 rastgele bit; sabit zamanlı karşılaştırma; uyumsuzlukta 404; ayrıca giriş ve `is_admin` |
-| S | Çalınmış admin parolası | Argon2id, yanlış parolalar sayılır, her admin için zorunlu TOTP ikinci adımı; on yanlış kod ya da kullanılmış bir kurtarma kodu adminlere haber verilir |
+| S | Çalınmış admin parolası | Argon2id, yanlış parolalar sayılır, her admin için zorunlu TOTP ikinci adımı; on yanlış kod ya da kullanılmış bir kurtarma kodu adminlere haber verilir; admin tarafı ayrıca posta kutusundan bir kod ister |
+| S | Çalınmış admin oturumu | admin tarafını yalnız parola, uygulama ve posta kutusuyla açar; açık olanı bakar ve sıradan olanı değiştirir, her kritik iş üçünü yeniden sorar; yanlışlar girişten ayrı sayılır, 15 dakikada 10, onuncusu her admine postayla gider |
+| T | Zararsız bir kodu alıp başka bir iş için kullanma | kod biletine, bilet tek bir isteğe aittir; postanın konusu ve metni ne yaptığını söyler, isteğin metinleri içinde tırnaklı, tek satır ve en çok 200 harftir |
+| T | Soru ile kodu arasında bir şeyin değişmesi | bilet isteği sorulduğu haliyle tutar, başka bir gövde `confirm_changed` alır, postadan sonra başkası birini açıp kapattıysa ayarların ya da kurulumun kaydı da; planların değişikliği ayrıca hangi duruma göre karar verildiğini söyler (`revision`), yoksa `plans_changed` ve hiçbir şey yapılmaz |
+| T | İlk cevabı kaybolduğu için kritik bir işin iki kez yapılması | bir bilet bir kez çalışır; aynı oturumun yeniden gönderilen aynı isteği daha önce gönderildiğini duyar (`confirm_done`), başka her istek `code_expired` |
+| E | Admin tarafında kimsenin karar vermediği yeni bir route | sunucu başlarken tablosunu route'larıyla karşılaştırır ve route'un adıyla biter (`critical::check_routes`) |
+| R | Adminin bir işi inkâr etmesi | her admin, sözleri, hesabı, adresi ve zamanı içeren bir posta alır, aynısı log'dadır |
 | T | Admin'e siteler arası istek | JSON içerik tipi şart; `Origin` kontrolü; `SameSite` çerezler |
 | E | İkinci admin oluşturma | `create_admin` yalnız kurulumdan erişilir |
 | E | Makinenin başka bir kullanıcısının kurulum yapması | `install.sh`'ın kurulum kodu (onsuz `wrong_setup_token`), yalnız root'un ve sunucunun okuduğu bir dosyada |
 | E | Dışarıdan yerel kurulum | `is_local` loopback ve frontend sırrı ister; başlık ileten proxy bunu taklit edemez (`site::is_local` yorumu) |
 | I | Ayar sızıntısı | sırlar herkese açık ayar JSON'unda yok; `good_webhook` diğer host'lara sunucu taraflı istekleri keser; `web_address`, `github_repo`, `version_api` giden URL'leri sınırlar (https, bilinen host'lar) |
 | D | Çok sayıda admin çağrısı | site ile aynı IP başına sınır |
-| E | Admin tarafına ulaşma | gizli yol, giriş ve her admin'in kurduğu ikinci adım |
+| E | Admin tarafına ulaşma | gizli yol, giriş, her admin'in kurduğu ikinci adım ve postayla gelen kodla kilit açma |
+| D | Adminin posta kutusunu doldurma | kilit açma ve kritik işler toplam on dakikada beş kod; parola ve uygulama postadan önce gelir |
 
 ---
 
@@ -236,7 +250,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 
 | Route ailesi | Kim çağırabilir | Auth kontrolü | Limit |
 |---|---|---|---|
-| `/api/auth/*`, `/api/account/*` | herkes (kayıt, giriş, sıfırlama) / girişli kullanıcı | kod ve parola kontrolleri, `is_json`; Google state çerezi | IP başına `auth_limit` 30/dk; e-posta başına posta, hesap başına yanlış parola, adres başına kayıt |
+| `/api/auth/*`, `/api/account/*` | herkes (kayıt, giriş, sıfırlama) / girişli kullanıcı | kod ve parola kontrolleri, `is_json`; Google state çerezi; e-postasını taşıyan bir admin uygulamanın bir kodunu da verir | IP başına `auth_limit` 30/dk; e-posta başına posta, hesap başına yanlış parola, adres başına kayıt |
 | `/api/games`, `/api/game`, `/api/game/*` (modüller, limitler, sdk'lar, tokenlar, oyuncular, plugin'ler, loop'lar, odalar, world'ler, data, cache, storage, content, usage, metrics) | oyun sahibi | `request_user` + sahiplik; `refuse_held`; kilitli oyun 423; sahibi olmayan 404 | IP başına `site_limit` 3000/dk |
 | `/api/deploy-keys*` | sahip (yalnız çerez oturumu) | bir anahtar asla anahtar yönetemez | site sınırı |
 | `/api/game/mail*` | sahibin kendisi | giriş ve sahiplik, deploy anahtarı ve program değil; node'da bir insanın bileti | sahip başına: saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım, QR kodlu 60 önizleme, 120 bakış ve 600 resim, 10 dakikada 120 kaydedilen şablon |
@@ -249,8 +263,11 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/admin/jams*` | admin | `admin_of` (başkasına 404); itch.io adresleri bir şey çekilmeden önce jam'in adına indirilir; logo en çok 400 KB'tır ve türü baytlarından anlaşılır; bir hediye en çok 24 aylık ücretli bir plan ya da kişi başına en çok 1000 dolardır, sadece jam'de olan ve yasaklı olmayanlara, her birine bir kez gider, aynısı bir dakika içinde ikinci kez kabul edilmez | arama: dakikada 20 |
 | `/api/admin/mail*` | admin | `admin_of` (diğerlerine 404); anahtar ancak aynı ayarlarla yapılan bir kontrol geri dönünce açılır; bir geliştiriciye verilen sayı Amazon'un aldığını geçmez | site limiti |
 | `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
-| `/api/admin/*`, `/api/setup` | admin / yerel kurulum | `admin_of` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404; kurulum: `is_local`, bir kez, kurulum kodu | site sınırı |
-| `/api/plan-requests` | sahip | giriş | site sınırı |
+| `GET /api/admin/state`, `POST /api/admin/unlock`, `/unlock/code`, `/lock` | oturumu admin tarafını açmamış admin | `admin_before_unlock` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404; durum yalnız ne verileceğini söyler, e-postanın yalnız ilk harfini | açma için `auth_limit`; bir admin için 15 dakikada 10 yanlış, bilet başına 5 deneme, 10 dakikada 5 posta |
+| `POST /api/admin/confirm` | tarafı açık admin | `admin_of`; parola ve uygulama, tablodaki kritik bir yol ve sözleri kurulabilen bir gövde için | açmadaki gibi |
+| `/api/admin/plans*` | admin | `admin_of`; yapmak, kaydetmek, satışa açmak ve silmek kritiktir ve `revision` taşır; her limitin bir aralığı vardır (`auth::check_limits` ve tabloda bir CHECK); her yeni kod Paddle'a sorulur | en çok 8 plan; aynı anda 3 istek Paddle'ı bekler |
+| `/api/admin/*`, `/api/setup` | admin / yerel kurulum | `admin_of` (gizli yol + giriş + `is_admin` + TOTP + açık oturum) yoksa 404, kritik olanlar ayrıca onaylı bir bilet; kurulum: `is_local`, bir kez, kurulum kodu | site sınırı |
+| `/api/plan-requests` | sahip | giriş; yalnız satılan ve hesabınkinden pahalı bir planı alır; admin route'ları yukarıdaki gibidir, onaylamak kritiktir | site sınırı |
 | `/api/oauth/*`, `/oauth/*`, `/mcp` | bölüm 10'a bakın | | |
 | `/mcp/docs` | site herkese açıksa herkes | yok, `Authorization` başlığı okunmaz | bir adresten dakikada 60 çağrı (IPv6'da /64 başına), 16 KB gövde, 500 baytlık bir soru |
 | `/api/game/ticket`, `/api/regions` | sahip / herkes | giriş ve sahiplik | site sınırı |
@@ -269,7 +286,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `POST /api/network/update` | main'den node'a | bilet |
 | `GET /api/network/release`, `/release/package` | üyeler | `X-Ansekai-Network-Key`; katı paket adı regex'i |
 | `POST /api/network/release/take`, `GET .../take` | yalnız main | `from_main`, bilet ("-","-") |
-| `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main'den node'a | amacı `create`/`drop`/`stop`/`user` olan `t3` üye bileti; rol `node` olmalı |
+| `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main'den node'a | amacı `create`/`drop`/`stop`/`user` olan `t3` üye bileti; rol `node` olmalı; bir hesapla gelen planın her sayısının bir aralığı vardır (`auth::check_limits`) |
 | `GET /api/network/costs` | main'den node'a | amacı `costs` olan `t3` üye bileti; sadece biletteki hesap için cevap verir |
 | `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | üyeler | `rooms::network::caller` (bu alıcı için, bir kez geçerli imza), oda sahiplik kontrolleri |
 | `POST /api/network/data/take,apply` | üyeler | `caller`; oyun için token, değişiklik sırası, süre |
@@ -453,10 +470,10 @@ Kura'nın kendisi ayrı bir repodur (`../Kura`); bu dosya iç yapısını kapsam
 
 Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdurmalar, webhook'lar, admin anahtarı (`backend/src/billing/billing.cpp`).
 
-- **Webhook'lar** (`POST /api/billing/paddle`): `signed_by_paddle`, `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı karşılaştırma, iki yönde 300 sn pencere kontrol eder. Diğer ortamın olayları `{ignored}` döner. Art arda 5 reddedişten sonra faturalama Paddle'a sorar ve admini uyarabilir. Bizce bilinmeyen Paddle fiyatı atlanır. Yeni bir abonelik yalnızca müşterisi burada oluşturulmuşsa, custom data'sı checkout'un proof'unu (hesap ve müşteri üzerinde bir HMAC, sabit zamanlı karşılaştırma) taşıyorsa ve fiyatı satıştaysa plan verir; başka her abonelik bırakılır ve admin uyarı alır. JSON alanları `text` ve `amount_of` ile okunur, tuhaf şekillerde asla hata atmaz.
+- **Webhook'lar** (`POST /api/billing/paddle`): `signed_by_paddle`, `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı karşılaştırma, iki yönde 300 sn pencere kontrol eder. Diğer ortamın olayları `{ignored}` döner. Art arda 5 reddedişten sonra faturalama Paddle'a sorar ve admini uyarabilir. Hiçbir planda olmayan bir fiyata taşınan bilinen bir abonelik planını korur ve admin uyarı alır. Yeni bir abonelik yalnızca müşterisi burada oluşturulmuşsa, custom data'sı checkout'un proof'unu (hesap ve müşteri üzerinde bir HMAC, sabit zamanlı karşılaştırma) taşıyorsa ve fiyatı satıştaysa plan verir; başka her abonelik bırakılır ve admin uyarı alır. JSON alanları `text` ve `amount_of` ile okunur, tuhaf şekillerde asla hata atmaz.
 - **Tarayıcı girdisi**: giriş, ödemeler açık, JSON, aralıklar (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, durdurma tabanları), şartlar kabul, oyun sahipliği; hesap başına saatte 10 bakiye yükleme denemesi (`kTopupsPerHour`), 20 checkout ve 20 müşteri sayfası (`kCallsPerHour`) ve reddedilen bir tahsilat için 3 yeniden deneme (`kRetriesPerHour`); Paddle'a sorulmadan önce sayılır.
-- **Sırlar**: Paddle API anahtarı ve webhook sırrı asla loglanmaz; ödemeleri veya fiyatları değiştirmek admine posta atar. Kart verisi Ansekai'ye hiç ulaşmaz.
-- **Admin**: ödemeler, fiyatlar, gelir ve ödeme anahtarı admin route'larıdır (diğer herkese 404).
+- **Sırlar**: Paddle API anahtarı ve webhook sırrı asla loglanmaz; ödemeler, planlar ve fiyatlar değiştikten sonra her admin bunu duyar. Kart verisi Ansekai'ye hiç ulaşmaz.
+- **Admin**: ödemeler, planlar, fiyatlar, gelir ve ödeme anahtarı admin route'larıdır (diğer herkese 404). Bir plan yapmak, fiyatlamak, satmak ve silmek ve ödemeleri taşımak kritiktir (bölüm 4). Gövde, adminin karar verdiği durumu adıyla söyler (`revision`) ve bu, bütün planlar ve fiyatlar tutulurken yeniden karşılaştırılır (`billing/plan_routes.cpp`): onaylanmış bir değişiklik kimsenin bakmadığı bir şeyin üstüne düşmez, aynı anda gelen ikisinden biri yapılır. Bir fiyat kodu ilk kaydedildiği plana ve aralığa kalıcı olarak aittir, yani ödeyen kimse bir kod yüzünden başka bir plana taşınmaz. Bir kod, Paddle'da bir adresin parçası olmadan önce yalnızca harf, rakam ve alt çizgidir.
 - **Harcama kontrolü**: plan limitleri, aşım ve durdurmalar (`usage::over_limit`) giriş ve kayıtlar sürerken maliyetli işi durdurur (`players/routes.cpp` kapısı). Plan üstü kullanım etkin bir abonelik ister. Bir tahsilat iki kez reddedilince Paddle ödendiğini söyleyene kadar, bir chargeback gelince banka ödemeyi geri verene kadar durur; aboneliğin, son tahsilatın yapıldığı son gününde de durur. Daha yüksek bir limit altında kullanılan, limit düştükten sonra da borç olarak kalır (`overage_floors`). Kullanımın yalnızca ödemeler çalışırken fiyatı vardır (`billing/counted.cpp`), bir sunucu onu ne kadar geç söylerse söylesin; bir Solo ayını da hiçbir kart ödemez.
 
 | STRIDE | Tehdit | Önlem |
@@ -469,9 +486,14 @@ Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdur
 | S | Uydurma müşteri ya da hesap taşıyan abonelik | checkout proof'u, burada oluşturulmuş müşteri, satıştaki fiyat; yoksa plan yok |
 | R | Ödenmeyen plan üstü kullanım | iki ret ya da bir chargeback sonrası durur, düşürülen limitler için tabanlar, hesap başına bir deneme |
 | D | Tek hesabın Paddle çağrılarını tüketmesi | Paddle'a sorulmadan önce hesap başına saatlik limitler |
-| D | Paddle'ın takılması | herkese açık fiyatları kendi thread'i okur, hiçbir istek onları beklemez; bir satın alma ya da iptal için aynı anda 3 istek bekler, sonraki 503 `paddle_busy` alır |
-| E | Ücretsiz planı yükseltme | admin hediyeleri ve plan değişimi admin route'larıdır; `POST /api/plan` sahip route'udur |
-| E | Ödemelerin yanlışlıkla açılması | anahtar değişimi admine posta atar |
+| S | Artık satılmayan bir fiyatla elle açılan bir checkout | yeni bir abonelik yalnızca satılan bir fiyatla başlar, ya da fiyat değiştikten veya planı durdurulduktan sonraki bir gün içinde (`prices::still_sold`) |
+| D | İptalleri ve yenilemeleri durdurmak için son fiyatı kaldırmak | anahtarlar oradayken ve herhangi bir fiyat bir kez satıldıysa sürerler (`prices::runs`) |
+| D | Paddle'ın takılması | herkese açık fiyatları kendi thread'i okur, hiçbir istek onları beklemez; bir satın alma, bir iptal ya da adminin bir kodu için aynı anda 3 istek bekler, sonraki 503 `paddle_busy` alır |
+| E | Ücretsiz planı yükseltme | admin hediyeleri ve plan değişimi admin route'larıdır; `POST /api/plan` sahip route'udur ve yalnızca solo'yu ya da satılan bir planı alır, asla daha pahalı birini değil. Ücretsiz olan yalnızca solo'dur, bunu tablo da sunucu da denetler |
+| T | Yanlış bir fiyat kodunun bir planı başka bir tutara satması | bir kod saklanmadan önce Paddle'a sorulur: aktif, dolar, yerindeki gibi yenilenen, ve production'da ay planın söylediği kadar (`price_differs`); değişikliğin postasında kod, Paddle'daki adı ve tutar vardır |
+| T | İnsanlarda olan bir planın limitlerinin ya da fiyatının altlarından değişmesi | plan birinde olduktan sonra reddedilir (`plan_used`); başka bir sayı başka bir plan ister |
+| D | Birinde olan ya da birinin ödediği bir planın gitmesi | yalnız satıştan kalkmış bir plan silinebilir; hiçbir hesapta, abonelikte, hediyede ya da başvuruda yokken ve son satışından bir gün sonra; plan veren onun satırını tutar, silme bekler (`auth/plan_store.cpp`) |
+| E | Ödemelerin yanlışlıkla açılması | kritik bir iştir, postası ne yaptığını söyler ve her admin bunu duyar |
 
 ---
 
@@ -630,7 +652,7 @@ Burada bütün oyunlar tek bir domain'i paylaşır. Bu yüzden biri onu diğerle
 
 ---
 
-Bu belge 2026-12-22 tarihindeki kod durumundan, bölüm 12 ise 2026-12-27 tarihindekinden yazılmıştır. Bir güven sınırı, route veya limit değiştiğinde güncelleyin.
+Bu belge 2026-12-22 tarihindeki kod durumundan, bölüm 4, 9 ve 12 ise 2026-12-28 tarihindekinden yazılmıştır. Bir güven sınırı, route veya limit değiştiğinde güncelleyin.
 
 ## Bildirim
 

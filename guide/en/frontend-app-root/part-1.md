@@ -107,11 +107,11 @@ Pure rendering. `content` is the landing content (renamed `c`), `docsUrl` is the
    - **Engines** (`#engines`): cards per game engine item. Status `ready`, `progress`, or anything else (soon) picks one of three styles. Optional install command in `<code>` and optional external link (`target="_blank"`, `rel="noopener noreferrer"`).
    - **Demos** (`#demos`, needs items): per demo an article with the image `/landing/inkpop.svg` (always this same picture, `unoptimized`, with its alt text from `pictureAlt`), a logo made by splitting the name at 3 characters (first 3 plain, rest in `<em>`), tags, text, optional `uses`, optional download link (`download` attribute), optional store text.
    - **Stories** (`#stories`, needs at least one valid story): `Stories`.
-   - **Pricing** (`#pricing`): `PricingPlans`. Plan ids and featured flags come from the static list `plans` in `lib/site-data` by index (`plans[index]?.id`, `Boolean(plans[index]?.featured)`). `offers` is passed only when `offers?.enabled`. `yearly` is true when payments are enabled and any plan has a `"year"` interval.
+   - **Pricing** (`#pricing`): `PricingPlans` with `cards`, the plans of the server as `cardsOf` made them in `SiteLanding`, the cheapest first. `offers` and `intervals` are passed only when `offers?.enabled`. Without a single plan the section and its link in the nav stay away.
    - **FAQ** (`#faq`): `Faq`.
    - **Closing** (`c.closing`): a title and another `StartLink` (label `c.closing.button`, open text `c.nav.open`).
    After the three steps come the game jams the admin shows on the landing, `JamCards` with what `fetchShownJams` read, only when there is one ([frontend-jams](../frontend-jams/part-1.md#the-strips-on-the-landing)).
-4. **Footer** (`c.footer.visible`): `PageLinks` from `components/pages/page-links.tsx`, the same foot that the engine pages, comparisons and guides have. It gets the language, the docs address and whether the pricing section is shown (`pricing={c.pricing.visible}`, else its link would lead nowhere). It draws the logo, the links of the site, every page of `lib/pages` in three groups and the legal links. The optional note and the credit of the content are its children, small print below them.
+4. **Footer** (`c.footer.visible`): `PageLinks` from `components/pages/page-links.tsx`, the same foot that the engine pages, comparisons and guides have. It gets the language, the docs address and whether the pricing section is shown (`pricing`, else its link would lead nowhere). It draws the logo, the links of the site, every page of `lib/pages` in three groups and the legal links. The optional note and the credit of the content are its children, small print below them.
 
 Edge cases: the section ids in the nav must match the section ids below. The Physics section has an id `physics` but no nav link. `connections`, `network`, `files`, `testing`, `engines`, `demos`, `stories` also have no nav link.
 
@@ -124,8 +124,8 @@ Edge cases: the section ids in the nav must match the section ids below. The Phy
 #### `generateMetadata()` (exported async)
 Called by Next.js for the `<head>`. Gets `getSite()` and `siteOrigin()`, then takes `seo` from the landing content. Builds a share image `{origin}/share-image` (1200x630 PNG). Returns: `metadataBase`, absolute title, description, canonical `/`, robots index/follow only when `site.public && seo.visible` (else noindex, nofollow), OpenGraph (`type: website`, `url: /`, `siteName: Ansekai`, locale `tr_TR` if language is `tr` else `en_US`), and a Twitter `summary_large_image` card. Side effects: a call to fetch the site (network to the backend, probably cached; unclear).
 
-#### `StructuredData({ content, offers, docsUrl })` (private, async)
-Emits a `<script type="application/ld+json">` (schema.org data) so search engines read facts. The graph has: `WebSite`, `Organization` (logo `/icon.svg`, `sameAs` the docs when set), `SoftwareApplication` (category `DeveloperApplication`, OS `Linux`, `image` the share image, `publisher` the organization, `softwareHelp` the docs url when set, offers for plans `solo`, `studio`, `live`, each named from the `plans` list in `lib/site-data` (falls back to the id), with price from `monthlyPrice(plan, offers)` (monthly dollar price from `lib/listing.ts`) formatted with 2 decimals, currency, URL `/#pricing`, category `free` when the price is 0 else `subscription`), and `FAQPage` only when the FAQ is visible and has items. The JSON has every `<` replaced by the text `\u003c` so a `<` in an admin's word cannot close the script tag (an injection guard). Uses `dangerouslySetInnerHTML` for that reason; keep the escape.
+#### `StructuredData({ content, cards, offers, docsUrl })` (private, async)
+Emits a `<script type="application/ld+json">` (schema.org data) so search engines read facts. The graph has: `WebSite`, `Organization` (logo `/icon.svg`, `sameAs` the docs when set), `SoftwareApplication` (category `DeveloperApplication`, OS `Linux`, `image` the share image, `publisher` the organization, `softwareHelp` the docs url when set, an offer for each of the `cards`, the same the landing shows, with price from `monthlyPrice(card, offers)` (monthly dollar price from `lib/listing.ts`) formatted with 2 decimals, currency, URL `/#pricing`, category `free` for the free plan else `subscription`), and `FAQPage` only when the FAQ is visible and has items. The JSON has every `<` replaced by the text `\u003c` so a `<` in an admin's word cannot close the script tag (an injection guard). Uses `dangerouslySetInnerHTML` for that reason; keep the escape.
 
 #### `SiteLanding()` (private, async)
 Loads `getSite()` and `publicOffers(header "x-ansekai-client")` at the same time with `Promise.all`. The header holds the client address (set by the proxy; unclear exactly, see `lib/listing.ts`). Computes the landing content. Renders `StructuredData` only if `listed(site)` (public, landing on, seo visible), then `Landing` with `hero={site.hero}`. `docsUrl` falls back to `""`.
@@ -159,7 +159,7 @@ Builds `/robots.txt`. If the site is not public, or has no landing, or the SEO v
 
 - Hidden sections: the nav links check the same `visible` flags as the sections. If you add a section, add both.
 - Lists that use `index % length` (crew, gaugeFills, slotScenes) repeat pictures; they never crash on more items.
-- Pricing relies on index matching between `c.pricing.plans` (words) and `plans` in `lib/site-data` (ids). If the admin has more plan cards than `plans` entries, the id is `undefined`.
+- The words of the admin on a card are found by the name of the plan. A plan that gets another name loses them, the landing editor lists them as belonging to no plan.
 - The `StructuredData` `<` escape must stay. `heroPick` has the same one for its list of scenes.
 - `<style>`, `<script>` and `HeroScene` of the hero belong together and in this order: the script reads its section with `document.currentScript.parentElement`, and without the rules no picture of a scene is shown.
 - A new `<img>` or `Image` gets the placeholder by itself. One that must never have it needs a `src` with `.svg`, `data:` or `blob:`.
@@ -176,4 +176,4 @@ Builds `/robots.txt`. If the site is not public, or has no landing, or the SEO v
 - **Change the scenes behind the headline:** an admin does it on the Landing page of the admin side (`[admin]/admin-hero.tsx`). The ones that come with the site are in `lib/hero.ts`.
 - **Change the placeholder of pictures:** the look is in `globals.css`, when it ends is the script `pictures` in `layout.tsx`.
 - **Change fonts or the phone bar color:** edit `display`, `body` or `viewport` in `layout.tsx`.
-- **Add a plan to search-engine prices:** add its id to `sellable` in `StructuredData` (it must be a `PlanId`).
+- **Add a plan to search-engine prices:** nothing to do here, a plan that is sold is among the cards and in the data for search engines by itself.

@@ -153,6 +153,12 @@ A server that installs releases can't build in place anymore, `push.sh` and a pl
 
 ### Going back
 
+A release below 1.25.0 takes the price codes from the lines of the env file that end with `_PRICES`, put them back first if they are gone. And no account may have a plan the admin made: those releases know Solo, Studio and Live and nothing else. The main has the list. End the plan of each of these accounts on the page Users first, and give one of the three in its place:
+
+```sh
+runuser -u postgres -- psql ansekai -c "SELECT COALESCE(email, username), plan FROM users WHERE plan NOT IN ('solo', 'studio', 'live')"
+```
+
 On one server, `ansekai-release rollback` goes back to the release before, one step and not two. The next start doesn't take the release it left; it comes again when the admin tries the node again on the network page, or with `ansekai-release update`. For every server, go back on the main and give that release a new sequence, it goes out in a rollout like a new one. A node that never left it only takes the new number, nothing restarts there. Press Pause on the network page before that: the rollout of the release the main left goes on to the nodes that still wait until `announce` is done:
 
 ```sh
@@ -178,8 +184,8 @@ From step 3 a server takes nothing the old key signed and no list older than the
 
 Plans are sold through Paddle, which takes the cards, handles the taxes and sends the invoices. Without its settings payments stay off and the admin gives plans by hand. Paddle has two separate accounts: the sandbox, to try with test cards, and production, to sell. Do the steps below on each, both stay in the env file and the admin side switches between them.
 
-1. **Products and prices.** In Paddle, Catalog > Products: a product for Studio and one for Live, each with a monthly and a yearly recurring price in USD. The site shows $49 and $299 a month and ten months for a year, $490 and $2,990, so the prices of Paddle should match. A price with a free trial wants a second price without it on the same product, written as a fourth part after the first one (`studio:month:pri_with_trial:pri_without_trial`): the trial is for a first subscription, an account that had one gets the other price, and a trial that comes anyway is ended by the webhook and charged at once (the API key needs to write subscriptions for it). One more product, named Usage, without a price: the use above a plan is charged under it with a price made for each month.
-2. **Keys.** Developer Tools > Authentication: an API key with the permissions to read and write customers, transactions, subscriptions, notifications and customer portal sessions and to read prices, and a client side token for the checkout in the browser.
+1. **Products and prices.** In Paddle, Catalog > Products: a product for each plan that is sold, like Studio and Live, each with a monthly and a yearly recurring price in USD. The site shows what the plan costs a month, $49 and $299 for these two, and the monthly price in Paddle has to be the same; ten months for a year is a good price. A price with a free trial wants a second price without it on the same product: the trial is for a first subscription, an account that had one gets the other price, and a trial that comes anyway is ended by the webhook and charged at once (the API key needs to write subscriptions for it). One more product, named Usage, without a price: the use above a plan is charged under it with a price made for each month.
+2. **Keys.** Developer Tools > Authentication: an API key with the permissions to read and write customers, transactions, subscriptions, notifications and customer portal sessions and to read prices and products, and a client side token for the checkout in the browser.
 3. **Webhook.** Developer Tools > Notifications: a destination at `https://your.domain/api/billing/paddle` with every `subscription.*` event, `transaction.completed`, `adjustment.created` and `adjustment.updated`. The last three tie refunds and chargebacks of use to its charges. Its secret key, the long one that starts with `pdl_ntfset_`, goes in the settings; the id of the destination is shorter and doesn't work.
 4. **Domain.** Checkout settings: approve the domain of the site, Paddle only opens its checkout on approved domains.
 5. **Settings.** In `/etc/ansekai/ansekai.env`, then `systemctl restart ansekai`. Write each value alone on its line, a comment after it would become part of it:
@@ -188,22 +194,22 @@ Plans are sold through Paddle, which takes the cards, handles the taxes and send
 ANSEKAI_PADDLE_SANDBOX_API_KEY=pdl_sdbx_apikey_...
 ANSEKAI_PADDLE_SANDBOX_WEBHOOK_SECRET=pdl_ntfset_...
 ANSEKAI_PADDLE_SANDBOX_CLIENT_TOKEN=test_...
-ANSEKAI_PADDLE_SANDBOX_PRICES=studio:month:pri_...,studio:year:pri_...,live:month:pri_...,live:year:pri_...
 ANSEKAI_PADDLE_SANDBOX_USAGE_PRODUCT=pro_...
 ANSEKAI_PADDLE_PRODUCTION_API_KEY=pdl_live_apikey_...
 ANSEKAI_PADDLE_PRODUCTION_WEBHOOK_SECRET=pdl_ntfset_...
 ANSEKAI_PADDLE_PRODUCTION_CLIENT_TOKEN=live_...
-ANSEKAI_PADDLE_PRODUCTION_PRICES=studio:month:pri_...,studio:year:pri_...,live:month:pri_...,live:year:pri_...
 ANSEKAI_PADDLE_PRODUCTION_USAGE_PRODUCT=pro_...
 ```
 
 `install.sh` writes this file only on the first run, a server installed before keeps its own: add the lines by hand. The settings without `SANDBOX_` or `PRODUCTION_` still work, as the ones of `ANSEKAI_PADDLE_ENVIRONMENT`.
 
-The `PRICES` lines can stay empty. The Setup page of the admin side lists the active prices of Paddle that renew every month or year, and the admin picks one for each plan and interval, with the same price without its trial for a second subscription. The server asks Paddle about each before it keeps them, a pick there wins over the env file, and the admin email gets a mail at every change. A price that is replaced isn't sold anymore, but the subscriptions on it keep their plan.
+6. **Prices of the plans.** On the page Plans of the admin side each plan has its codes, `pri_...` for a month and a year, for the sandbox and for real money, and beside each the one without its trial. The server asks Paddle about a code before it keeps it: it is active, renews every month or year, is in USD, and for real money the month costs what the plan says. A code belongs to its plan and interval for good, for another plan make another price in Paddle. A code that is replaced isn't sold any more, but the subscriptions on it keep their plan and what they pay, and a checkout that stood open still ends well for a day. The first code for the environment that runs starts payments, also while its plan isn't on sale: from then on use above the plans has a price. New codes, a new plan, selling and deleting one ask for the password, the app and a code by mail.
 
-6. **Switch.** The Setup page of the admin side shows which environment runs and moves payments to the other. Only an admin with a confirmed email can, and that email gets a mail at every switch. A subscription only gives its plan while its own environment runs, one bought with a test card never gives a plan in production.
+Until 1.25.0 the codes stood in the env file, in lines that end with `_PRICES`. The first start of a newer server takes them into the database, says so in the log, and never reads them again. A release below 1.25.0 still needs them, so let the lines go once you are sure you won't go back. A line it can't use, like one of a plan that doesn't exist, is left out and named in the log.
 
-A subscription moves the account to its plan as soon as Paddle tells the webhook. A running subscription keeps its plan, a cancel waits for the end of the period that was paid for, a payment that fails keeps the plan while Paddle tries again and a subscription that Paddle cancels moves the account to Solo. Every plan includes some use a month, $2, $20 and $75; above it only what the developer allows in the overage limits of the account and of each game, nothing by default. The main charges that use every week once it passes a dollar, and before a cancel. Every server stops what costs in a game that reached its limit, sign in and Player Data go on.
+7. **Switch.** The Setup page of the admin side shows which environment runs and moves payments to the other, once a plan that is sold has a price there. It is a critical action like the ones of the plans, and every admin gets a mail after it. A subscription only gives its plan while its own environment runs, one bought with a test card never gives a plan in production.
+
+A subscription moves the account to its plan as soon as Paddle tells the webhook. A running subscription keeps its plan, a cancel waits for the end of the period that was paid for, a payment that fails keeps the plan while Paddle tries again and a subscription that Paddle cancels moves the account to Solo. Every plan includes some use a month, $2, $20 and $75 for Solo, Studio and Live; above it only what the developer allows in the overage limits of the account and of each game, nothing by default. The main charges that use every week once it passes a dollar, and before a cancel. Every server stops what costs in a game that reached its limit, sign in and Player Data go on.
 
 A refund of a plan in Paddle doesn't end its subscription: cancel the subscription in Paddle too, the webhook moves the account to Solo. A refund or a chargeback of use above a plan shows on that charge in the panel and is never charged again.
 
@@ -308,13 +314,25 @@ Members of a network call each other by the name of each server, so the main is 
 
 ## The second step of the admin
 
-On the Setup page of the admin side, turn on **Second step**: after the password the admin types a code of an authenticator app. It shows ten recovery codes once, each signs in once without the phone. With the phone and the codes both gone, on the server:
+The admin side asks every admin for an authenticator app before it shows anything else: after the password the admin types a code of the app. Setting it up shows ten recovery codes once, each signs in once without the phone.
+
+The admin side itself opens with the password, a code of the app and a code by mail, and stays open for eight hours or until **Lock**. Right after a sign in with the password and the app only the code by mail is missing. What does harm in the wrong hands, like taking a server out of the network, turning payments on or deleting a page of the docs, asks for all three once more, and its mail says what the code is for. After it is done every admin gets a mail.
+
+When mails don't arrive, the server prints a code. Ask for one on the admin side first, then, on the main server as root:
+
+```sh
+/opt/ansekai/src/Ansekai/backend/build/ansekai --admin-code
+```
+
+It shows what the code is for and who asked, makes a new code for it and prints it. The code of the mail stops working with that.
+
+Who lost the phone signs in with a recovery code, opens the admin side with the code by mail within ten minutes, and turns the second step off there with another recovery code. With the phone and the codes both gone, or for an admin that never gave an email, on the server:
 
 ```sh
 runuser -u postgres -- psql ansekai -c "UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE is_admin; DELETE FROM recovery_codes;"
 ```
 
-Ten wrong codes after a right password in a quarter of an hour stop the sign in of that admin for the rest of it, and the alerts tell you: someone has the password.
+Ten wrong codes after a right password in a quarter of an hour stop the sign in of that admin for the rest of it, and the alerts tell you: someone has the password. Ten wrong passwords or codes on the admin side itself hold back only what asks for them there, and every admin gets a mail.
 
 ## Taking it off
 

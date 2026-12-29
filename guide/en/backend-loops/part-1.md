@@ -215,7 +215,7 @@ The SELECT column list for a loop row: id, name, tick_rate, running, live_versio
 #### `loop_json(const Row&)`
 Builds the JSON of a loop: `id`, `name`, `tickRate`, `running`, `updatedAt`, `liveVersion` (or null), `lastError` (or null), `stats`.
 
-#### `plan_json(const Plan&)`
+#### `limits_json(const Plan&)`
 `{maxLoops, maxTickRate, budgetMs}`.
 
 #### `panel_list` (GET `/api/game/loops?id=<game>`)
@@ -273,7 +273,7 @@ Registers everything, all with `RouteMode::Blocking` (the handler may block on t
 Selects loops with `running` and a `live_version` whose game and user are not stopped (the macro `ANSEKAI_GAME_STOPPED("g","u")` from `games/games.hpp`) and `launch`es each.
 
 #### `apply_plan`
-For each game of the owner: first the cache on disk of the account goes down to what the plan allows (`cache::shrink_account`). Then it walks the running loops oldest first; those beyond `plan.max_loops` are set `running = false` with `last_error = 'the plan allows fewer loops'` and stopped; the others get the new `budget_ms`. Then every loop rate above the plan's maximum is lowered in the database and in running instances.
+Does nothing for a plan this server doesn't know: what it stops and drops doesn't come back by itself. Else for each game of the owner: first the cache on disk of the account goes down to what the plan allows (`cache::shrink_account`). Then it walks the running loops oldest first; those beyond `plan.max_loops` are set `running = false` with `last_error = 'the plan allows fewer loops'` and stopped; the others get the new `budget_ms`. Then every loop rate above the plan's maximum is lowered in the database and in running instances.
 
 #### `stop_game`
 First `rooms::stop_game` (rooms run code too), then marks all running loops of the game `running = false` with the reason and stops every one that runs here (`Host::stop_game`).

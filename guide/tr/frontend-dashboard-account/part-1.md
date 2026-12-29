@@ -32,9 +32,9 @@ Next'in yönlendiricisi (router) tarafından `/dashboard/account` adresi için �
 Tarayıcı sekmesi başlığını "Account · Ansekai" yapar.
 
 #### `Account()` (async, private)
-Mevcut kullanıcıyı çeker (`@/lib/auth` içinden `getCurrentUser`). Kullanıcı yoksa `redirect("/login")` çağırır. Fatura bilgisini ve oyun listesini ancak ondan sonra paralel olarak çeker (`getBilling`, `getGames`), sitenin adresiyle birlikte (`siteOrigin`): hesap olmadan `getGames` hata fırlatır. Bir plan etiketi hesaplar: `user.plan === "unlimited"` ise "Unlimited", değilse `plans` içindeki (`@/lib/site-data`) eşleşen kaydın `name` değeri, o da yoksa ham plan id'si. Şunları çizer:
+Mevcut kullanıcıyı çeker (`@/lib/auth` içinden `getCurrentUser`). Kullanıcı yoksa `redirect("/login")` çağırır. Fatura bilgisini ve oyun listesini ancak ondan sonra paralel olarak çeker (`getBilling`, `getGames`), sitenin adresiyle birlikte (`siteOrigin`): hesap olmadan `getGames` hata fırlatır. Bir plan etiketi hesaplar: `user.plan === "unlimited"` ise "Unlimited", değilse `ownPlan(user)` adı (`@/lib/plans` içinden). Şunları çizer:
 - `ProfileCard`: email, displayName, avatar ile.
-- `EmailCard`: email ve `hasPassword={user.hasPassword !== false}` ile (yani alan yoksa "parolası var" sayılır).
+- `EmailCard`: email ve `hasPassword={user.hasPassword !== false}` ile (yani alan yoksa "parolası var" sayılır) ve `admin={user.isAdmin}` ile.
 - `TelegramCard` (sunucuda bot yoksa hiçbir şey çizmez).
 - Ortak `Notifications` bileşenini kullanan bir Bildirimler bölümü; plan "solo" ise `solo` true, ayrıca email ve `row` yerleşimi.
 - `docsAddress` ile `ConnectedApps`: sitenin adresi ve `/mcp/docs`.
@@ -71,15 +71,15 @@ State: `name` (girdi metni), `saved` (son kaydedilen ad), `picture` (avatar URL'
 İki adımlı bir akış. Adım 1: yeni e-postayı yazmak (hesabın parolası varsa parolayı da) ve kod istemek. Adım 2: yeni adrese gelen kodu yazmak (parolası olmayan hesaplarda ayrıca mevcut adrese gelen kodu da). E-posta ancak bundan sonra değişir; böylece kimse bir hesabı sahibi olmadığı bir adrese taşıyamaz.
 
 #### `problems` (sabit)
-Hata kodundan mesaja eşleme: `invalid_email`, `email_taken`, `too_many_codes`, `wrong_code`, `code_expired`, `rate_limited`, `password_required`, `wrong_password`, `too_many_logins`, `current_code_required`. Bilinmeyen kodlar "Couldn't do that. Try again." verir.
+Hata kodundan mesaja eşleme: `invalid_email`, `email_taken`, `too_many_codes`, `wrong_code`, `code_expired`, `rate_limited`, `password_required`, `wrong_password`, `too_many_logins`, `too_many_tries`, `current_code_required`. Bilinmeyen kodlar "Couldn't do that. Try again." verir.
 
-#### `EmailCard({ email, hasPassword })`
-State: `current` (gösterilen e-posta), `editing`, `typed` (yeni e-posta), `password`, `ticket` (yeni adres için `{ticket, email}` nesnesi), `oldTicket` (mevcut adres için aynı biçim, yalnızca sunucu isterse; form `ticket.ticket` ve `oldTicket.ticket` değerlerini geri gönderir), `code`, `currentCode`, `pending`, `message`.
+#### `EmailCard({ email, hasPassword, admin })`
+State: `current` (gösterilen e-posta), `editing`, `typed` (yeni e-posta), `password`, `second` (authenticator uygulamasının altı rakamı), `ticket` (yeni adres için `{ticket, email}` nesnesi), `oldTicket` (mevcut adres için aynı biçim, yalnızca sunucu isterse; form `ticket.ticket` ve `oldTicket.ticket` değerlerini geri gönderir), `code`, `currentCode`, `pending`, `message`.
 
 - `post(path, body)`: pending'i ayarlar, mesajı temizler, JSON POST eder, `{error, email, code, current}` okur. ok olmayan cevapta eşlenmiş sorun mesajını ayarlar. Başarıda cevabı, hata ya da ağ hatasında `null` döndürür (ağ hatası mesajı: "Can't reach the server. Check your connection."). pending'i iki yolda da temizler.
 - `close()`: düzenleme modundan çıkar ve ticket, eski ticket, yazılan e-posta, parola ve iki kodu siler.
 - Görünüm 1 (düzenlemiyor): mevcut e-postayı ve bir "Change" düğmesini gösterir.
-- Görünüm 2 (düzenleniyor, henüz ticket yok): form. Gönderim, `hasPassword` ise `{ email, password }`, değilse `{ email }` ile `/api/account/email` adresine POST eder. Cevapta `code` varsa onu `ticket` olarak saklar, `answer.current` değerini `oldTicket` olarak saklar (ya da null) ve parolayı temizler. İki düğme yerleşimi vardır: parola varsa gönder düğmesi parola alanının altındadır ve e-posta ile parola dolana kadar devre dışıdır; parola yoksa düğme e-posta alanının yanındadır ve bir ipucu, kodun hem yeni hem mevcut e-postaya gittiğini söyler. "Cancel" `close` çağırır.
+- Görünüm 2 (düzenleniyor, henüz ticket yok): form. Gönderim, `hasPassword` ise `{ email, password }`, değilse `{ email }` ile `/api/account/email` adresine POST eder. Bir admin (`admin`) için authenticator uygulamasının kodu da ayrı bir alandır ve `second` olarak gider: admin tarafının kodları bu e-postaya gider. Alan her denemeden sonra boşalır, uygulamanın bir kodu bir kez çalışır. Cevapta `code` varsa onu `ticket` olarak saklar, `answer.current` değerini `oldTicket` olarak saklar (ya da null) ve parolayı temizler. İki düğme yerleşimi vardır: parola varsa gönder düğmesi parola alanının altındadır ve e-posta ile parola dolana kadar devre dışıdır; parola yoksa düğme e-posta alanının yanındadır ve bir ipucu, kodun hem yeni hem mevcut e-postaya gittiğini söyler. "Cancel" `close` çağırır.
 - Görünüm 3 (ticket var): form. Kodlar yazıldıkları gibi gider; girdilerde `autoCapitalize="characters"` vardır, yazım denetimi yoktur. Gönderim `/api/account/email/code` adresine `{ ticket, code }` POST eder; `oldTicket` varsa ayrıca `{ currentTicket, currentCode }` ekler. Cevapta `email` varsa `current` değerini ayarlar, `close()` çağırır, "Your email is changed." gösterir ve `router.refresh()` yapar. Confirm düğmesi pending iken, kod boşken ya da eski ticket varken mevcut kod boşken devre dışıdır.
 - Mesajlar sorunlar için `role="alert"`, diğerleri için `role="status"` kullanır.
 - Uç durum: Confirm adımının hatası (örneğin `wrong_code`) formları açık tutar, böylece kullanıcı yeniden deneyebilir; `code_expired` Cancel ile baştan başlamak demektir.

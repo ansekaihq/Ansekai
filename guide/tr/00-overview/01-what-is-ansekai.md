@@ -60,7 +60,7 @@ README bunu tek cümleyle sayar. Burada parçalara ayrılmış hali var (her par
 | Cache (Önbellek) | Hızlı geçici depolama, bellekte ve diskte | `backend/src/cache` |
 | Mail | Unutulan bir şifre ya da yeni bir e-posta için kodlar ve geliştiricinin tasarladığı mailler, oyunculara geliştiricinin kendi mail adresinden ya da Ansekai'nin oyuna verdiği bir adresten gider | `backend/src/game_mail` |
 | Content (İçerik) | Birçok dilde metinler ve uzaktan ayar (oyunun yeni sürümü olmadan değiştirebildiğin ayarlar) | `backend/src/content` |
-| Billing, planlar, kullanım | Solo, Studio ve Live gibi planlar, bir oyunun ne kullandığını sayma, fiyatlar | `backend/src/billing`, `usage`, `limits` |
+| Billing, planlar, kullanım | Ücretsiz Solo'nun yanında adminin yaptığı, Studio ve Live gibi planlar, bir oyunun ne kullandığını sayma, fiyatlar | `backend/src/billing`, `usage`, `limits` |
 | Çok sunucu | Bir kurulum, birçok bölgede sunuculardan oluşan bir ağ olabilir | `backend/src/network`, [docs/cluster.md](../../../docs/cluster.md) |
 | Yapay zeka asistanları | Asistanların paneli kullanabilmesi için `/mcp` adresinde uzak bir MCP ucu; arkasında OAuth 2.1. Yalnızca dokümanlar `/mcp/docs`'ta, herkes için | `backend/src/mcp`, `backend/src/oauth` |
 

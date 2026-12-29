@@ -46,11 +46,12 @@ Ayrıca sabitler ve limitler tablosu, "dikkat edilecekler" ve "nasıl değiştir
 ## Temel kavramlar
 
 - Server component: Next.js sunucusunda çalışır, veri okur, yönlendirir. Client component (`"use client"`): tarayıcıda çalışır, state tutar.
-- Plan: `solo` (ücretsiz), ücretli planlar, `unlimited` (limitsiz sunucu; sayfa oradan yönlendirir). `plans` listesindeki (`@/lib/site-data`) sıra ucuzdan pahalıya demektir.
-- Interval: `month` veya `year`. Yıllık fiyat, `dollarsOf` içinde aylık x `monthsInYear` (10).
-- Offers: Paddle'dan gelen gerçek fiyatlar ve denemeler. Sitedeki liste fiyatı sadece yedektir.
+- Plan: `solo` (ücretsiz), adminin yaptığı ücretli planlar (satılanlar `/api/site` içindedir), `unlimited` (limitsiz sunucu; sayfa oradan yönlendirir). Fiyat sırasıyla dururlar.
+- Hesabın planı: hesapta olan plan, artık kimse satın alamasa da (`@/lib/plans` içinde `ownPlan`).
+- Interval: `month` veya `year`. Paddle'da yıllık fiyat yokken yıl on ay olarak gösterilir.
+- Offers: Paddle'dan gelen gerçek fiyatlar ve denemeler. Planın kendi fiyatı sadece yedektir.
 - Webhook: ödemeden sonra Paddle backend'i çağırır, planı backend açar. Tarayıcı sadece `/api/billing`'i yoklar.
-- Usage charge: planın içerdiğinden fazla kullanım için aylık alınan para.
+- Usage charge: planın içerdiğinden fazla kullanım için, bir doları geçince her hafta alınan para.
 - Plan request: admin'den ücretsiz plan istemek için form (jam, okul).
 - Çalışan abonelik planını korur; değiştirmek için iptal et, bitmesini bekle, yenisini al.
 

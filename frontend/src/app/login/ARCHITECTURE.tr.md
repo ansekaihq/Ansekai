@@ -20,7 +20,7 @@ Fonksiyon ayrıntıları: [bölüm 1](../../../../guide/tr/frontend-app-login/pa
 
 - `page.tsx` bir sunucu bileşenidir. Sayfayı kimin görebileceğine karar verir (girişliler çıkar), dili ve bayrakları sunucu ayarlarından alır ve forma verir.
 - `auth-form.tsx` bir istemci bileşenidir. Tüm form durumunu tutar ve arka uçla `fetch` ile konuşur.
-- `second-step.tsx` ikinci faktör adımının iki parçasını tutan istemci dosyasıdır: `CodeBoxes` (`inputMode="numeric"`, `autoComplete="one-time-code"`, `maxLength=6` olan tek saydam input üstüne çizilen altı kutu; altıncı rakam `onFull` çağırır, o da kodu hemen gönderir) ve `CodeWindow` (30 sn'lik TOTP penceresinin kalan saniyesini cihaz saatinden gösteren, 250 ms'de bir tıklayan halka, `role="timer"`).
+- `second-step.tsx` ikinci faktör adımının iki parçasını tutan istemci dosyasıdır, admin tarafının kilit ekranı da onları kullanır: `CodeBoxes` (`inputMode="numeric"`, `autoComplete="one-time-code"`, `maxLength=6` olan tek saydam input üstüne çizilen altı kutu; altıncı rakam `onFull` çağırır, o da kodu hemen gönderir) ve `CodeWindow` (30 sn'lik TOTP penceresinin kalan saniyesini cihaz saatinden gösteren, 250 ms'de bir tıklayan halka, `role="timer"`).
 - `lib/return-to.ts` (bu modülün dışında) `returnKey`, `safeReturn`, `takeReturn` tutar.
 
 ## Ana veri akışları

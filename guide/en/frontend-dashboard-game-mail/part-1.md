@@ -75,7 +75,7 @@ Why no mail goes out right now. It shows the first of these and nothing when non
 |---|---|---|
 | the game has no address | "No address is connected yet" | "Get an address" |
 | a tested account of the owner rests after an error | `<address> stopped`, where it stopped (`stageText`) and how many mails wait | "Open the settings" |
-| no address is the main one | "No address sends the codes yet". This happens on Solo with an address from Ansekai alone, it only sends tests there | "Open the settings" |
+| no address is the main one | "No address sends the codes yet". This happens with an address from Ansekai alone on a plan without mails a day, like Solo: it only sends tests there | "Open the settings" |
 | the main account isn't tested | `<address> isn't tested yet` | "Send a test" |
 
 All links lead to the Mail tab of the settings. An address from Ansekai that rests is left out: it does that for a moment all the time, and its card in the settings says when something is wrong.

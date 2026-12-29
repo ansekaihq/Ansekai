@@ -71,7 +71,7 @@ Players are paged (`perPage` from the backend). Search 250 ms debounce, count 30
 
 ## Tests
 
-No test file in this folder; the only frontend test script is `node --test src/lib/kumi/*.test.ts`, unrelated. The backend routes are covered by `Ansekai/backend/tests/e2e/players.py`.
+No test file in this folder; what `npm test` runs in the frontend is unrelated. The backend routes are covered by `Ansekai/backend/tests/e2e/players.py`.
 
 ## How to add / change
 

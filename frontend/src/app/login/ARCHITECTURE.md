@@ -20,7 +20,7 @@ Detail per function: [part 1](../../../../guide/en/frontend-app-login/part-1.md)
 
 - `page.tsx` is a server component. It decides who may see the page (signed in users leave), picks the language and flags from the server settings, and hands them to the form.
 - `auth-form.tsx` is a client component. It holds all form state and talks to the backend with `fetch`.
-- `second-step.tsx` is a client file with two pieces of the second-factor step: `CodeBoxes` (six boxes drawn over one transparent input with `inputMode="numeric"`, `autoComplete="one-time-code"`, `maxLength=6`; the sixth digit calls `onFull`, which posts the code at once) and `CodeWindow` (a ring with the seconds left of the 30 s TOTP window, from the device clock, ticking every 250 ms, `role="timer"`).
+- `second-step.tsx` is a client file with two pieces of the second-factor step, the unlock screen of the admin side uses them too: `CodeBoxes` (six boxes drawn over one transparent input with `inputMode="numeric"`, `autoComplete="one-time-code"`, `maxLength=6`; the sixth digit calls `onFull`, which posts the code at once) and `CodeWindow` (a ring with the seconds left of the 30 s TOTP window, from the device clock, ticking every 250 ms, `role="timer"`).
 - `lib/return-to.ts` (outside this module) holds `returnKey`, `safeReturn`, `takeReturn`.
 
 ## Main data flows

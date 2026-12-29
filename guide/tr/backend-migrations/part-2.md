@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 210 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
+# backend-migrations — bölüm 2: 128 ile 215 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 210 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 215 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -87,7 +87,7 @@ Docs: bir üye başka bir sunucuda oda açabilir, ama yalnızca home'u (home = b
 
 ### `141_prices.sql` — ortam başına Paddle fiyatları
 
-`site_settings.prices` JSONB ekler, varsayılan `{}`, biçim `{"sandbox": {"sell": [...], "old": [...]}}`. Girdisi olmayan bir ortam, env dosyasındaki fiyatları satar. Eskiler satılmaz, ama eski birine bağlı bir abonelik planını korur.
+`site_settings.prices` JSONB ekler, varsayılan `{}`, biçim `{"sandbox": {"sell": [...], "old": [...]}}`. 1.25.0'dan beri bütün fiyatlar burada durur, env dosyası bir kez okunur. Eskiler satılmaz, ama eski birine bağlı bir abonelik planını korur.
 
 ### `142_google_link_docs.sql` — Google ile giriş ve parolayla kayıtlar
 
@@ -364,6 +364,21 @@ Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde du
 ### `210_ready_mail_docs.sql`: Ansekai adreslerinin belgeleri
 Dört sayfayı `replace` ile değiştirir: `mail` (bir oyun adresini nasıl alır, deneme alanlar, bir günün mailleri, adresi iyi tutan şeyler, bir e-postanın hangi kanıtının sayıldığı, kodun duyduğu cevaplar), `plans-and-billing` (planların sayıları, fiyat, limitte ne durur, hediye edilen bir planın bakiyeden devam ettiği), `admin-side` (**Mail** sayfası) ve `configuration` (Amazon SES'in altı ayarı). Tablo değişmez, onlar 206'dadır.
 
+### `211_plans.sql`: veritabanındaki planlar
+`plans` tablosunu yapar: kalıcı id, iki dilde ad ve notlar, cent olarak fiyat, aralığı CHECK olarak duran her limit, bir planın ne zaman durdurulduğu ve silindiği. Ücretsiz olan yalnızca Solo'dur, o hiç durdurulmaz ve silinmez. Solo, Studio ve Live derlemedeki sayılarla yazılır. 002'nin `users.plan` üzerindeki CHECK'i gider, bir hesap tablodaki herhangi bir plana sahip olabilir. Bir node diğer planları, onlara sahip hesaplarla birlikte alır. Bkz. [`plans.cpp`](../backend-auth/part-1.md#srcauthplanscpp--plan-tablosu).
+
+### `212_admin_gate.sql`: admin tarafını açmak ve kritik işler
+`sessions.admin_until` (bu oturumun admin tarafını ne zamana kadar kullanabileceği) ve `sessions.admin_ready_at` (parola ve ikinci adımla bir girişin onu ne zaman yaptığı). `second_factor_tickets.with_password`: ilk adım parolaydı. `users.admin_fails` ve `admin_fails_since`: admin tarafındaki yanlış parola ve kodlar, girişinkilerden ayrı. `admin_confirms` tablosu: bir postanın kodunu bekleyenler, her bilet için özetleri, isteğin özeti, sözleri, denemeleri ve ne zaman kullanıldığı ya da biteceğiyle bir satır.
+
+### `213_plan_prices.sql`: bir aboneliğin ne ödediği
+`billing_subscriptions`, Paddle'ın her olayıyla yazılan `price_id`, `price_cents` ve `currency` sütunlarını alır. Bir planın fiyatları zamanla değişir, bir abonelik kendininkini korur: panel onu gösterir, beklenen gelir onunla sayılır. Önceki satırlar, saatlik kontrol Paddle'a bir kez sorana kadar boştur; ücretsiz denemede olanlar, denemeyi bitiren olaya kadar. Planların fiyatları 141'deki `site_settings.prices` içinde kalır, dosya girdilerinin artık hangi alanları olduğunu yazar.
+
+### `214_plans_docs.sql`: planların, admin tarafının kodlarının ve fiyatların docs metinleri
+`admin-side` sayfasına Planlar sayfası, admin tarafını parola, uygulama ve e-postayla açmak, neyin yeniden sorduğu ve e-posta gelmediğinde ne yapılacağı eklenir. `plans-and-billing`, üç planın yeni bir sunucunun başladıkları olduğunu, birinde olan bir planın asla değişmediğini ve bir planın artık satılmamasının ne demek olduğunu söyler. `configuration`, Paddle ayarlarını, fiyatların nereye gittiğini ve `ansekai --admin-code`'u alır. `installing`, `balance`, `mail`, `cluster`, `errors` ve `rooms` sayfalarında küçük değişiklikler.
+
+### `215_refused_trials.sql`: bitmesi gereken bir deneme
+`billing_subscriptions` için tek bir sütun: `trial_refused`. Admin planın denemesini kapatmışken başlayan bir denemede true olur. Sunucu buna aboneliği ilk kaydettiğinde bir kez karar verir, bu yüzden süren bir deneme bu anahtarla hiç bitmez. Reddedilenleri billing thread'i bitirir, Paddle'a ulaşılamadıysa bir saat sonra da.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -396,11 +411,11 @@ Dört sayfayı `replace` ile değiştirir: `mail` (bir oyun adresini nasıl alı
 - 139'un tetikleyicisi plan geçmişinin yazıldığı tek yerdir; elle insert yapmayın.
 - 134 yalnızca eski varsayılana eşit açıklamalara dokunur.
 - 154 ve 162, docs metninin etiketi içermesine bağlıdır.
-- 198, `mail` sayfasının 196'daki metnine, 199 da 198'deki metnine bağlıdır. 210, bunların `mail` sayfasında bıraktığı metne ve `admin-side` sayfasında 203'e bağlıdır.
+- 198, `mail` sayfasının 196'daki metnine, 199 da 198'deki metnine bağlıdır. 210, bunların `mail` sayfasında bıraktığı metne ve `admin-side` sayfasında 203'e bağlıdır. 214, 210'un `mail` ve `admin-side` sayfalarındaki metinlerine ve 209'a bağlıdır.
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `211_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `215_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143'teki gibi bir bayt sütunu ve bir yardımcı, 177'deki gibi ifade başına tetikleyiciler, bir backfill ve `leave_storage()` güncellemesi.

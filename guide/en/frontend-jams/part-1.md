@@ -57,11 +57,11 @@ The tab **Game jam** in the settings of a game, only for who is in a running jam
 ## The jams on the page Plan
 
 #### `PlanJams({ custom, current })`
-Small strips below the three plans while `user.custom` is there, one for each jam under its own name: what it gives above the plan, its end, and the game it is for. It leads to that game, or to the games while there is none. The home of the panel shows the name of the jam as the plan, or how many there are.
+Small strips below the plans while `user.custom` is there, one for each jam under its own name: what it gives above the plan, its end, and the game it is for. It leads to that game, or to the games while there is none. The home of the panel shows the name of the jam as the plan, or how many there are.
 
 ## The page of the admin
 
-#### `Jams({ adminPath, words, language })`
+#### `Jams({ words, language })`
 The list with the running and the past jams, and one opened with `JamDetails`.
 
 #### `JamEditor({ jam, free, ask, words, onSaved, onClose })`
@@ -76,8 +76,8 @@ The dialog behind **Give a gift** beside the list and **Gift** in a row. A plan 
 #### `useJamGifts(jam, ask)`, `JamGifts` in `jam-gifts.tsx`
 The gifts of the jam in a card of its own, which isn't there without any: what, for whom, how far it is, how many got it and were skipped. While one is going out the list is read again every 3 seconds. One that hasn't begun has a button to cancel it.
 
-#### `jamServer(adminPath, words, language)` in `jam-tools.ts`
-Returns `ask(path, send)`. A `Blob` goes as an image, everything else as JSON.
+#### `jamServer(admin, words, language)` in `jam-tools.ts`
+Returns `ask(path, send)`. `admin` is `useAdmin()` ([the gate of the admin side](../frontend-app-admin/part-3.md#admin-callstsx--every-change-of-the-admin-side)): without `send` it reads, a `Blob` goes as an image, everything else as JSON. Saving, deleting and a gift ask for the codes; when the admin closes that question the text of the answer is empty.
 
 ## lib/jams.ts
 

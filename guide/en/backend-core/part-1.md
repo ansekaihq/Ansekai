@@ -81,7 +81,7 @@ TLS and link ports
 - `insecure_link`: hands out keys without TLS. Only for a developer's machine.
 - `address_limit`: connections one address has at once on each port of players (HTTP and TLS, the link over TCP, WebTransport). Over HTTP the connections of this machine, like those of Caddy, aren't counted.
 - `socket_quiet`: seconds after which a WebSocket that answers no ping is closed. It is asked after a third of them.
-- `admin_second_step`: every admin must set up a second step (TOTP) before the admin side opens. Default true; tests turn it off.
+- `admin_second_step`: every admin must set up a second step (TOTP) before the admin side opens, and opening it and critical actions ask for the codes. Default true; tests turn all of it off.
 - `secret_key_path`: the file with the key that locks the secrets in the database (`site_settings`, the node secrets in `network_members`, the admin authenticator secrets) (64 hex letters). Default `/etc/ansekai/secret.key`. Core only holds the path; `site::secrets::configure` reads the file.
 
 Panel and site
@@ -155,7 +155,7 @@ Nested struct. One Paddle account for one environment. Fields:
 - `api_key`: empty leaves this environment off.
 - `webhook_secret`: of the notification destination that calls `/api/billing/paddle`.
 - `client_token`: for Paddle.js in the browser; it can only open checkouts.
-- `prices`: a string `plan:interval:price_id` split by commas, like `studio:month:pri_01...`.
+- `prices`: a string `plan:interval:price_id` split by commas, like `studio:month:pri_01...`. Only for servers from before 1.25.0: the first start takes it into the database (`prices::take_over`), nothing reads it after that.
 - `usage_product`: the product that use above a plan is charged under.
 Two instances exist: `paddle_sandbox` (to try) and `paddle_production` (to sell). The admin switches between them.
 
@@ -346,7 +346,7 @@ Environment variable, default, and rule for each setting:
 - `ANSEKAI_AWS_ACCESS_KEY_ID`, `ANSEKAI_AWS_SECRET_ACCESS_KEY`, `ANSEKAI_OPERATIONS_URL`: empty.
 - `ANSEKAI_OPERATIONS_EVERY` 21600 (at least 1), `ANSEKAI_COSTS_EVERY` 86400 (at least 1), `ANSEKAI_STORE_GRACE` 86400 (at least 0).
 
-The Paddle loop: for each of `SANDBOX` and `PRODUCTION` it fills a `PaddleAccount` with five fields (`API_KEY`, `WEBHOOK_SECRET`, `CLIENT_TOKEN`, `PRICES`, `USAGE_PRODUCT`). It first reads `ANSEKAI_PADDLE_<ENV>_<FIELD>`. If that is empty and this environment is the one named by `ANSEKAI_PADDLE_ENVIRONMENT`, it falls back to the unprefixed `ANSEKAI_PADDLE_<FIELD>`. So with `ANSEKAI_PADDLE_ENVIRONMENT=production`, `ANSEKAI_PADDLE_API_KEY` fills the production account only. The loop is a local lambda `read` inside the loop body.
+The Paddle loop: for each of `SANDBOX` and `PRODUCTION` it fills a `PaddleAccount` with five fields (`API_KEY`, `WEBHOOK_SECRET`, `CLIENT_TOKEN`, `PRICES`, `USAGE_PRODUCT`). It first reads `ANSEKAI_PADDLE_<ENV>_<FIELD>`. If that is empty and this environment is the one named by `ANSEKAI_PADDLE_ENVIRONMENT`, it falls back to the unprefixed `ANSEKAI_PADDLE_<FIELD>`. So with `ANSEKAI_PADDLE_ENVIRONMENT=production`, `ANSEKAI_PADDLE_API_KEY` fills the production account only. `PRICES` is only there for a server that comes from a release before 1.25.0: billing takes it into the database once. The loop is a local lambda `read` inside the loop body.
 
 Validation after reading (each throws `std::runtime_error`):
 1. `smtp_security` must be `starttls`, `tls` or `none`.

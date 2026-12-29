@@ -12,9 +12,11 @@ Ansekai, çok oyunculu oyunlar için bir backend'dir. Bu klasör, müşteri pane
 ```
 
 - Server sayfaları (3 tane `page.tsx`), `@/lib/auth` içindeki `getCurrentUser`, `getBilling`, `getGames`, `getPlanRequest` ile veri okur, ekran anlamsızsa yönlendirir ve düz prop'ları aşağı verir.
-- Plan sayfası `@/lib/site` içindeki `getSite`'ı da okur: sitede oyunların mailleri için adresler varsa (`readyMail`), `PlanPicker` bir planın günlük mail sayısını (`plans` içindeki `mailsADay`) bir satır olarak ekler.
+- `@/lib/site` içindeki `getSite`'ı da okurlar: `site.plans` satıştaki planlardır, limitleriyle birlikte; `ownPlan(user)` ise hesabın planıdır, artık kimse alamıyorsa bile. O zaman fiyatına göre diğerlerinin arasında, kendi limitleriyle durur. Sitede oyunların mailleri için adresler varsa (`readyMail`), `PlanPicker` bir planın günlük mail sayısını bir satır olarak ekler.
 - Client component'ler `/api/...` adreslerine `fetch` atar. `next.config.ts`, `/api/:path*` isteklerini C++ backend'e yönlendirir (rotalar: `backend/src/billing/billing.cpp`, `backend/src/site/plan_requests.cpp`).
-- Yardımcılar: `@/lib/billing` (`dollarsOf`, `money`, `priceText`, `trialText`, `everyText`, `twelveMonthsText`, `pausedNote`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `@/lib/countries` (`guessCountry`), `@/lib/site-data` (`plans`, `planStats`).
+- Yardımcılar: `@/lib/billing` (`money`, `priceText`, `trialText`, `everyText`, `twelveMonthsText`, `buyable`, `shownInterval`, `pausedNote`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `@/lib/countries` (`guessCountry`), `@/lib/plans` (`perksOf`, `statsOf`, `byPrice`, `ownPlan`).
+- Ödemeler açıkken Paddle kodu olmayan ücretli plan gösterilmez, yıllık kodu olmayan ise aylığında kalır. Yükseltme mi geçiş mi olduğunu fiyat belirler, listedeki yer değil.
+- `SubscriptionCard` aboneliğin gerçekte ne tuttuğunu söyler (`cents`, `currency`); bu, planın şimdi satıldığı fiyattan farklı olabilir. Onlar yoksa hiç fiyat söylemez.
 - Sayfalar sadece query string ile bağlanır: `?plan=&interval=` ve `?plan=`.
 
 ## Ana veri akışları
@@ -61,7 +63,7 @@ Tarayıcı kodu tek thread'lidir. Tek korumalar: `pending` (istek sürerken buto
 
 ## Güvenlik sınırları
 
-- Güvenir: oturuma (`getCurrentUser`) ve backend cevaplarına. URL'ye güvenmez: `plan` ve `interval`, `plans` ve `billing.intervals` ile eşleştirilir.
+- Güvenir: oturuma (`getCurrentUser`) ve backend cevaplarına. URL'ye güvenmez: `plan` ve `interval`, `site.plans` ve `billing.intervals` ile eşleştirilir.
 - Kart bu koda hiç uğramaz; formu Paddle çizer. Planı sadece webhook açar, tarayıcı asla.
 - Yönlendirmeler güvenlik değil, kullanım kolaylığıdır. Oyun sayısı, veri boyutu ve mevcut abonelik kurallarını backend de denetlemelidir (bu yüzden yukarıdaki hata kodları var).
 - Başvuru formu: e-posta formdan değil, sunucudaki hesaptan gelir.
@@ -73,11 +75,11 @@ Küçük sayfalar. Yoklama en fazla 60 sn boyunca 1,5 sn'de bir istektir. Server
 
 ## Testler
 
-Bu klasörde yok. Grep, bunun için `frontend/src` altında test dosyası bulmadı (tek testler `src/lib/kumi/*.test.ts`). Otomatik testle kapsanmıyor (unclear: başka yerde e2e olabilir).
+Bu klasörde yok. Kartların metinlerini ve sayılarını `src/lib/plans.test.ts`, bir kartın gösterdiği aralığı `src/lib/billing.test.ts` denetler.
 
 ## Nasıl eklenir / değiştirilir
 
-1. Yeni ücretli plan: `@/lib/site-data` içinde `plans` ve `planStats` listesine ekle (sıra fiyat sırasıdır); fiyatı Paddle'a ve backend'e ekle. Burada değişiklik gerekmez.
+1. Yeni ücretli plan: yönetici, admin tarafının Planlar sayfasında yapar. Burada değişiklik gerekmez.
 2. Yeni checkout hata metni: `checkout-form.tsx` içindeki `send` fonksiyonuna bir dal ekle.
 3. Yeni başvuru alanı: `apply-form.tsx` içinde state ve input, `send` içinde JSON gövdesi, `errors` içinde metin; backend rotası ve `@/lib/auth` içindeki `PlanRequest`.
 4. Ödeme sonrası bekleme süresi: `checkout-form.tsx` içindeki ikinci `useEffect`'te `1500` ve `60_000` değerleri.

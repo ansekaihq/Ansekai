@@ -18,7 +18,7 @@ components/legal/cookie-notice.tsx -> useWords
 ```
 
 - Called by: `src/app/page.tsx` (all widgets except `MissingPage`, `LostPage` and the hooks), `src/app/not-found.tsx` (`MissingPage`), `src/app/error.tsx`, `src/app/global-error.tsx` (`LostPage`, `useWords`) and `src/components/legal/cookie-notice.tsx` (`useWords`).
-- It calls: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useSite`), `useRegions` from `src/lib/use-regions.ts` (ServerBrowser, NetworkStatus), `getCurrentUser` from `src/lib/auth` (StartLink), `src/lib/hero.ts` (the scenes behind the headline), `src/lib/site-data.ts` (code samples), `src/lib/billing` (prices), `src/lib/i18n` (dictionaries), and static models and pictures under `public/`.
+- It calls: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useSite`), `useRegions` from `src/lib/use-regions.ts` (ServerBrowser, NetworkStatus), `getCurrentUser` from `src/lib/auth` (StartLink), `src/lib/hero.ts` (the scenes behind the headline), `src/lib/site-data.ts` (code samples), `src/lib/billing` and `src/lib/plans.ts` (prices and plans), `src/lib/i18n` (dictionaries), and static models and pictures under `public/`.
 
 ## Files
 
@@ -39,7 +39,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `network-status.tsx` | Ping bars and per-day uptime strip from `/api/site/status` | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitenetwork-statustsx--live-ping-bars-and-a-per-day-uptime-strip) |
 | `physics-2d.tsx` | Rainy street with Box2D (wasm) physics on a canvas | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitephysics-2dtsx--rainy-night-street-simulated-with-box2d) |
 | `physics-3d.tsx` | 3D tavern with Jolt (wasm) physics, coins and gems into a chest | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitephysics-3dtsx--a-3d-pirate-tavern-where-coins-and-gems-fall-into-a-chest-using-real-jolt-physics) |
-| `pricing-plans.tsx` | Plan cards with Paddle prices and month/year switch | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitepricing-planstsx--the-plan-cards-of-the-landing-with-paddle-prices-over-the-admins-words) |
+| `pricing-plans.tsx` | Plan cards with Paddle prices and month/year switch | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitepricing-planstsx--the-plan-cards-of-the-landing-with-paddle-prices) |
 | `rewind-shot.tsx` | Pixel art killcam that explains room rewind | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiterewind-shottsx--a-pixel-art-killcam-showing-how-a-room-rewinds-time-to-check-a-hit) |
 | `save-slots.tsx` | Save-slot cards showing the file store | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitesave-slotstsx--a-game-load-screen-showing-files-kept-in-the-store-as-save-slots) |
 | `server-browser.tsx` | Region list with pings measured in the browser | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteserver-browsertsx--a-multiplayer-menu-style-region-list-with-pings-measured-from-the-visitors-browser) |

@@ -75,7 +75,7 @@ Bu sunucunun okuyamadığı bir şablonda resmin yerinde bir metin durur. Bu, on
 |---|---|---|
 | oyunun adresi yok | "No address is connected yet" | "Get an address" |
 | sahibin denenmiş bir hesabı bir hatadan sonra dinleniyor | `<adres> stopped`, nerede durduğu (`stageText`) ve kaç e-postanın beklediği | "Open the settings" |
-| hiçbir adres ana adres değil | "No address sends the codes yet". Solo'da yalnızca Ansekai'den alınan bir adres varken olur, orada yalnızca deneme gönderir | "Open the settings" |
+| hiçbir adres ana adres değil | "No address sends the codes yet". Solo gibi günlük maili olmayan bir planda, yalnızca Ansekai'den alınan bir adres varken olur: orada yalnızca deneme gönderir | "Open the settings" |
 | ana hesap denenmemiş | `<adres> isn't tested yet` | "Send a test" |
 
 Bütün bağlantılar ayarların Mail sekmesine gider. Ansekai'den alınan ve dinlenen bir adres burada sayılmaz: bunu sık sık kısa süreliğine yapar, ters giden bir şey varsa ayarlardaki kartı söyler.

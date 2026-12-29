@@ -73,7 +73,7 @@ Yeni bir rastgele token üretir, özetini hesap için `login_devices` tablosuna 
 `{error:"account_banned", until: <tarih veya null>}` içeren 403 cevabını üretir. Çağıranlar: `login`, `login_code`, `reset_password`.
 
 #### `user_json(user)`
-Panelin bir hesap hakkında aldığı JSON: `id`, `email`, `displayName`, `plan`, `gameLimit` (planın yerleri ve hesabın içinde olduğu, süren her game jam için bir yer, null = sınırsız), `jamPlaces` (jam'lerin henüz oyunu olmayan yerleri) ve `custom` (jam sürerken sahip olduğu ya da null), ikisi de `jams::standing_of`'tan, `isAdmin`, `hold` (durum ve bitiş zamanı, veya null), `lockedGames` (planın oyun sınırı yüzünden kilitlenen oyunlar), `paymentFailed` (bir abonelik `past_due`), `lockedByPayment` (son abonelik gecikmiş veya gecikmeden sonra bitmiş), `adminPath` (yalnızca admin için: site ayarlarındaki gizli admin URL yolu) ve `avatar` (`/api/account/avatar?v=<ms>` biçiminde bir URL veya null; sürüm numarası yükleme zamanıdır, böylece tarayıcılar onu sonsuza kadar önbelleğe alabilir). Birkaç sorgu çalıştırır. `find_plan(user.plan)` bir `std::optional<Plan>` döndürür ve kontrol edilmeden dereference edilir; bu yüzden bilinmeyen bir plan kimliği tanımsız davranış (undefined behavior) olur (belirsiz: veritabanının bunu engelleyip engellemediği). Çağıranlar: `signed_in`, `change_name`, `change_avatar`, `remove_avatar`, `me`.
+Panelin bir hesap hakkında aldığı JSON: `id`, `email`, `displayName`, `plan`, `gameLimit` (planın yerleri ve hesabın içinde olduğu, süren her game jam için bir yer, null = sınırsız), `jamPlaces` (jam'lerin henüz oyunu olmayan yerleri) ve `custom` (jam sürerken sahip olduğu ya da null), ikisi de `jams::standing_of`'tan, `isAdmin`, `hold` (durum ve bitiş zamanı, veya null), `lockedGames` (planın oyun sınırı yüzünden kilitlenen oyunlar), `paymentFailed` (bir abonelik `past_due`), `lockedByPayment` (son abonelik gecikmiş veya gecikmeden sonra bitmiş), `adminPath` (yalnızca admin için: site ayarlarındaki gizli admin URL yolu) ve `avatar` (`/api/account/avatar?v=<ms>` biçiminde bir URL veya null; sürüm numarası yükleme zamanıdır, böylece tarayıcılar onu sonsuza kadar önbelleğe alabilir). `planInfo` her sayfanın kendi plan hakkında söylediğidir: `{id, name, cents, dearer, limits}`; `dearer`, daha pahalı bir planın satılıp satılmadığını söyler, `limits` ise `plan_json`'dakilerdir, çünkü durdurulmuş bir plan artık hiçbir listede yoktur. Birkaç sorgu çalıştırır. Plan `plan_or_free`'den gelir, bu yüzden kimsenin bilmediği bir id solo olarak görünür. Çağıranlar: `signed_in`, `change_name`, `change_avatar`, `remove_avatar`, `me`.
 
 #### `text_field(body, name)`
 JSON'dan bir metin alanı okur; alan yoksa veya metin değilse `""` verir. Yanlış bir tür asla istisna (exception) fırlatmasın diye her yerde kullanılır.
@@ -124,6 +124,8 @@ Yalnızca giriş yapmış hesabın resmini döndürür (yoksa 404 `not_found`). 
 Hesabın `password_hash` değerini döndürür; satır yoksa veya özet NULL ise hiçbir şey döndürmez. Bir veritabanı değeri `std::optional<std::string>`'dir (`db::Value`), bu yüzden NULL bir sütun boş bir optional olarak çıkar. Yalnızca Google ile açılmış bir hesabın özeti NULL'dur, bu yüzden "şifresiz" sayılır. Çağıranlar: `change_email`, `change_email_code`, `me`, `check_password`.
 
 #### `change_email(request)` — POST /api/account/email
+İkinci adımı olan bir admin ayrıca `second` gönderir, uygulamasının altı hanesi: paroladan sonra `ask_app`.
+
 Bir e-posta değişikliğini başlatır. Oturum gerekir. Yeni e-posta normalize edilir (boşsa 400 `invalid_email`). Hesabın şifresi varsa `check_password` geçmelidir (şifre sahibin kendisi olduğunu kanıtlar; çalınmış bir oturum tek başına yetmez). Şifresi yoksa ve hiç e-postası da yoksa (admin) 409 `password_required`. Sonra, kayıttaki gibi, alınmış bir e-posta boş biri gibi cevaplanır (`send_taken` ile `send_code(kEmail, {newEmail, userId})`). Şifresiz (Google) bir hesap ayrıca mevcut adresine ikinci bir kod alır ve cevap iki bileti de içerir (`code` ve `current`).
 
 #### `change_email_code(request)` — POST /api/account/email/code
@@ -148,7 +150,7 @@ Metnin küçük harfli hali; `Ada@x.com` ile `ada@x.com` tek hesap olarak sayıl
 Postalanan kodu kontrol eder, kullanıcıyı yükler (yoksa 410 `code_expired`), yasak ve kapalı giriş kontrollerini tekrar yapar (kod yoldayken değişmiş olabilirler), `tell_sign_in` gönderir ve `signed_in` çalışır.
 
 #### `forgot(config, request)` — POST /api/auth/forgot
-Girişin açık olması gerekir. E-postayı arar; hesap varsa `send_code(kReset, ...)` çalışır. Aksi halde `fake_ticket()` ile cevap verir. Her zaman aynı cevabı verir, böylece hangi e-postaların var olduğunu kimse öğrenemez. Yeterince posta almış bir e-posta yeni posta olmadan bir bilet alır; bilet en yeni postanın koduyla açılır.
+E-postayı arar; hesap varsa `send_code(kReset, ...)` çalışır. Aksi halde `send_nothing(database, kReset, email)` ile cevap verir. Giriş kapalıyken (config ya da site ayarı) yalnızca bir adminin hesabı sayılır: yeni bir parola, birini ele geçirenin oturumlarını bitirir ve bu öyle bir sunucuda da çalışmalıdır. Her zaman aynı cevabı verir, böylece hangi e-postaların var olduğunu ya da hangisinin adminin olduğunu kimse öğrenemez. Yeterince posta almış bir e-posta yeni posta olmadan bir bilet alır; bilet en yeni postanın koduyla açılır.
 
 #### `reset_password(config, request)` — POST /api/auth/reset
 Önce şifre uzunluğunu kontrol eder (böylece kötü bir şifre kodu tüketmez), sonra kodu. Sonra tek bir transaction içinde: yeni şifre özeti (yalnızca hesap, kodun istendiği andaki gibiyse, yoksa 410), hesabın cihazları silinir, `close_access`. "Şifre değişti" postası oyunların kaç deploy anahtarının çalışmaya devam ettiğini de söyler. Sonra kullanıcıyı yeniden yükler ve aynı yasak / kapalı kontrollerini uygular; hesabın ikinci adımı varsa giriş yapmak yerine `{secondFactor:{ticket}}` ile cevap verir (gelen kutusu e-postayı kanıtlar, uygulamayı değil). Yoksa `signed_in`.
@@ -168,7 +170,7 @@ Taze bir rastgele `state` ile Google giriş URL'sine yönlendirir ve state çere
 #### `google_callback(config, request)` — GET /api/auth/google/callback
 Her hata `/login?error=<code>` adresine yönlendirir ve state çerezini temizler (`failed` lambda'sı). Adımlar: giriş açık; `state` sorgusu state çerezine eşit (aynı tarayıcıyı kanıtlar); `google_profile` `code` değerini profille değiştirir; e-posta normalize edilir, isim varsayılan olarak e-posta ön ekidir. Kayıt kapalı ve Google kimliği yeni ise `signup_disabled`. Ön kayıt açık, Google kimliği ve e-posta ikisi de yeni ise: çerezdeki jam onu `register_code`'daki gibi, aynı türden bir transaction içinde içeri alır (`site::turned_away` burada Google kimliğine de bakar), almazsa `site::pre_register_google` ve `pre_registration_pending` veya `pre_registration_rejected` ile başarısızlık. Sonra `google_user` hesabı bulur veya oluşturur (`EmailTaken` `email_taken` verir), yeni hesap çerezdeki jam'de yerini alır, ön kayıt açık da olsa kapalı da olsa. Zaten hesabı olan jam'in sayfasına gelir ve Join'e basar. İlk kez giriş şartların kabulünü kaydeder ve hâlâ bekleyen bir isteği kapatır (`site::close_request`). Yasaklı ise `account_banned`. İkinci adım gerekiyorsa `/login?second=<ticket>` adresine yönlendirir. Değilse bir oturum oluşturur, giriş postasını yollar ve çerez bir jam söylüyorsa `/jam/<ad>?code=<kod>` adresine (`jams::path_of`), söylemiyorsa `/dashboard` adresine dört çerezle yönlendirir (state ve jam temizlenir, oturum, cihaz).
 
-#### `ansekai::auth::signed_in(config, user, status)` (public)
+#### `ansekai::auth::signed_in(config, user, status, proven = false)` (public)
 Veritabanında bir oturum oluşturur ve `{user}` ile iki çerez içeren bir cevap döndürür: oturum ve cihaz. `user` okunduktan sonra şifre değiştiyse oturum olmaz, cevap 410 `code_expired` olur. Kayıt, giriş, sıfırlama ve ikinci adım tarafından kullanılır.
 
 #### `ansekai::auth::check_password(request, user_id, typed)` (public)
@@ -268,7 +270,10 @@ Etkin sırdan doğru bir kod gerekir. `disable` true: sırrı ve bekleyeni temiz
 #### `ansekai::auth::second_factor::required(database, user_id)` (public)
 Hesabın bir `totp_secret` değeri varsa true. `login`, `reset_password`, `google_callback` tarafından çağrılır.
 
-#### `ansekai::auth::second_factor::ticket_for(database, user)` (public)
+#### `ansekai::auth::second_factor::ask(database, admin, password, code, codes)`, `ask_app(database, admin, code)` (public)
+Admin tarafı (`site/critical.cpp`) ve bir adminin yeni e-postası için parola ve uygulamanın kodu yeniden. Boş bir alan deneme almadan 401'dir. Yoksa bir şey karşılaştırılmadan önce `users.admin_fails`'ten bir deneme alınır: 15 dakikada 10, sonra `retryAfter` ile 429 `too_many_tries`; onuncu yanlış her admine postayla gider (`tell_admins_of_guesses`). 401 `wrong_password` koda bakılmadan gelir, yani kod harcanmaz; 401 `wrong_code`. Kurtarma kodu yalnız `Codes::AppOrRecovery` ile sayılır. Doğru olan denemesini geri alır.
+
+#### `ansekai::auth::second_factor::ticket_for(database, user, with_password = false)` (public)
 Rastgele bir bilet üretir, özetini 5 dakikalık bir bitiş süresi ve kullanıcının `access_epoch` değeriyle saklar, düz bileti tarayıcı için döndürür. Tek başına bir bilet hiçbir şeyi açmaz; yalnızca denemeye izin verir, şifre değiştikten sonra ona da vermez.
 
 #### `ansekai::auth::second_factor::add_routes(router, config)` (public)

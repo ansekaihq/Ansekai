@@ -484,7 +484,7 @@ ScyllaDB tables used: `signed_usage`, and `account_usage`, `monthly_usage`, `mon
 - `month_spend` holds the flush lock while it reads; do not call something inside that tries to flush.
 - `Meter::flush` rethrows after putting counts back; the caller must handle the exception. Usage is never dropped.
 - Deleted games stay in every month calculation on purpose.
-- `account_limit` and `game_usage` dereference `find_plan(...)` without a check. A bad plan id is undefined behavior.
+- `account_limit` and `game_usage` take the limits of `auth::plan_or_free`: a plan id nobody knows counts as solo.
 - `AccountBytes` has no default values; use `{0, 0}`.
 - `blocked` and `stopped` are rebuilt on each check. Stopped loops are not restarted by the system.
 - Only the main sends overage mails (`tell_once` returns early on a node). The mail is once per account/game/month because of `overage_notices`.

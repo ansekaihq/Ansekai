@@ -73,7 +73,7 @@ Makes a new random token, stores its hash in `login_devices` for the account, de
 Builds the 403 response `{error:"account_banned", until: <date or null>}`. Callers: `login`, `login_code`, `reset_password`.
 
 #### `user_json(user)`
-The JSON the panel gets about an account: `id`, `email`, `displayName`, `plan`, `gameLimit` (the places of the plan and one for each running game jam the account is in, null = unlimited), `jamPlaces` (the places of jams without a game yet) and `custom` (what it has while a jam runs, or null), both from `jams::standing_of`, `isAdmin`, `hold` (status and until, or null), `lockedGames` (games locked because of the plan's game limit), `paymentFailed` (a subscription is `past_due`), `lockedByPayment` (the last subscription is past due or ended after being past due), `adminPath` (only for the admin: the hidden admin URL path from site settings) and `avatar` (a URL `/api/account/avatar?v=<ms>` or null; the version number is the time of upload so browsers can cache it forever). It runs several queries. `find_plan(user.plan)` returns an `std::optional<Plan>` and it is dereferenced without a check, so an unknown plan id would be undefined behavior (unclear: whether the database prevents that). Callers: `signed_in`, `change_name`, `change_avatar`, `remove_avatar`, `me`.
+The JSON the panel gets about an account: `id`, `email`, `displayName`, `plan`, `gameLimit` (the places of the plan and one for each running game jam the account is in, null = unlimited), `jamPlaces` (the places of jams without a game yet) and `custom` (what it has while a jam runs, or null), both from `jams::standing_of`, `isAdmin`, `hold` (status and until, or null), `lockedGames` (games locked because of the plan's game limit), `paymentFailed` (a subscription is `past_due`), `lockedByPayment` (the last subscription is past due or ended after being past due), `adminPath` (only for the admin: the hidden admin URL path from site settings) and `avatar` (a URL `/api/account/avatar?v=<ms>` or null; the version number is the time of upload so browsers can cache it forever). `planInfo` is what every page says about the own plan: `{id, name, cents, dearer, limits}`, `dearer` tells whether a plan with a higher price is sold and `limits` are those of `plan_json`, because a plan that is stopped stands in no list any more. It runs several queries. The plan comes from `plan_or_free`, so an id nobody knows shows as solo. Callers: `signed_in`, `change_name`, `change_avatar`, `remove_avatar`, `me`.
 
 #### `text_field(body, name)`
 Reads a string field from JSON; missing or not a string gives `""`. Used everywhere so a wrong type never throws.
@@ -124,6 +124,8 @@ Declared early because `change_email` and its neighbours come before them in the
 Returns the `password_hash` of the account, or nothing if there is no row or the hash is NULL. A database value is a `std::optional<std::string>` (`db::Value`), so a NULL column comes out as an empty optional. A Google-only account has a NULL hash, so it counts as "no password". Callers: `change_email`, `change_email_code`, `me`, `check_password`.
 
 #### `change_email(request)` — POST /api/account/email
+An admin with a second step also sends `second`, the six digits of its app: `ask_app`, after the password.
+
 Starts an email change. Needs a session. The new email is normalized (empty gives 400 `invalid_email`). If the account has a password, `check_password` must pass (the password proves it is the owner; a stolen session alone is not enough). If it has no password and no email at all (the admin), 409 `password_required`. Then, as in sign up, a taken email answers like a free one (`send_taken` vs `send_code(kEmail, {newEmail, userId})`). An account WITHOUT a password (Google) also gets a second code at its current address, and the answer holds both tickets (`code` and `current`).
 
 #### `change_email_code(request)` — POST /api/account/email/code
@@ -148,7 +150,7 @@ The `email` field holds an email, or the admin's name (no `@`, so it is not norm
 Checks the mailed code, loads the user (gone gives 410 `code_expired`), checks ban and closed sign in again (they may have changed while the code travelled), sends `tell_sign_in`, and `signed_in`.
 
 #### `forgot(config, request)` — POST /api/auth/forgot
-Needs sign in to be open. Looks the email up; if an account exists, `send_code(kReset, ...)`. Otherwise it answers with `fake_ticket()`. Always answers the same, so nobody learns which emails exist. An email that got enough mails gets a ticket without another mail, it opens with the code of the newest one.
+Looks the email up; if an account exists, `send_code(kReset, ...)`. Otherwise it answers with `send_nothing(database, kReset, email)`. While sign in is closed (config or site setting) only the account of an admin counts: a new password ends the sessions of whoever took one, and that has to work on such a server too. Always answers the same, so nobody learns which emails exist or which one is the admin's. An email that got enough mails gets a ticket without another mail, it opens with the code of the newest one.
 
 #### `reset_password(config, request)` — POST /api/auth/reset
 Checks password length first (so a bad password never uses up the code), then the code. Then in one transaction: the new password hash (only while the account is as it was when the code was asked for, else 410), delete the devices of the account, `close_access`. The mail "password changed" also says how many deploy keys of its games go on working. Then it reloads the user and applies the same ban / closed checks; if the account has a second step it answers with `{secondFactor:{ticket}}` instead of signing in (the inbox proves the email, not the app). Else `signed_in`.
@@ -168,7 +170,7 @@ Redirects to the Google login URL with a fresh random `state`, and sets the stat
 #### `google_callback(config, request)` — GET /api/auth/google/callback
 Every failure redirects to `/login?error=<code>` and clears the state cookie (lambda `failed`). Steps: sign in open; `state` query equals the state cookie (proves the same browser); `google_profile` exchanges the `code` for the profile; normalize email, name defaults to the email prefix. Sign up closed and the Google id is new gives `signup_disabled`. Pre-registration on, and Google id and email both new: the jam of the cookie lets it in like in `register_code`, in the same kind of transaction (`site::turned_away` also looks at the Google id here), else `site::pre_register_google` and fail with `pre_registration_pending` or `pre_registration_rejected`. Then `google_user` finds or creates the account (`EmailTaken` gives `email_taken`), and a new one gets its place in the jam of the cookie, with pre-registration on or off. Who had an account already comes to the page of the jam and presses Join. A first time sign in records terms acceptance and closes a request that still waited (`site::close_request`). Banned gives `account_banned`. If a second step is needed it redirects to `/login?second=<ticket>`. Else it creates a session, sends the sign in mail and redirects to `/jam/<name>?code=<code>` when the cookie names a jam (`jams::path_of`), otherwise to `/dashboard`, with four cookies (state and jam cleared, session, device).
 
-#### `ansekai::auth::signed_in(config, user, status)` (public)
+#### `ansekai::auth::signed_in(config, user, status, proven = false)` (public)
 Creates a session in the database and returns a response with `{user}` and two cookies: session and device. When the password changed since `user` was read there is no session, the answer is 410 `code_expired`. Used by register, login, reset, and the second step.
 
 #### `ansekai::auth::check_password(request, user_id, typed)` (public)
@@ -268,7 +270,10 @@ Needs a right code from the active secret. `disable` true: clears the secret and
 #### `ansekai::auth::second_factor::required(database, user_id)` (public)
 True if the account has a `totp_secret`. Called by `login`, `reset_password`, `google_callback`.
 
-#### `ansekai::auth::second_factor::ticket_for(database, user)` (public)
+#### `ansekai::auth::second_factor::ask(database, admin, password, code, codes)`, `ask_app(database, admin, code)` (public)
+The password and the code of the app again, for the admin side (`site/critical.cpp`) and for a new email of an admin. An empty field is 401 without a try. Else one try is taken from `users.admin_fails` before anything is compared: 10 in 15 minutes, then 429 `too_many_tries` with `retryAfter`, and the tenth wrong one goes to every admin by mail (`tell_admins_of_guesses`). 401 `wrong_password` comes before the code is looked at, so it isn't used up; 401 `wrong_code`. A recovery code counts only with `Codes::AppOrRecovery`. Right ones give their try back.
+
+#### `ansekai::auth::second_factor::ticket_for(database, user, with_password = false)` (public)
 Creates a random ticket, stores its hash with a 5 minute expiry and the `access_epoch` of the user, returns the plain ticket for the browser. A ticket alone opens nothing; it only allows tries, and none after the password changed.
 
 #### `ansekai::auth::second_factor::add_routes(router, config)` (public)

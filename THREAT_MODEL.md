@@ -32,7 +32,7 @@ Contents:
 |---|---|---|
 | Root key holder (the owner, off server) | what every server will install | n/a |
 | Main server process | the master database, the ticket signing key, the network key | n/a |
-| Admin (`is_admin`) | site settings, users, payments, network | game data of owners beyond the panel |
+| Admin (`is_admin`) | site settings, users, plans, payments, network, while its session holds the admin side open | game data of owners beyond the panel; a critical action on the word of a session alone |
 | Game owner (signed-in panel user) | own games, code, settings | other owners' games (answered as 404) |
 | Node server | games placed on it, a copy of the owners' accounts | the main's secrets, other nodes' games |
 | Game client / player | own session, own data, public routes of the game key | everything else; every body, header and token is hostile |
@@ -65,6 +65,9 @@ Contents:
 | Ticket private key, network secret, gossip key, member secrets | database `site_settings`, `network_members.secret` (main), locked with AES-256-GCM | forge member calls, sign members, read releases |
 | Password of ScyllaDB | database `site_settings.scylla_password`, locked with AES-256-GCM, on every server; or the env file | read and write the shared usage and logs |
 | Admin authenticator secrets | database `users.totp_secret`, `users.totp_pending`, locked with AES-256-GCM | pass the admin second step |
+| Email of an admin | an inbox outside of the server, its address in `users.email` | gets the codes that open the admin side and confirm critical actions; without the password and the app no code goes there |
+| Open admin side of a session | database `sessions.admin_until`, 8 hours at most | look at everything and change what is plain |
+| Tickets of the admin side | database `admin_confirms`: SHA-256 of ticket, code and request, and the words, 10 minutes | open the admin side or let one critical action through |
 | Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database, and the codes of players and the links below their mails are made with keys from it; back it up apart from the database backups, a backup that leaks with its key gives both |
 | Network key (`ansekai-net:...`) | `site_settings` of every member | download releases; it lets nobody join |
 | Join code (`ansekai-join:...`) | shown to the admin once, the database has its SHA-256 (`network_invites`) | lets one server in, once and within an hour |
@@ -75,6 +78,7 @@ Contents:
 | Logins of the mail accounts of games | database `game_mail_accounts.password` on the home of the game, locked with AES-256-GCM together with the server they are for | sending mails as the developer |
 | Key of Amazon SES | env file of the main (`ANSEKAI_SES_*`), an IAM user that may only send from the domain of the games and read one queue (`deploy/ses.sh`) | sending mails from the addresses of games |
 | Paddle API key and webhook secret | env file | payments |
+| Plans and price codes | database `plans` and `site_settings.prices` of the main, a node has the plans of its accounts | what an account may use, what a subscriber pays |
 | Telegram token | `site_settings.alerts` (`site/ARCHITECTURE.md`) | alert channel |
 | Player files and cloud saves | Kura (`config.storage_path`) and PostgreSQL | player privacy |
 | Availability of rooms and links | all servers | the product |
@@ -90,8 +94,8 @@ The main is the most valuable target: it holds the account database, signs ticke
 | S | Request forged as coming from the panel or "local" (setup, `/metrics`) | `http::from_frontend` needs loopback and a constant-time secret match, `backend/src/http`; `site::is_local`, `backend/src/site/site.cpp` |
 | S | Stolen browser session | cookies store only the SHA-256 of the token; `SameSite`; password asked again for sensitive steps; password or e-mail change ends other sessions, waiting codes and what programs hold, at one moment for all (`close_access`) (`backend/src/auth/ARCHITECTURE.md`) |
 | T | Cross-site form posts | every POST needs a JSON content type; foreign `Origin` with a session cookie on a changing method gives 403 (`site::gate`) |
-| R | Who did what | admin and game events go to logs and alerts (`backend/src/logs`, `site/alerts.cpp`) |
-| I | Account enumeration | same answer for taken and free e-mail; fake Argon2 check for missing accounts (`waste_password_check`) |
+| R | Who did what | admin and game events go to logs and alerts (`backend/src/logs`, `site/alerts.cpp`); a critical action of the admin side goes to every admin by mail as well (`site/critical.cpp`) |
+| I | Account enumeration | same answer for taken and free e-mail, for a forgotten password also while signing in is closed and only an admin gets a code; fake Argon2 check for missing accounts (`waste_password_check`) |
 | I | Secrets in the database | the network secret, gossip key, ticket and member private keys, member secret, the password of ScyllaDB and the alert tokens in `site_settings`, the node secrets the main keeps in `network_members.secret` and the admin authenticator secrets (`users.totp_secret`, `users.totp_pending`) are locked with AES-256-GCM under a key in a file (`site/secrets.cpp`, `secret_key_path`), so a copy of the database alone shows none; a plain value from before the lock is locked at the next start, and a server whose key can't open the secrets of the site, of a node or of an admin doesn't start (`seal_stored`); responses show booleans for secrets; settings for the public never carry them (`site/ARCHITECTURE.md`) |
 | D | Login brute force | codes of 8 letters (40 random bits), 5 tries per ticket; wrong passwords of an account: 10 per address in 15 min, after 50 from everywhere 3 per address, the server's own machine counts too (`limits::Guesses`); second step 5 tries per ticket, 10 wrong codes per 15 min; every try is taken before it is compared (`auth/ARCHITECTURE.md`) |
 | D | Lock an owner out with wrong tries | right passwords don't count and every address has tries of its own; a browser that signed in before counts apart (`known_device`), for the password and for the second step; an e-mail that got 5 mails while a code lives gets tickets that open with the newest code (`auth/codes.cpp`) |
@@ -160,26 +164,36 @@ Other facts: Member routes answer 404, never 403, to hide themselves.  `POST /ap
 
 ## 4. The admin panel
 
-Pieces: the hidden path, the admin header, TOTP, the setup wizard, local-only gates.
+Pieces: the hidden path, the admin header, TOTP, the unlock, the code of critical actions, the setup wizard, local-only gates.
 
 - **Setup wizard** (`POST /api/setup`, `site/site.cpp`): only on a request that is `is_local` (loopback and frontend secret) and only while `setup_done = false`. With `ANSEKAI_SETUP_TOKEN` set, which `install.sh` makes for a new server, it also needs that code (constant-time compare): an account on the machine isn't enough. The write is `UPDATE ... WHERE setup_done = false RETURNING id`, so only one setup wins. The setup creates the admin path (`random_token(kAdminPathBytes)`).
 - **Hidden admin path**: the panel sends `X-Ansekai-Admin: <path>`; `admin_of` compares it in constant time with the stored path, then requires a signed-in user with `is_admin`; otherwise the route answers 404 `not_found` (`site::admin_of`). All `/api/admin/*` routes go through it.
-- **TOTP**: every admin must set up an authenticator app and recovery codes (an admin without it gets nothing from `admin_of`, only the setup routes use `admin_before_second_step`; `auth/second_factor.cpp`, routes `/api/admin/second-factor/*`). When enabled, login returns a second-step ticket; 5 tries per ticket, 10 wrong codes per 15 min, taken before the code is compared, those of the admin's own browsers apart from those of others; a TOTP step is single use (`UPDATE ... WHERE totp_last_step < $2`); recovery codes have 16 letters (64 random bits), are single use (`used_at IS NULL`), and using one tells the admins. Enabling asks the password again (`check_password`), disabling and new recovery codes ask a right code.
-- **Admin sign-in does not need a mail code** on purpose, so a broken mail server cannot lock out the person who fixes it (`auth/routes.cpp`).
+- **TOTP**: every admin must set up an authenticator app and recovery codes (an admin without it gets nothing from `admin_of`, only the setup routes use `admin_before_second_step`; `auth/second_factor.cpp`, routes `/api/admin/second-factor/*`). When enabled, login returns a second-step ticket; 5 tries per ticket, 10 wrong codes per 15 min, taken before the code is compared, those of the admin's own browsers apart from those of others; a TOTP step is single use (`UPDATE ... WHERE totp_last_step < $2`); recovery codes have 16 letters (64 random bits), are single use (`used_at IS NULL`), and using one tells the admins. Enabling asks the password again (`check_password`), disabling and new recovery codes are critical actions.
+- **Unlock** (`site/critical.cpp`): a session that signed in sees nothing of the admin side but what to give for it. The password, a code of the app (never a recovery code) and a code mailed to the admin open it for 8 hours (`sessions.admin_until`). A sign in with the password and the app counts for both for 10 minutes, one over Google or after a new password doesn't. A sign out, a lock, a new password and a new email end it.
+- **Critical actions**: one table names every POST route of the admin side and whether it is critical; the server doesn't start with a route that isn't in it. A critical request runs only with a ticket and its code (`X-Ansekai-Confirm`). For a ticket the admin gives the password and a code of the app again, then a code goes out by mail with the words of the action, read from the database. The code opens this one request: the ticket holds a SHA-256 over the method, the path, the body, the account and the session. It lives 10 minutes, takes 5 tries, each counted before anything is compared, works once and ends with a new password or email. Every admin gets a mail after the action. Critical are the network (servers in and out, keys, transport, rollouts, the login of ScyllaDB), holds and plans of accounts, plans and their prices, payments, who may sign in or sign up, the seller, where alerts go, the mails of games and their numbers, game jams and gifts, deleting a page of the docs, and the second step itself. What stays plain are texts, pictures, incidents, looking and tests.
+- **`ansekai --admin-code`** prints a new code for the newest open ticket. It needs the settings file of the server, who reads that can change the database as well.
+- **The inbox is asked at the admin side, not at the sign in** (`auth/routes.cpp`, `site/critical.cpp`): signing in takes the password and the app, opening the admin side the code by mail as well. A mail server that fails doesn't keep out the person who fixes it: without one the code stands in the log of the server, and `--admin-code` prints one on the machine. An admin that never gave an email opens the side with the password and the app, no critical action goes through until there is one, and giving one takes the password and a code of the app.
 - **Private site and nodes**: 404 for anything not allowed (`site::gate`).
 - **`/metrics`** needs `is_local` or a bearer token from the env file (`metrics/metrics.cpp` `may_scrape`).
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
 | S | Guess the admin path | 64 random bits; constant-time compare; 404 on mismatch; plus sign-in and `is_admin` |
-| S | Stolen admin password | Argon2id, wrong passwords counted, TOTP second step required for every admin; ten wrong codes or a used recovery code tell the admins |
+| S | Stolen admin password | Argon2id, wrong passwords counted, TOTP second step required for every admin; ten wrong codes or a used recovery code tell the admins; the admin side also takes a code from the inbox |
+| S | Stolen admin session | it opens the admin side only with the password, the app and the inbox; an open one can look and change what is plain, every critical action asks for all three again; wrong ones count apart from the sign in, 10 in 15 minutes, the tenth goes to every admin by mail |
+| T | Get a harmless code and use it for something else | the code belongs to its ticket and the ticket to one exact request; the subject and the text of the mail say what it does, texts of the request stand in it in quotes, on one line and at most 200 letters |
+| T | Something changes between the question and its code | the ticket holds the request as it was asked, another body gets `confirm_changed`, and so does a save of the settings or the setup when somebody else moved one of their switches since the mail; a change of plans also names the state it was decided on (`revision`), else `plans_changed` and nothing is done |
+| T | A critical action runs twice because its first answer got lost | a ticket works once; the same request of the same session sent again hears that it was sent before (`confirm_done`), any other `code_expired` |
+| E | A new route of the admin side nobody decided about | the server compares its table with its routes at the start and ends with the name of the route (`critical::check_routes`) |
+| R | An admin denies an action | every admin gets a mail with the words, the account, the address and the time, the log has the same |
 | T | Cross-site request to admin | JSON content type required; `Origin` check; cookies `SameSite` |
 | E | Second admin created | `create_admin` is reached only through setup |
 | E | Setup by another user of the machine | the setup code of `install.sh` (`wrong_setup_token` without it), in a file only root and the server read |
 | E | Local-only setup hit from outside | `is_local` needs loopback and the frontend secret; a proxy that passes headers cannot fake it (comment in `site::is_local`) |
 | I | Settings leak | secrets never in public settings JSON; `good_webhook` blocks server-side requests to other hosts; `web_address`, `github_repo`, `version_api` limit outgoing URLs (https, known hosts) |
 | D | Many admin calls | same per-IP limit as the site |
-| E | Reaching the admin side | the hidden path, the login and a second step every admin sets up |
+| E | Reaching the admin side | the hidden path, the login, a second step every admin sets up, and the unlock with a code by mail |
+| D | Fill the inbox of an admin | five codes in ten minutes over the unlock and the critical actions together; the password and the app come before the mail |
 
 ---
 
@@ -236,7 +250,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 
 | Route family | Who may call | Auth check | Limit |
 |---|---|---|---|
-| `/api/auth/*`, `/api/account/*` | anyone (sign-up, login, reset) / signed-in user | code and password checks, `is_json`; Google state cookie | `auth_limit` 30/min per IP; mails per e-mail, wrong passwords per account, sign ups per address |
+| `/api/auth/*`, `/api/account/*` | anyone (sign-up, login, reset) / signed-in user | code and password checks, `is_json`; Google state cookie; an admin that moves its email also gives a code of the app | `auth_limit` 30/min per IP; mails per e-mail, wrong passwords per account, sign ups per address |
 | `/api/games`, `/api/game`, `/api/game/*` (modules, limits, sdks, tokens, players, plugins, loops, rooms, worlds, data, cache, storage, content, usage, metrics) | game owner | `request_user` + ownership; `refuse_held`; locked game 423; non-owner 404 | `site_limit` 3000/min per IP |
 | `/api/deploy-keys*` | owner (cookie session only) | a key can never manage keys | site limit |
 | `/api/game/mail*` | owner in person | sign-in and ownership, no deploy key and no program; on a node a ticket of a person | per owner: 60 changes and 10 tests an hour, 240 designs, 60 previews with a QR code, 120 looks and 600 pictures a minute, 120 saved templates in 10 minutes |
@@ -249,8 +263,11 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/api/admin/jams*` | admin | `admin_of` (404 to others); addresses of itch.io are reduced to the name of a jam before anything is fetched; a logo is at most 400 KB and told by its bytes; a gift is a paid plan for at most 24 months or at most $1000 a person, goes only to people who are in the jam and aren't banned, once each, and the same one twice within a minute is refused | looking up: 20 a minute |
 | `/api/admin/mail*` | admin | `admin_of` (404 to others); the switch opens only after a check of the same settings came back; a number for a developer is never above what Amazon takes | site limit |
 | `/api/billing/paddle` | Paddle only | HMAC-SHA256 over `ts:rawbody`, constant-time, 300 s window | none besides the signature |
-| `/api/admin/*`, `/api/setup` | admin / local setup | `admin_of` (hidden path + login + `is_admin` + TOTP) else 404; setup: `is_local`, once, setup code | site limit |
-| `/api/plan-requests` | owner | sign-in | site limit |
+| `GET /api/admin/state`, `POST /api/admin/unlock`, `/unlock/code`, `/lock` | admin whose session didn't open the admin side | `admin_before_unlock` (hidden path + login + `is_admin` + TOTP) else 404; the state says only what to give, the email with its first letter alone | `auth_limit` for the unlock; 10 wrong in 15 min for an admin, 5 tries for a ticket, 5 mails in 10 min |
+| `POST /api/admin/confirm` | admin with the side open | `admin_of`; password and app, for a path of the table that is critical and a body whose words can be made | as for the unlock |
+| `/api/admin/plans*` | admin | `admin_of`; making, saving, selling and deleting are critical and carry `revision`; every limit has a range (`auth::check_limits`, and a CHECK in the table); Paddle is asked about each new code | 8 plans at most; 3 requests wait for Paddle at once |
+| `/api/admin/*`, `/api/setup` | admin / local setup | `admin_of` (hidden path + login + `is_admin` + TOTP + unlocked session) else 404, critical ones also a confirmed ticket; setup: `is_local`, once, setup code | site limit |
+| `/api/plan-requests` | owner | sign-in; takes only a plan that is sold and dearer than the own one; the admin routes of it as above, approving is critical | site limit |
 | `/api/oauth/*`, `/oauth/*`, `/mcp` | see section 10 | | |
 | `/mcp/docs` | anyone, where the site is public | none, an `Authorization` header is not read | 60 calls a minute from one address (IPv6 per /64), a body of 16 KB, a question of 500 bytes |
 | `/api/game/ticket`, `/api/regions` | owner / anyone | sign-in and ownership | site limit |
@@ -269,7 +286,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `POST /api/network/update` | main to node | ticket |
 | `GET /api/network/release`, `/release/package` | members | `X-Ansekai-Network-Key`; strict package name regex |
 | `POST /api/network/release/take`, `GET .../take` | the main only | `from_main`, ticket ("-","-") |
-| `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main to node | member ticket `t3` of purpose `create`/`drop`/`stop`/`user`; role must be `node` |
+| `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main to node | member ticket `t3` of purpose `create`/`drop`/`stop`/`user`; role must be `node`; every number of a plan that comes with an account has a range (`auth::check_limits`) |
 | `GET /api/network/costs` | main to node | member ticket `t3` of purpose `costs`; answers for the account in the ticket only |
 | `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | members | `rooms::network::caller` (signature for this receiver, once), room ownership checks |
 | `POST /api/network/data/take,apply` | members | `caller`; token for the game, change order, expiry |
@@ -453,10 +470,10 @@ Kura itself is a separate repo (`../Kura`); this file does not cover its interna
 
 Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks, admin switch (`backend/src/billing/billing.cpp`).
 
-- **Webhooks** (`POST /api/billing/paddle`): `signed_by_paddle` checks HMAC-SHA256 over `ts:rawbody`, constant-time compare, 300 s window both ways. Events of the other environment answer `{ignored}`. After 5 refusals in a row billing asks Paddle and may alert the admin. A Paddle price not known to us is skipped. A new subscription gives a plan only when its customer was made here, its custom data carries the proof of the checkout (an HMAC over the account and the customer, compared in constant time) and its price is on sale; any other is left and the admin gets an alert. JSON fields are read with `text` and `amount_of`, which never throw on odd shapes.
+- **Webhooks** (`POST /api/billing/paddle`): `signed_by_paddle` checks HMAC-SHA256 over `ts:rawbody`, constant-time compare, 300 s window both ways. Events of the other environment answer `{ignored}`. After 5 refusals in a row billing asks Paddle and may alert the admin. A known subscription that is moved to a price no plan has keeps its plan and the admin gets an alert. A new subscription gives a plan only when its customer was made here, its custom data carries the proof of the checkout (an HMAC over the account and the customer, compared in constant time) and its price is on sale; any other is left and the admin gets an alert. JSON fields are read with `text` and `amount_of`, which never throw on odd shapes.
 - **Browser input**: sign-in, payments on, JSON, ranges (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stop floors), terms accepted, game ownership; 10 top-up attempts (`kTopupsPerHour`), 20 checkouts and 20 customer pages (`kCallsPerHour`) and 3 tries again of a refused charge (`kRetriesPerHour`) per hour per account, counted before Paddle is asked.
-- **Secrets**: the Paddle API key and webhook secret are never logged; switching payments or prices mails the admin. Card data never reaches Ansekai.
-- **Admin**: payments, prices, revenue and the payments switch are admin routes (404 for anyone else).
+- **Secrets**: the Paddle API key and webhook secret are never logged; every admin hears of a change of payments, plans and prices after it. Card data never reaches Ansekai.
+- **Admin**: payments, plans, prices, revenue and the payments switch are admin routes (404 for anyone else). Making, pricing, selling and deleting a plan and moving payments are critical (part 4). The body names the state the admin decided on (`revision`), it is compared again with every plan and price held (`billing/plan_routes.cpp`): a confirmed change never lands on something nobody looked at, and of two at once one is done. A price code belongs for good to the plan and interval it was first saved for, so nobody who pays is moved to another plan by a code. A code is only letters, digits and underscores before it becomes a part of an address at Paddle.
 - **Spend control**: plan limits, overage and stops (`usage::over_limit`) stop costly work while sign-in and saves continue (`players/routes.cpp` gate). Use above the plan needs an active subscription. It stops after two refusals of a charge until Paddle says it is paid, after a chargeback until the bank gives the payment back, and on the last day of a subscription, when the last charge is made. What was used under a higher limit stays owed after the limit goes down (`overage_floors`). Use only has a price while payments run (`billing/counted.cpp`), however late a server tells it, and a card never pays a month of Solo.
 
 | STRIDE | Threat | Mitigation |
@@ -469,9 +486,14 @@ Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks,
 | S | Subscription with a made up customer or account | proof of the checkout, customer made here, price on sale; no plan otherwise |
 | R | Use above the plan that isn't paid | stops after two refusals or a chargeback, floors for lowered limits, one trial per account |
 | D | One account uses up the calls to Paddle | limits per account and hour, before Paddle is asked |
-| D | Paddle hangs | the public prices are read by one thread of their own, no request waits for them; 3 requests at once wait for a purchase or a cancel, the next gets 503 `paddle_busy` |
-| E | Free plan escalation | admin gifts and plan changes are admin routes; `POST /api/plan` is an owner route |
-| E | Payments switched on by mistake | switching mails the admin |
+| S | A checkout opened by hand with a price that isn't sold any more | a new subscription begins only on a price that is sold, or a day after it was replaced or its plan was stopped (`prices::still_sold`) |
+| D | Taking the last price away to stop cancels and renewals | they go on while the keys are there and any price was ever sold (`prices::runs`) |
+| D | Paddle hangs | the public prices are read by one thread of their own, no request waits for them; 3 requests at once wait for a purchase, a cancel or a code of the admin, the next gets 503 `paddle_busy` |
+| E | Free plan escalation | admin gifts and plan changes are admin routes; `POST /api/plan` is an owner route and takes only solo or a plan that is sold, never a dearer one. Only solo costs nothing, the table and the server both check it |
+| T | A wrong price code sells a plan for another amount | Paddle is asked before a code is kept: active, in dollars, renewing like its place, and in production the month costs what the plan says (`price_differs`); the mail of the change has the code, the name in Paddle and the amount |
+| T | The limits or the price of a plan people have change under them | refused once anybody had the plan (`plan_used`); another number needs another plan |
+| D | A plan goes while somebody has it or pays for it | only a stopped plan can be deleted, when no account, subscription, gift or request has it, and a day after its last sale; whoever gives a plan holds its row, so a delete waits (`auth/plan_store.cpp`) |
+| E | Payments switched on by mistake | a critical action, its mail says what it does, and every admin hears of it |
 
 ---
 
@@ -628,7 +650,7 @@ All games share one domain here, so one of them must not be able to spoil it for
 
 ---
 
-This document was written from the state of the code on 2026-12-22, section 12 on 2026-12-28. Update it when a trust boundary, a route or a limit changes.
+This document was written from the state of the code on 2026-12-22, sections 4, 9 and 12 on 2026-12-28. Update it when a trust boundary, a route or a limit changes.
 
 ## Reporting
 

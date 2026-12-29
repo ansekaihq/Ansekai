@@ -67,7 +67,7 @@ Plain manifest, private package named `frontend`, version `1.25.0` (the main rep
 - `build`: `next build`.
 - `start`: `NODE_ENV=production node server.mjs`. Production start also goes through `server.mjs`. Running `next start` instead would skip the stamping, and the backend would treat every request as a stranger.
 - `lint`: `eslint`.
-- `test`: `node --test src/lib/kumi/*.test.ts`. Runs the Kumi (visual scripting) tests with the node test runner.
+- `test`: `node --test src/lib/*.test.ts src/lib/kumi/*.test.ts`. Runs with the node test runner what is written from the limits of a plan (`plans.test.ts`), the interval a card shows (`billing.test.ts`), what is known of a used code of the app (`app-code.test.ts`), a look through the admin side for requests that go past its helper (`admin-calls.test.ts`), and the tests of Kumi (visual scripting).
 
 #### Dependencies (what they are for)
 - `@codemirror/*`, `codemirror`, `@lezer/highlight`: the code editor (for Luau scripts in the panel).
@@ -125,7 +125,7 @@ Next 16 calls this file `proxy` (formerly "middleware"). It runs before pages re
 First path segments that have their own real page: empty (home), `dashboard`, `login`, `connect`, `jam`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Any other single first segment is assumed to be the hidden admin path.
 
 #### `adminPages` (constant, Set)
-Second segments below the admin home: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `mail`, `jams`, `incidents`, `operations`, `observe`, `stats`.
+Second segments below the admin home: `setup`, `landing`, `docs`, `network`, `users`, `plans`, `pre-registrations`, `plan-requests`, `mail`, `jams`, `incidents`, `operations`, `observe`, `stats`.
 
 #### `proxy(request)` (exported, async)
 Parameter: a `NextRequest`. Returns a `NextResponse`. Order of decisions:

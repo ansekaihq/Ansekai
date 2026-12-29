@@ -15,7 +15,7 @@ Terms: Ansekai = the game backend. Tsunagi = its io_uring network engine. Kura =
 
 - `routes.cpp` validates input and calls setters. It also calls outside: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `game_mail::post::release_name`, `limits::parse_policy`, `mail`.
 - `modules.cpp` forwards token and guest settings to `players::`.
-- `games.cpp` uses `auth::find_plan` and `usage::account_totals`.
+- `games.cpp` uses `auth::plan_or_free`, `auth::plan_store::hold` and `usage::account_totals`.
 - `limit.cpp` uses `loops::stop_game` and `players::follow_hold`.
 
 ## 2. Main data flows
@@ -38,8 +38,8 @@ Plan change:
 
 ```
 POST /api/plan -> set_plan()
-  choosable_plan, plans on, not subscribed, not dearer
-  change_plan: lock user, games <= limit, usage <= storage, UPDATE plan + account_revision+1
+  sellable_plan, plans on, not subscribed, not dearer
+  change_plan: hold the plan, lock user, games <= limit, usage <= storage, UPDATE plan + account_revision+1
   loops::apply_plan, billing::refresh_limits, homes::push_user, mail
 ```
 

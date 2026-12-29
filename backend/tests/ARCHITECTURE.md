@@ -10,7 +10,7 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-17 unit programs           e2e runner  <--------------+
+21 unit programs           e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -21,6 +21,9 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  game_mail_test,             |
  mail_pictures_test,         |
  docs_search_test,           |
+ critical_test, prices_test, |
+ plans_test,                 |
+ plan_store_test,            |
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
@@ -28,7 +31,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  (the server library)        +--> faultproxy.py  FaultProxy (up | down | hang)
                              +--> mailserver.py  a mail server of a customer with bad habits
                              +--> amazon.py    an Amazon SES of the tests, with its queue
-                             +--> 32 suite files  accounts, billing, connections, rooms, sync, network, ...
+                             +--> 34 suite files  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Node scripts that play the Web SDK
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -148,8 +151,8 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `critical_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `plan_store_test.cpp` (needs a database, `e2e/plans.py` runs it), `plans_test.cpp`, `prices_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `admin_gate`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `plans`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
 
@@ -198,6 +201,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 - `owed_months`: Arguments of `owed_for_month` are used cents, included (credit) cents, limit cents, already charged cents.
 - `plans_of_months`: `plan_of_month(plans the account had in the month, plan now)` picks the plan whose credit counts.
+- `plans_with_the_same_credit`: of two with the same credit the one with more runs counts, then the dearer one, whatever order they come in, and a deleted plan still counts.
 - `ranges`: `month_range("2026-12")` gives the pair `("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")`: December rolls over into the next year.
 - `balances`: `pay_oldest_first(owed map, balance)` spends a prepaid balance on the oldest month first.
 - `outcomes`: `charge_outcome(http status)` returns `Outcome::Charged` for 200 and 201, `Outcome::Unknown` for 0 (no answer), 408 (time out) and 502 (Paddle failure) because Paddle may already have charged and it has no idempotency keys, so the charge is not sent again blindly; and `Outcome::Refused` for 400 and ...
@@ -247,8 +251,8 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_use_of_two_rows`: Two servers of one name after each other: the row about loops is of the first one and counts once, the runs of the plan are free on both together. Needs ScyllaDB.
 - `test_use_counted_twice`: What 1.19.0 counted twice goes once the build of its server is known, a server that only tells less than before keeps what was counted. Needs ScyllaDB.
 - `test_payments_of_many`: 1500 accounts: a switch of payments answers within seconds, nobody waits while they are measured, and they may be deleted in the middle of it.
-- `test_trials`: Admin switch for trials. `GET /api/admin/payments` shows `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` (read from Paddle) and live has `trial: None`.
-- `test_prices`: Admin picks the prices that are sold. Inner helpers `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
+- `test_trials`: The admin turns the trial of a plan off and on: the prices, a checkout and a trial that begins anyway follow, one that runs already stays.
+- `test_prices`: Another code for Studio and back again: what the site shows, what a checkout sells, and a subscription that keeps its price.
 
 [part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestse2ebillingpy--e2e-tests-of-plans-paid-through-a-fake-paddle-checkout-webhook-cancel-overage-charges-balance-trials-prices)
 
@@ -339,6 +343,20 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_jam_nodes`: The limits reach a game on another server and end there.
 
 [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2ejamspy--game-jams)
+
+### `e2e/plans.py`
+
+- `test_plan_store`: Every change of the plan table with every word it refuses with, and changes at the same moment.
+- `test_plan_page`: Every route of the page Plans, each word it refuses with, a change on an older state, six at once.
+- `test_plan_prices`: Codes of Paddle: which are taken, whose they are, which are asked, and an environment without keys.
+- `test_plan_checkouts`: Who stands in a checkout or pays already while plans are stopped and prices change, also when nothing is sold any more.
+- `test_plan_import`: The prices of the env file go into the database once, whatever a server had until then.
+- `test_plan_gate`: With the second step on: the words of each critical change, and a state that moves while the mail is on its way.
+- `test_plans`: The limits of a plan the admin made hold on the main, and an account gets no plan for free.
+- `test_plans_nodes`: They hold on a server of the network too, and so does everyone unlimited.
+- `test_plans_older_node`: A node of an older release gets the largest plan it knows and loses nothing.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2eplanspy--plans-of-the-admin)
 
 ### `e2e/kumi.py`
 
@@ -521,6 +539,17 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `e2e/sdk_sync.mjs`
 
 - Node script (no test function; the whole script is one check, started by a Python suite): synced objects of the Web SDK. [part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2esdk_syncmjs--synced-objects-of-the-web-sdk)
+
+### `e2e/admin_gate.py`
+
+Each test has a server of its own that asks for everything, the shared one runs without the second step. [part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2eadmin_gatepy--the-gate-of-the-admin-side)
+
+- `test_admin_unlock`: opening the admin side with all three, each one missing or wrong, how long it stays open and what ends it.
+- `test_admin_confirm`: a critical action and every way its code doesn't work, twice at once and once more after it ran, a switch that moved meanwhile, too many tries and too many mails.
+- `test_admin_guesses`: ten wrong passwords or codes, who hears of them, the sign in that stays open, and a forgotten password while signing in is closed.
+- `test_admin_lost_things`: no email, no mails (`ansekai --admin-code`), no phone.
+- `test_admin_table`: every critical route of the table in `critical.cpp` waits for its code and names its thing in both languages.
+- `test_every_mail`: every kind of mail has a subject and a text in both languages.
 
 ### `e2e/security.py`
 

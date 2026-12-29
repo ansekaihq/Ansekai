@@ -52,7 +52,8 @@ Who calls it:
 | `include/ansekai/auth/crypto.hpp` | crypto declarations, `SigningKeys` | [part 1](part-1.md#includeansekaiauthcryptohpp--crypto-api) |
 | `include/ansekai/auth/deploy_keys.hpp` | `deploy_user`, `add_deploy_key_routes`, the four scopes | [part 1](part-1.md#includeansekaiauthdeploy_keyshpp--deploy-key-api) |
 | `include/ansekai/auth/google.hpp` | `GoogleProfile`, Google functions | [part 1](part-1.md#includeansekaiauthgooglehpp--google-api) |
-| `include/ansekai/auth/plans.hpp` | `Plan`, `kUnlimited`, plan functions | [part 1](part-1.md#includeansekaiauthplanshpp--plan-table-api) |
+| `include/ansekai/auth/plans.hpp` | `Plan`, `kSolo`, `kUnlimited`, plan functions | [part 1](part-1.md#includeansekaiauthplanshpp--plan-table-api) |
+| `include/ansekai/auth/plan_store.hpp` | `Refusal`, `Use`, changes of the plan table | [part 1](part-1.md#includeansekaiauthplan_storehpp--changes-of-the-plan-table) |
 | `include/ansekai/auth/routes.hpp` | `request_user`, `signed_in`, `check_password`, `known_device`, `is_json`, `refuse_held`, `add_routes` | [part 1](part-1.md#includeansekaiauthrouteshpp--session-routes-api-implementation-in-part-2) and [part 2](part-2.md#srcauthroutescpp--account-routes-session-helpers-request_user) |
 | `include/ansekai/auth/second_factor.hpp` | `required`, `ticket_for`, `add_routes` of the admin second step | [part 1](part-1.md#includeansekaiauthsecond_factorhpp--admin-second-step-api-implementation-in-part-2) |
 | `src/auth/accounts.cpp` | accounts and sessions in Postgres, `normalize_email` | [part 1](part-1.md#srcauthaccountscpp--accounts-and-sessions-in-postgres) |
@@ -60,7 +61,8 @@ Who calls it:
 | `src/auth/crypto.cpp` | OpenSSL helpers, Argon2id with hash slots | [part 1](part-1.md#srcauthcryptocpp--openssl-helpers) |
 | `src/auth/deploy_keys.cpp` | deploy keys: allow-list `kRoutes`, key routes, `deploy_user` | [part 1](part-1.md#srcauthdeploy_keyscpp--keys-for-tools) |
 | `src/auth/google.cpp` | Google OAuth URL and code to profile | [part 1](part-1.md#srcauthgooglecpp--google-oauth-sign-in) |
-| `src/auth/plans.cpp` | `kPlans`, `kUnlimitedPlan`, `find_plan` | [part 1](part-1.md#srcauthplanscpp--the-plan-table) |
+| `src/auth/plans.cpp` | the plans in memory, `find_plan`, `check_limits`, `load_plans` | [part 1](part-1.md#srcauthplanscpp--the-plan-table) |
+| `src/auth/plan_store.cpp` | make, change, stop and delete plans, who has one, plans for other servers | [part 1](part-1.md#srcauthplan_storecpp--changes-of-the-plan-table) |
 | `src/auth/routes.cpp` | all account HTTP routes, limiter, `request_user`, `refuse_held` | [part 2](part-2.md#srcauthroutescpp--account-routes-session-helpers-request_user) |
 | `src/auth/second_factor.cpp` | TOTP and recovery codes for the admin | [part 2](part-2.md#srcauthsecond_factorcpp--totp-second-step-for-the-admin) |
 
@@ -73,7 +75,7 @@ Other useful anchors: constants and limits table ([part 1](part-1.md#settings-co
 - **Code**: eight letters and digits in the inbox. The code is bound to its email and its purpose (hash of `purpose:email:code`), works once and lives 10 minutes. A ticket takes 5 wrong tries. An email gets at most 5 mails of one purpose while a code lives; a ticket made after that opens with the code of a mail that is already in the inbox.
 - **Purpose**: `sign_in`, `sign_up`, `reset`, `email`. A code of one purpose never opens another.
 - **Never store raw secrets**: sessions, tickets, codes, deploy keys, recovery codes are stored only as SHA-256.
-- **Same answer for taken and free e-mails**: nobody can learn which e-mails have accounts (`send_taken`, `fake_ticket`, `waste_password_check`).
+- **Same answer for taken and free e-mails**: nobody can learn which e-mails have accounts (`send_taken`, `send_nothing`, `waste_password_check`).
 - **Second step**: TOTP (RFC 6238) or one of ten recovery codes. It is for the admin; it needs no mail server.
 - **Deploy key**: `ansekai_dk_` plus 48 hex chars, with scopes `read`, `write`, `publish`, `delete`. It only works for the listed method and path pairs in `kRoutes`.
 - **Hold**: an account can be `suspended` (may look, not change) or `banned` (signed out everywhere).
@@ -88,5 +90,5 @@ Other useful anchors: constants and limits table ([part 1](part-1.md#settings-co
 4. `codes.cpp` (the one-time codes).
 5. `routes.cpp`, starting from `register_user`, `register_code`, `login`, `login_code`, then `request_user`.
 6. `crypto.cpp` (hashing and slots).
-7. `second_factor.cpp`, `deploy_keys.cpp`, `google.cpp`, `plans.cpp`.
+7. `second_factor.cpp`, `deploy_keys.cpp`, `google.cpp`, `plans.cpp`, `plan_store.cpp`.
 8. "Things that bite" in both parts before you change anything.

@@ -14,7 +14,7 @@ Sembol sembol ayrıntılı anlatım: [guide/tr/frontend-app-small](../../../guid
    sitemap.xml/route.ts, sitemaps/[name]/route.ts -> getSite, siteOrigin, listed, fetchShownJams, sitemapParts, xml, escape
 ```
 
-Her klasör incedir. Motor sayfalarının, karşılaştırmaların ve rehberlerin metni, resimleri ve renkleri `lib/pages` içinde, görünüşleri `components/pages` içinde, hukuki sayfa metinleri `lib/legal` içinde, onay metinleri `lib/i18n` içinde, tanıtım metinleri `lib/landing` içinde, planlar `lib/site-data` içindedir.
+Her klasör incedir. Motor sayfalarının, karşılaştırmaların ve rehberlerin metni, resimleri ve renkleri `lib/pages` içinde, görünüşleri `components/pages` içinde, hukuki sayfa metinleri `lib/legal` içinde, onay metinleri `lib/i18n` içinde, tanıtım metinleri `lib/landing` içindedir. Planlar sunucudan `/api/site` ile gelir.
 
 ## Ana veri akışları
 
@@ -50,7 +50,7 @@ Bu modülde yok. Next.js sunucusunda (async) ve tarayıcıda çalışır. `fonts
 
 ## Nasıl bozulur, nasıl toparlanır
 
-- `publicOffers` her hatada null döndürür; fiyatlar sabit `plans` fiyatına döner.
+- `publicOffers` her hatada null döndürür; fiyatlar planların kendi fiyatına döner.
 - `getOAuthRequest`, cookie yoksa, id biçimi bozuksa veya cevap ok değilse null döndürür; sayfa "süresi doldu" gösterir.
 - Form, kötü cevapta ya da ağ hatasında `words.failed` gösterir ve kontrolleri tekrar açar.
 - Başarılı approve/deny sonrası form, tarayıcı ayrılana kadar bilerek `pending` kalır.
@@ -81,6 +81,6 @@ Bu modülde yok. Next.js sunucusunda (async) ve tarayıcıda çalışır. `fonts
 2. Yeni hukuki belge: `legalPaths` ve `lib/legal.ts` içindeki metin tablolarına ekleyin; `terms/page.tsx` dosyasını yeni klasöre kopyalayın; klasör adını `src/proxy.ts` içindeki `pages` kümesine ekleyin; adını `llms.txt/route.ts` içindeki `legalNames` alanına ekleyin.
 3. Yeni harita parçası: `lib/sitemaps.ts` içindeki `sitemapParts` listesine ekleyin ve `sitemaps/[name]/route.ts` içine bir dal ekleyin (yoksa legal dalına düşer).
 4. Paylaşım resmini değiştirmek: `share-image/route.tsx` içindeki `GET` fonksiyonunun JSX'ini düzenleyin; kelimeler `lib/landing` içinden gelir.
-5. Model metnini değiştirmek: `llms.txt/route.ts` içindeki `GET` fonksiyonunu düzenleyin; planlar `lib/site-data` içinden gelir.
+5. Model metnini değiştirmek: `llms.txt/route.ts` içindeki `GET` fonksiyonunu düzenleyin; planlar tanıtım sayfasının kartlarıdır.
 6. Yeni motor sayfası, karşılaştırma ya da rehber: burada bir şey yok, [lib](../lib/ARCHITECTURE.tr.md)'e bakın. Klasörler gruplarının her sayfasını listeden üretir. Yeni bir grup, `pageGroups` içinde bir ad, bu üçü gibi bir klasör ve `next.config.ts` içindeki iki önbellek kuralında adını ister.
 7. Yeni her route klasörü: ilk yol parçasını `src/proxy.ts` içindeki `pages` kümesine ekleyin.

@@ -8,7 +8,7 @@
 
 ```
  src/main.cpp
-    | Server(ServerOptions) kurar, router().add(...), set_gate, set_forward,
+    | Server(ServerOptions) kurar, router().add(...), set_gate, set_guard, set_forward,
     | set_sockets, set_frontend_secret, run()
     v
  +--------------------------- server.cpp (motor) --------------------------------+
@@ -17,7 +17,7 @@
  |    on_recv -> [tls::Session] -> pending -> serve()                            |
  |                                  |                                            |
  |        request.cpp  <------------+  parse_head / parse_request                |
- |        router.cpp   <------------+  find / handle (gate, forward, handler)    |
+ |        router.cpp   <------------+  find / handle (gate, guard, handler)      |
  |        response.cpp <------------+  response_head, error_response ...         |
  |        stream.cpp   <------------+  Exchange (open_stream, pump, pull)        |
  |        websocket.cpp <-----------+  read_frame / make_frame / accept key      |
@@ -30,7 +30,7 @@
 ```
 
 - `request`, `response`, `range`, `websocket` saftır: bayt girer, değer çıkar; thread yok, durum yok. `range`, bir gövdenin parçalarını gönderenler için `Range` başlığını okur.
-- `router` rota listesini, gate fonksiyonunu ve forward fonksiyonunu tutar. Bağlantılardan haberi yoktur.
+- `router` rota listesini, gate, guard ve forward fonksiyonlarını tutar. Bağlantılardan haberi yoktur.
 - `stream` yalnızca bir arayüzdür (`Exchange`, `StreamContext`, `Returning`, `StreamOpen`). Özellik modülleri onu gerçekler (`storage/routes.cpp`, `network/releases.cpp`, `worlds/routes.cpp`).
 - `server` durumu olan her şeyin sahibidir: soketler, zamanlayıcılar, havuz, TLS ve bağlantı kayıtları.
 
@@ -56,14 +56,14 @@ istemci baytları
   -> respond: başlık + gövde (varsa TLS'ten), keep-alive değilse finish_connection
 ```
 
-`Router::handle` sırası: gate, rotayı bul, forward (yalnızca blocking rotalar), handler. Hatalar (gate'inkiler de): bir handler'ın `Busy`'si 503 `busy` verir; `AnswerLost` 504 `connection_lost` verir; `passes()` olan `db::DatabaseError` 503 `database_unavailable` verir; başka her `std::exception` 500 `internal_error` verir; rota yoksa 404 ya da 405. Bir `HEAD`'in cevabı gövdesiz gider.
+`Router::handle` sırası: gate, rotayı bul, guard, forward (ikisi de yalnızca blocking rotalar), handler. Guard, handler'ın yerine cevap verebilir ya da handler'ın ne cevap verdiğini duyan bir fonksiyon döndürebilir; o, cevabı değiştiremez. Veritabanını kullanabildiği için `Inline` çalışan bir rota ona hiç sormaz. Hatalar (gate'inkiler de): bir handler'ın `Busy`'si 503 `busy` verir; `AnswerLost` 504 `connection_lost` verir; `passes()` olan `db::DatabaseError` 503 `database_unavailable` verir; başka her `std::exception` 500 `internal_error` verir; rota yoksa 404 ya da 405. Bir `HEAD`'in cevabı gövdesiz gider.
 
 ### 2.2 Akışlı yükleme ya da indirme
 
 ```
 serve: parse_head "Stream rotası" der
   open_stream: busy = true, body_left = Content-Length
-     havuz: başlığı yeniden ayrıştır, gate, route.open(request, body_size, StreamContext)
+     havuz: başlığı yeniden ayrıştır, gate, guard, route.open(request, body_size, StreamContext)
      loop.post:
         reddedildi (Response) -> gönder; küçük gövde: boşa oku; çok büyük gövde: kapat
         kabul (Exchange)      -> limit_writes, on_drain = pull_answer
@@ -98,7 +98,7 @@ idle zamanlayıcısı: socket_quiet'in üçte biri boyunca ses yok -> Ping; sock
 
 | Durum | Nerede | Ömrü |
 |---|---|---|
-| `Router` rotaları, gate, forward | `Server` içinde bellek | `run()` öncesi doldurulur, sonra sadece okunur |
+| `Router` rotaları, gate, guard, forward | `Server` içinde bellek | `run()` öncesi doldurulur, sonra sadece okunur |
 | `Sockets` fonksiyonları | `Server` içinde bellek | `run()` öncesi konur |
 | `frontend_secret` | `server.cpp` içinde dosya düzeyinde string | `run()` öncesi bir kez konur |
 | `places_` (`core::Places`) | `Server` içinde bellek, worker'lar paylaşır | bir yer, bağlantısı kadar yaşar |
@@ -177,7 +177,7 @@ Neyi kontrol etmez (çağıranlar etmeli): `X-Ansekai-Key` (yalnızca şeridi bu
 
 ## 8. Nasıl test edilir
 
-- `backend/tests/http_test.cpp`: `parses_a_whole_request`, `reads_the_body`, `waits_for_more_bytes`, `refuses_bad_requests`, `refuses_big_requests`, `reads_connection_close`, `router_finds_handlers_and_errors`, `writes_the_head`. `backend/tests/CMakeLists.txt` içinde `ansekai_add_test(http_test ...)` ile derlenir.
+- `backend/tests/http_test.cpp`: `parses_a_whole_request`, `reads_the_body`, `waits_for_more_bytes`, `refuses_bad_requests`, `refuses_big_requests`, `reads_connection_close`, `router_finds_handlers_and_errors`, `router_asks_its_guard`, `writes_the_head`. `backend/tests/CMakeLists.txt` içinde `ansekai_add_test(http_test ...)` ile derlenir.
 - Fuzzer'lar: `backend/tests/fuzz/http_request_fuzz.cpp` (`parse_request` ve yardımcılar) ve `backend/tests/fuzz/websocket_fuzz.cpp` (`read_frame` döngüsü).
 - Uçtan uca (gerçek sunucu): `backend/tests/e2e/stress.py` içinde `test_http_stress` (açık bağlantılarda çok istemci), `backend/tests/e2e/fuzz.py` (düşman HTTP ve WebSocket baytları) ve WebSocket, akış ve dosya kullanan `realtime.py`, `storage.py`, `rooms.py`, `network.py`, `sync.py` gibi dosyalar. `security.py` içinde: `test_protocol_limits` (bir adres tam olarak yerleri kadar bağlantı alır), `test_slow_readers` (hiçbir şey okumayan çok istemci varken diğerleri cevap alır), `test_slow_downloads` (yavaş okuyan bir dosyanın tamamını alır, hiçbir şey almayan bırakılır) ve `test_quiet_sockets` (ping'ler, sessiz bir WebSocket kapanır).
 - `backend/tests/realtime_test.cpp` HTTP başlıklarını içerir (belirsiz: bu modülü ne kadar çalıştırdığı).

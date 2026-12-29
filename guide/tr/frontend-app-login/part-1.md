@@ -109,7 +109,7 @@ Arka uçla konuşan tek yer. `pending` değerini ayarlar, `error` ve `notice` de
 1. `answer.secondFactor`: biletini saklar, `second` adımına geçer, kodu temizler, `pending` değerini kapatır, `true` döndürür.
 2. `answer.code`: biletini saklar, `codeFor = answer.code.email` yapar, `codeStep` adımına geçer (varsayılan `"code"`, unuttum için `"reset"`, ikinci adımdan çağrıldığında `"second"`), `true` döndürür.
 3. HTTP 202: ön kayıt durumudur. `waitingFor` değerini `codeFor || email` yapar, parolayı temizler, `changeStep("form")` çağırır, `true` döndürür.
-4. `response.ok`: `irisNavigate(takeReturn() ?? "/dashboard")`, `true` döndürür. `pending` bilerek true kalır, sayfa ayrılıyor.
+4. `response.ok`: ikinci adımda uygulamanın kodu kullanılmış olarak hatırlanır (`@/lib/app-code` içindeki `spendCode`, admin tarafı onu böylece bilir), sonra `irisNavigate(takeReturn() ?? "/dashboard")`, `true` döndürür. `pending` bilerek true kalır, sayfa ayrılıyor.
 5. Aksi halde hata: yerel bir `second` eşlemesi `wrong_code` ve `code_expired` değerlerini `words.secondWrong` / `words.secondExpired` metinlerine çevirir, ama yalnızca `step === "second"` iken (uygulama kodu e-postada değildir). Yoksa `words.errors[answer.error]`, o da yoksa `words.fallback`. `second` adımında `recovery` kapalıysa ardından kod temizlenir; böylece altı kutu bir sonraki kod için boş kalır (kurtarma kodu kalır, yazım hatası düzeltilebilsin).
 Ağ hatası (`fetch` fırlatırsa) `words.offline` metnini ayarlar. Sonunda `pending` değerini false yapar ve `false` döndürür.
 `submit`, `submitCode`, `submitForgot`, `sendAgain` tarafından çağrılır.
@@ -143,8 +143,8 @@ Parola etiketi + girişi + göster/gizle düğmesini döndürür. `fresh` true i
 
 `second` adımının bir input'tan fazlasını çizen iki parçasını tutan istemci bileşeni dosyası (`"use client"`). İkisini de `auth-form.tsx` import eder. Stiller `login.module.css` içinden gelir.
 
-#### `CodeBoxes({ value, label, disabled, onChange, onFull })` (dışa aktarılan bileşen)
-Tek bir gerçek input'un üstüne çizilen altı kutu. Prop'lar: `value` şimdiye kadarki kod (formun `code` değeri), `label` input'un `aria-label` değeri (`words.secondDigits`), `disabled` `pending` değeridir, `onChange` yeni kodu alır, `onFull` kod altı haneye ulaşınca kodu alır. İç durum: `focused` (input odakta).
+#### `CodeBoxes({ value, label, disabled, focus, onChange, onFull })` (dışa aktarılan bileşen)
+Tek bir gerçek input'un üstüne çizilen altı kutu. Prop'lar: `value` şimdiye kadarki kod (formun `code` değeri), `label` input'un `aria-label` değeri (`words.secondDigits`), `disabled` `pending` değeridir, `focus` (varsayılan true) odağı kutulara verir, admin tarafının kilit ekranı önce parola geldiği için onu kapatır, `onChange` yeni kodu alır, `onFull` kod altı haneye ulaşınca kodu alır. İç durum: `focused` (input odakta).
 - Input (`.boxInput`) `position: absolute` ile kutuların üstünde, saydam ve `opacity: 0` durur; kutuların herhangi bir yerine dokunmak ona yazar. `type="text"`, `name="code"`, `inputMode="numeric"` (telefonda sayı klavyesi), `autoComplete="one-time-code"` (telefonun önerdiği kod), `maxLength={6}`, `required`, `autoFocus` içerir. Yazmak, yapıştırmak ve önerilen kod hepsi ona düşer; kutular yalnızca onu çizer.
 - Her değişiklik yalnızca rakamları ve ilk altısını tutar (`replace(/\D/g, "").slice(0, 6)`), `onChange` çağırır ve altı hanede hemen `onFull` çağırır. `auth-form.tsx`, `send` ile `{ ticket, code }` değerlerini `/api/auth/login/second` adresine gönderen bir `onFull` verir (codeStep `"second"`); kullanıcı düğmeye basmaz.
 - Kutu sınıfları: her zaman `.box`, rakam tutan kutuda `.boxFilled`, input odaktayken sıradaki boş kutuda `.boxCurrent` (bir halka ve `::after` ile çizilen yanıp sönen imleç). Kutular `aria-hidden`; ekran okuyucular yalnızca input'u görür.

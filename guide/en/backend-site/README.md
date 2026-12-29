@@ -46,7 +46,7 @@ What the module does:
 
 Who calls it:
 
-- `src/main.cpp` starts it: `site::set_second_step_required`, `secrets::configure`, `secrets::seal_stored`, `site::load`, `alerts::configure`, `operations::configure`, `router.set_gate(site::gate)`, all `add_*_routes`, and four threads (`operations::run`, `alerts::run`, `site::run_status`, `notify::run_telegram`).
+- `src/main.cpp` starts it: `site::set_second_step_required`, `secrets::configure`, `secrets::seal_stored`, `site::load`, `alerts::configure`, `operations::configure`, `router.set_gate(site::gate)`, all `add_*_routes`, then `critical::check_routes` and `router.set_guard(critical::guard)`, and four threads (`operations::run`, `alerts::run`, `site::run_status`, `notify::run_telegram`).
 - `auth/routes.cpp` uses `legal`, `pre_register`, `pre_register_google`, `pre_registration_state`, `turned_away`, `close_request`, `is_local`.
 - `billing/billing.cpp` uses `legal`, `notify::tell/clear/settings_of`, `alerts::raise/tell`.
 - Many modules call `site::settings()` and `site::load()`. `storage/routes.cpp` calls `site::gate`. `metrics/metrics.cpp` uses `is_local`. `rooms/remote_data.cpp` and `data/leases.cpp` raise alerts.
@@ -72,6 +72,7 @@ What it calls: `auth` (users, passwords, `request_user`), `billing` (`give_plan`
 | `src/site/alerts.cpp` | server problems to admins, `/api/health` | [part 1](part-1.md#srcsitealertscpp--problems-of-the-servers-to-the-admins) |
 | `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | secrets of `site_settings`, `network_members.secret` and admin authenticator secrets locked with AES-256-GCM (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`), and keys made from it for one purpose (`derived`) | [part 1](part-1.md#includeansekaisitesecretshpp-and-srcsitesecretscpp--secrets-locked-in-the-database) |
 | `include/ansekai/site/aws.hpp`, `src/site/aws.cpp` | `Key`, `Call`, `signed_headers`: calls to AWS signed with Signature Version 4, for Cost Explorer and Amazon SES | [part 2](part-2.md#includeansekaisiteawshpp-and-srcsiteawscpp-calls-to-aws-that-are-signed) |
+| `include/ansekai/site/critical.hpp`, `src/site/critical.cpp` | opening the admin side, the table of critical actions with their words, and the guard that holds them until their code comes: `describe`, `in_quotes`, `check_routes`, `guard`, `locked_state`, `add_routes`, `renew_code` | [part 2](part-2.md#includeansekaisitecriticalhpp-and-srcsitecriticalcpp-the-gate-of-the-admin-side) |
 | `src/site/operations.cpp` | store versions, AWS costs, servers list | [part 2](part-2.md#srcsiteoperationscpp--the-operations-page-store-versions-aws-costs-servers) |
 | `src/site/plan_requests.cpp` | accounts ask the admin for a plan | [part 2](part-2.md#srcsiteplan_requestscpp--accounts-ask-the-admin-for-a-plan) |
 | `src/site/pre_registrations.cpp` | the sign-up waiting list | [part 2](part-2.md#srcsitepre_registrationscpp--the-waiting-list) |
@@ -87,6 +88,8 @@ There are no CSS files in this module.
 
 - **Memory copy of settings.** The table `site_settings` has one row. `site::load(database)` copies it into a `shared_ptr<const Settings>`. Readers call `site::settings()`. After you write the table you must call `load`.
 - **Hidden admin path.** Admin routes answer 404 (never 401/403) unless the request carries the secret path in the `X-Ansekai-Admin` header and the user is an admin. The check is `admin_of(request)`. An admin without a second step gets 404 as well until it sets TOTP up; `admin_before_second_step` is the one check that still lets it in, for the setup routes.
+- **The open admin side.** `admin_of` also wants that this session opened the admin side: with the password, a code of the app and a code by mail, for 8 hours. Until then it is 404 everywhere but `GET /api/admin/state`, which says what to give.
+- **Critical actions.** One table in `critical.cpp` has every POST route of the admin side. A critical one asks for all three again, and its code opens this one request.
 - **The gate.** `site::gate` is set on the router. It does the flood limit, cross-site cookie block, the node rules and the "private site" rules before any handler runs.
 - **Local.** A request is "local" only if it comes from loopback and the frontend proved itself with its secret (`is_local`). The setup wizard needs it, and also the setup code of `install.sh` when `ANSEKAI_SETUP_TOKEN` is set.
 - **Alert life cycle.** `raise` (starts), `clear` (ends), `tell` (once). Nodes send them to the main; the main tells the admins at once, again every 30 minutes, and once when over.

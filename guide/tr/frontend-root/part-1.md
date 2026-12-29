@@ -67,7 +67,7 @@ Düz bir bildirim; `frontend` adlı özel (private) paket, sürüm `1.25.0` (mai
 - `build`: `next build`.
 - `start`: `NODE_ENV=production node server.mjs`. Üretim başlatması da `server.mjs` üzerinden geçer. Bunun yerine `next start` çalıştırılırsa damgalama atlanır ve backend her isteği yabancı sayar.
 - `lint`: `eslint`.
-- `test`: `node --test src/lib/kumi/*.test.ts`. Kumi (görsel betik) testlerini node test çalıştırıcısıyla çalıştırır.
+- `test`: `node --test src/lib/*.test.ts src/lib/kumi/*.test.ts`. Node test çalıştırıcısıyla, bir planın limitlerinden yazılan metinleri (`plans.test.ts`), bir kartın gösterdiği aralığı (`billing.test.ts`), uygulamanın kullanılmış bir kodu hakkında bilineni (`app-code.test.ts`), admin tarafında yardımcısının dışından geçen istekleri arayan bakışı (`admin-calls.test.ts`) ve Kumi (görsel betik) testlerini çalıştırır.
 
 #### Bağımlılıklar (ne için oldukları)
 - `@codemirror/*`, `codemirror`, `@lezer/highlight`: kod düzenleyici (panelde Luau betikleri için).
@@ -125,7 +125,7 @@ Next 16 bu dosyaya `proxy` der (eskiden "middleware"). Sayfalar çizilmeden önc
 Kendi gerçek sayfası olan ilk yol parçaları: boş (ana sayfa), `dashboard`, `login`, `connect`, `jam`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Bunların dışındaki her tek ilk parça gizli yönetici yolu sayılır.
 
 #### `adminPages` (sabit, Set)
-Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `mail`, `jams`, `incidents`, `operations`, `observe`, `stats`.
+Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `plans`, `pre-registrations`, `plan-requests`, `mail`, `jams`, `incidents`, `operations`, `observe`, `stats`.
 
 #### `proxy(request)` (dışa aktarılan, async)
 Parametre: bir `NextRequest`. Bir `NextResponse` döndürür. Karar sırası:

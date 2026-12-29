@@ -463,7 +463,7 @@ Hepsi `206_ready_mail.sql`'den gelir.
 
 ## Nasıl değiştirilir
 
-**Bir plan için başka bir mail sayısı.** `auth/plans.cpp` içindeki `mail_day` ve belgelerdeki sayılar.
+**Bir plan için başka bir mail sayısı.** Planın `mail_day` değeri, admin plan yapılırken verir. Studio ve Live'ın sayıları belgelerde de durur.
 
 **Bir maili bekletmek için yeni bir neden.** `send` ya da `take` içinde yeni bir kelimeyle `later` ya da `refused` döndürün ve cümlesini panelin `mail/words.ts` dosyasına ekleyin. Herkesi durduruyorsa onu `held_back`'e koyun ve `admin_view`'da gösterin.
 

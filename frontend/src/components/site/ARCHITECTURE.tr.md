@@ -95,7 +95,7 @@ Her şey tarayıcının ana thread'inde çalışır. Kilit yok. Eşzamanlılık 
 
 ## Nasıl test edilir
 
-Bu klasörü kapsayan test dosyası yok. `frontend` içindeki tek testler `src/lib/kumi/layout.test.ts`, `import.test.ts` ve `compile.test.ts` dosyalarıdır; bunlar `src/lib` içindeki Kumi ile ilgilidir, bu widget'larla değil. Kontrol görseldir: frontend'i çalıştırıp karşılama sayfasına bak (hareketi azaltma ve dar telefon genişliği dahil). Tip ve lint, frontend'in `tsc` ve `eslint` araçlarıyla çalışır.
+Bu klasörü kapsayan test dosyası yok. `npm test`'in çalıştırdıkları `src/lib` ile ilgilidir (Kumi ve `pricing-plans`'ın gösterdiği planların metinleri ve aralığı), bu widget'larla değil. Kontrol görseldir: frontend'i çalıştırıp karşılama sayfasına bak (hareketi azaltma ve dar telefon genişliği dahil). Tip ve lint, frontend'in `tsc` ve `eslint` araçlarıyla çalışır.
 
 ## Nasıl eklenir / değiştirilir
 
@@ -108,5 +108,5 @@ Bu klasörü kapsayan test dosyası yok. `frontend` içindeki tek testler `src/l
 - Yeni Kumi resim ayrıntısı: `kumi-preview.tsx` içindeki `cards` ve `wires`'ı düzenle; tur noktalarını ve `data-kumi-step` CSS kurallarını uyumlu tut.
 - Yeni hata sayfası yolu: sayfanın `ways` dizisine bir `Way` ekle; yeni ikon `lost-page.tsx` içindeki `Icon` ve `paths`'e girer.
 - Yeni istatistik: `stat-strip.tsx` içinde `Labels` ve `Numbers`, `StatStrip` içinde bir satır, backend `/api/site/numbers` rotası ve karşılama içeriği.
-- Fiyat sırası: `ids`, `words.plans` ile aynı sırada kalmalıdır.
+- Fiyatlar: `pricing-plans` hazır kartlar alır, en ucuzu önce. Bir sırada kaç tane duracağını, iki ile sekiz arası için, `lib/plans` içindeki `columnsFor` söyler.
 - Her özellik için CHANGELOG.md'de Unreleased altına bir satır ekle.

@@ -6,7 +6,7 @@ Ansekai is a game backend platform. A game developer signs in to a web panel (th
 
 This module is the root of the dashboard: the top-level files of `Ansekai/frontend/src/app/dashboard`. It is the shell (header, navigation, warning banners), the `/dashboard` home page, and the games list with the "Create game" dialog. Sub-routes (`plans`, `balance`, `account`, `games/[gameId]`) are other modules.
 
-Project words: "main" is the central Ansekai server that owns accounts and the database. A "node" is a game server in a region. A "region" is a named group of nodes. A "plan" is Solo, Studio or Live, each with limits. "Unlimited" is a mode where the server admin lifted all limits.
+Project words: "main" is the central Ansekai server that owns accounts and the database. A "node" is a game server in a region. A "region" is a named group of nodes. A "plan" gives an account its limits: Solo is free, the paid ones, like Studio and Live, are made by the admin. "Unlimited" is a mode where the server admin lifted all limits.
 
 ## Where it sits
 
@@ -20,7 +20,7 @@ browser --> Next.js server (frontend)
 ```
 
 - Who calls it: Next.js routes `/dashboard` and every `/dashboard/...` page (the layout wraps them all).
-- What it calls: the helpers in `@/lib/auth`, `@/lib/site`, `@/lib/i18n`, `@/lib/ping`, `@/lib/return-to`, `@/lib/initials`, `@/lib/site-data`, and the motion components.
+- What it calls: the helpers in `@/lib/auth`, `@/lib/site`, `@/lib/i18n`, `@/lib/ping`, `@/lib/return-to`, `@/lib/initials`, `@/lib/plans`, `@/lib/site-data`, and the motion components.
 
 ## Files
 

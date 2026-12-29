@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is a backend for multiplayer games. Its web site is a Next.js app in `Ansekai/frontend`. The folder `frontend/src/lib` holds plain TypeScript helpers that pages and components import. This part covers the second half of that folder, in alphabetical order: `landing.ts`, `legal.ts`, `listing.ts`, `markdown.ts`, `metrics.ts`, `modules.ts`, the folder `pages/`, `paddle.ts`, `ping.ts`, `return-to.ts`, `site-data.ts`, `site-fetch.ts`, `site.ts`, `sitemaps.ts`, `starter-code.ts`, `use-regions.ts` and `world-file.ts`.
+Ansekai is a backend for multiplayer games. Its web site is a Next.js app in `Ansekai/frontend`. The folder `frontend/src/lib` holds plain TypeScript helpers that pages and components import. This part covers the second half of that folder, in alphabetical order: `landing.ts`, `legal.ts`, `listing.ts`, `markdown.ts`, `metrics.ts`, `modules.ts`, the folder `pages/`, `paddle.ts`, `ping.ts`, `plan-cards.ts`, `plans.ts`, `return-to.ts`, `site-data.ts`, `site-fetch.ts`, `site.ts`, `sitemaps.ts`, `starter-code.ts`, `use-regions.ts` and `world-file.ts`.
 
 Words you need. **main** is the server that has the site and the admin panel. A **node** is another Ansekai server in the network that only runs games; it has no site. A **room** is a short-lived game session that runs on the server. A **plugin**, a **loop** and a **room template** are Luau scripts (Luau is the scripting language the server runs) that a game owner writes. **Kumi** is the visual way to draw those scripts as nodes. **Tsunagi** is the io_uring network engine, **Kura** is the file/object store. A **world** is a saved physics scene (walls, floors, boxes) that rooms use. **Paddle** is the payment company that sells the plans. The **panel** is the logged-in dashboard of the site; the **admin side** is a hidden page where the site owner edits the site.
 
@@ -19,7 +19,9 @@ browser -> custom server.mjs (adds header x-ansekai-client = visitor address)
               publicOffers(client) [listing.ts]         -> GET backend /api/billing/offers
               landingContent(language, site.content) [landing.ts]
                     = merge(default text of that language, text the admin changed)
-              monthlyPrice(plan, offers) [listing.ts]   -> price on pricing cards
+              plansOnShow(site, offers) [listing.ts]    -> the plans a visitor can have
+              cardsOf(pricing, plans, language) [plan-cards.ts] -> the pricing cards, with perksOf [plans.ts]
+              monthlyPrice(plan, offers) [listing.ts]   -> price for search engines and llms.txt
               heroScenes(site.hero, language) [hero.ts] -> the scenes behind the headline
               page uses crew / panelGames / panelChart / codeSamples [site-data.ts]
 ```
@@ -69,7 +71,7 @@ The shape of all landing text. Sections, in the order of the type:
 - `demos`: games made with Ansekai (`name`, `tags`, `text`, `uses`, `download`, `href`, `store`).
 - `jams`: title, text and the words on the strips of the game jams (`until` with `{date}`, `game`, `rooms`, `roomTicks`, `loops` and `loopTicks` with `{count}`, `more`). The jams themselves come from the admin page Game Jams, the section only shows while one of them is meant for the landing. See [the strips on the landing](../frontend-jams/part-1.md#the-strips-on-the-landing).
 - `stories`: customer quotes (`quote`, `name`, `role`, `studio`).
-- `pricing`: title, labels (`popular`, `monthly`, `yearly`, `perMonth`, `perYear`), `trial` template with `{time}`, `{price}`, `{every}`, unit words (`day`, `days`, `week`, `weeks`, `month`, `months`), and `plans` (each with `name`, `price`, `note`, `action`, `perks` list). The comment says prices and trials come from Paddle when payments are on; the words stay the admin's.
+- `pricing`: title, labels (`popular`, `monthly`, `yearly`, `perMonth`, `perYear`), `trial` template with `{time}`, `{price}`, `{every}`, unit words (`day`, `days`, `week`, `weeks`, `month`, `months`), the buttons `free` and `choose` (with `{plan}`), and `plans`: `PlanWords`, only what the admin wrote in place of the words of a plan (`name`, `note`, `action`, `perks`), found by its name. The cards themselves come from the plans of the server, see `plan-cards.ts`; prices and trials come from Paddle when payments are on.
 - `faq`: title and `items` of `{ question, answer }`.
 - `closing`: title and button.
 - `footer`: `note` and `credit` (art credits).
@@ -84,12 +86,12 @@ The shape of all landing text. Sections, in the order of the type:
 The full default English `LandingContent`. Facts worth knowing, all taken from the values in the file:
 - `stats.visible` is `false`, `stories.visible` is `false`, `marquee.games` is `[]`, `demos` has one item, Inkpop (Android, Godot, 2 to 8 players, with an APK download link on `ansekai.dev`).
 - `engines.items` lists Web (npm `@ansekai/web`), Godot (AssetLib), Unity (Package Manager from git URL), all `status: "ready"`, and Unreal with `status: "soon"` and empty install and link.
-- Pricing plans: Solo `$0`, Studio `$49` per month, Live `$299` per month. Perks list the limits, for example Solo: 1 game, 1 GB cloud saves, 1 MB cache, 1 loop at 5 ticks a second, 5 rooms at 8 ticks, rooms in 1 region, 1 million plugin runs a month, $2 of use included, files up to 50 MB, mails from 1 address. Studio: 5 games, 50 GB, 32 MB cache, 5 loops at 20/s, 100 rooms at 32 ticks, 3 regions, 10 million runs, $20, files up to 1 GB, mails from 5 addresses a game. Live: unlimited games, 500 GB, 256 MB cache, 20 loops at 60/s, 1000 rooms at 128 ticks, 10 regions, 100 million runs, $75, files up to 5 GB, mails from 100 addresses a game.
+- Pricing plans: an empty list. No plan, price or limit stands in this file, `perksOf` in `plans.ts` writes them from what the server says.
 - Marketing numbers (engine gauges 1.84M HTTP requests a second, 4M UDP packets a second, 4.6 µs; files 23K writes a second, 390 MB/s, 18,524 answered writes; testing 150M+ and 124K) are just text in this file. Nothing here measures them. Where they came from is (unclear: the code has no source for them besides the footnote text).
 - The physics text says Jolt Physics 5.3 and Box2D 3.1, up to 4096 bodies in a world. These are text only.
 
 #### `const turkish` (private)
-The same structure in Turkish. Same flags (stats and stories hidden), same plans and prices, same demo. Some Turkish number formats differ on purpose (`1,84M`, `4,6 µs`, `18.524`). The fact that `kumi.mistake` stays in English-like form ("Value bir değer bekliyor") is as written in the code.
+The same structure in Turkish. Same flags (stats and stories hidden), same demo. Some Turkish number formats differ on purpose (`1,84M`, `4,6 µs`, `18.524`). The fact that `kumi.mistake` stays in English-like form ("Value bir değer bekliyor") is as written in the code.
 
 #### `export const defaultContent: Record<Language, LandingContent>`
 `{ en: english, tr: turkish }`. Used by `landingContent` here and by `admin-panel.tsx` (the admin editor shows defaults and computes what changed).
@@ -139,7 +141,7 @@ Map from document to URL path: `/terms`, `/privacy`, `/refunds`. Used by the hom
 
 #### `const english` and `const turkish` (private)
 `Record<LegalDocument, Text>` for each language. What they say, in short (read from the text, not a legal opinion):
-- Terms: ten sections (who we are, the service, your account, plans and payment, refunds, acceptable use, your games and player data, liability, ending, changes and law). Mentions: rooms live in memory and 24 hours at most; Paddle.com is Merchant of Record; included use per month $2 Solo, $20 Studio, $75 Live; overage only up to limits the user sets, charged weekly once above one dollar; mails from an address of ours are use too, and may only go to players who expect them; moving plan means cancel and buy new.
+- Terms: ten sections (who we are, the service, your account, plans and payment, refunds, acceptable use, your games and player data, liability, ending, changes and law). Mentions: rooms live in memory and 24 hours at most; Paddle.com is Merchant of Record; the use a plan includes a month is shown with the plan, no plan or amount is named here; overage only up to limits the user sets, charged weekly once above one dollar; mails from an address of ours are use too, and may only go to players who expect them; moving plan means cancel and buy new.
 - Privacy: nine sections in English. Turkish has ten (it adds "collection method") and its title also names KVKK (the Turkish data law) and GDPR. Account data kept until 30 days after closing; no ad or tracking cookies. Among who receives data is Amazon Web Services, for the mails games send from an address of ours.
 - Refunds: four sections, 14 days full refund on the first payment, renewals and overage not refunded except where law requires.
 Because the two languages are separate texts, a change in one must be copied by hand to the other.
@@ -159,7 +161,7 @@ Edge: a placeholder with another name would stay as written.
 Small file, two tiny jobs, uses the backend.
 
 #### `export type PublicOffers`
-Either `{ enabled: false }` (payments are off) or `{ enabled: true; intervals; offers }`. `intervals` says per plan which billing intervals exist; `offers` is the price table or `null`. The types `Interval` and `Offers` come from `@/lib/billing`.
+Either `{ enabled: false }` (payments are off) or `{ enabled: true; intervals; offers }`. `intervals` says per plan which billing intervals exist; `offers` is the price table or `null`. The types `Intervals` and `Offers` come from `@/lib/billing`.
 
 #### `export async function publicOffers(client)`
 GET `{backendUrl}/api/billing/offers` with `backendHeaders(client)` and `cache: "no-store"`. Returns the JSON on success, or `null` on a non-OK answer or any error (never throws). The visitor goes along because a site that is not public answers only this machine. Callers: `app/page.tsx` and `app/llms.txt/route.ts`.
@@ -168,7 +170,10 @@ GET `{backendUrl}/api/billing/offers` with `backendHeaders(client)` and `cache: 
 True only when `site.public && site.landing && landingContent(site.language, site.content).seo.visible`. In plain words: search engines and AI models see the site only if it is public, has its landing page, and the admin left it listed. Callers: `app/page.tsx`, `app/robots.ts`, `app/llms.txt/route.ts`, `app/sitemap.xml/route.ts`, `app/sitemaps/[name]/route.ts`.
 
 #### `export function monthlyPrice(plan, offers)`
-Returns `{ amount, currency }` for one plan per month in dollars. If payments are on and there is a month offer for that plan, it is `cents / 100` with the offer currency. Otherwise it reads the price string from `plans` in `site-data.ts`, strips every character that is not a digit or dot, and converts it to a number (`"$49"` gives 49); on failure 0, currency `"USD"`. Note: the fallback reads `site-data.ts` prices, not the admin's edited prices in the landing text (that is how the code is).
+Returns `{ amount, currency }` for one plan per month in dollars. If payments are on and there is a month offer for that plan, it is `cents / 100` with the offer currency. Otherwise the price of the plan itself, currency `"USD"`.
+
+#### `export function plansOnShow(site, offers)`
+The plans a visitor can have, the cheapest first: `site.plans`, and while payments are on no paid one without a code of Paddle, it would lead nowhere. The landing, the data for search engines and `llms.txt` all show these.
 
 ### `frontend/src/lib/markdown.ts` — turns docs Markdown into safe HTML
 
@@ -280,7 +285,7 @@ The 19 pages under `/engines` (3), `/compare` (7) and `/guides` (9). English onl
 `PageContent` is what a page says: `answer`, `sections` with their `Block`s (text, list, steps, table or code), `questions`, `related` (paths of the list), `sources` and `checked`, the day facts and prices of others were read. `CodeLabel` are the names a code window may have. Texts, entries of lists, cells and answers are Markdown of one line, code is shown as it is.
 
 #### `content/<slug>.ts` and `content.ts`
-One file for each page, and `pageContent`, the map from path to content. Only `components/pages/article.tsx` imports the map. Prices and limits of Ansekai stand in these texts too: change them with the plans.
+One file for each page, and `pageContent`, the map from path to content. Only `components/pages/article.tsx` imports the map. Prices and limits of Ansekai stand in these texts too, as fixed text: change them by hand, and `namedPlans` in `pages/index.ts` with them. The page Plans of the admin side says when a plan is no longer sold for the price that stands there.
 
 #### `worlds.ts`
 Every page has a place of its own. A `World` has the name of its wide picture (`scene`), what it shows (`alt`) and three colors taken from it: `words` for the headline in the sky, `accent` (white text stands on it, and it is text on white) and `soft`. Three fields are optional:
@@ -330,6 +335,34 @@ Adds a listener and returns a function that removes it. Use it in a `useEffect` 
 #### `export function speedOf(ping)`
 `"fast"` below 80 ms, `"ok"` below 180, else `"slow"`. Used to pick a colour.
 
+### `frontend/src/lib/plan-cards.ts` — the cards of the landing
+
+Name and price of a card always come from the plan. The admin can write the note, the button and the perks in other words, field by field.
+
+#### `cardsOf(words, plans, language)`
+The cards for these plans: `{ id, name, cents, featured, note, action, perks }`. An empty field is written from the plan, the perks by `perksOf`.
+
+#### `editableWords(stored, plans, language)`, `sameName(one, other)`
+What the editor of the landing works on: only the words the admin really wrote, and at the end those of a name no plan has. Words belong to a plan by its name, in any case.
+
+Older versions kept a whole card once one word of it changed, so words of ours can stand in the database as if the admin wrote them. `oldNotes`, `oldPerks`, `isOldAction` and `areOldPerks` (private) know them and count them as empty, else a card would stay on old numbers.
+
+### `frontend/src/lib/plans.ts` — plans, and their texts written from the limits
+
+The plans come from the server, only the free one has a fixed id (`freePlan`, `"solo"`). No text names a number the server doesn't hold. Pure functions with only a type import, so `plans.test.ts` tests them with node alone.
+
+#### `type Plan`, `type PlanLimits`, `type OwnPlan`
+`Plan`: `id`, `name`, `note` in both languages, `cents` a month, `featured`, `sold`, `limits`. In `PlanLimits` a null for `games` and `mailAccounts` means no limit. `OwnPlan` is what an account hears of its own plan, also when nobody can buy it any more.
+
+#### `perksOf(plan, language, mails)`, `statsOf(plan)`
+The lines on a card, one for each limit, in English or Turkish; `mails` adds the mails a day from an address of ours where games can have one. `statsOf` has the same in numbers, six rows for the payment page.
+
+#### `byPrice(plans)`, `planName(plans, id)`, `ownPlan(user, sold)`, `columnsFor(count)`
+The cheapest first; the name of a plan, or its id when no plan has it; the plan of an account with its limits, also from a server that doesn't send `planInfo` or its limits yet, then they come from the list of the site; and how many cards stand in a row, so two to eight plans leave no lonely card.
+
+#### `numberText`, `sizeText`, `dollarsText`, `runsText`
+Numbers, sizes (a gigabyte is a thousand megabytes), dollars and plugin runs as people read them, in both languages.
+
 ### `frontend/src/lib/return-to.ts` — where a sign in goes on to
 
 After sign-in, the site may send a person on to the consent page of a program (OAuth, see `/connect`), to the page of a game jam or to the game jams of the panel. Only these are allowed, otherwise a link could send people to any page.
@@ -349,7 +382,7 @@ Looks at what is kept and leaves it there: a sign in that failed at Google comes
 #### `export function takeReturn()`
 Reads the key from `sessionStorage`, validates with `safeReturn`, removes the key, returns the value or `null`. "Taken once". Wrapped in try/catch (storage may be blocked) and returns `null` on error. The comment says it is kept in the tab while the sign in goes through Google and back. Callers: `auth-form.tsx`, `components/motion/return-after-sign-in.tsx`.
 
-### `frontend/src/lib/site-data.ts` — pictures, chart numbers, plan table, code samples
+### `frontend/src/lib/site-data.ts` — pictures, chart numbers, code samples
 
 Things the landing keeps in code (not editable by the admin). Words are in `landing.ts`.
 
@@ -368,16 +401,6 @@ Four fake games with player counts (Ashen Pact, Neon Drift 9, Hollow Keep, Orbit
 #### `export const panelChart`
 24 numbers (38 up to 100 and down to 66) for the small chart in the panel picture.
 
-#### `export type PlanId`
-`"solo" | "studio" | "live"`.
-
-#### `export const plans`
-List of `{ id, name, action, featured?, price, note, perks[], mailsADay }`. Studio has `featured: true`. Prices `$0`, `$49`, `$299`. Perks here are shorter than the ones in `landing.ts` (they do not mention rooms or regions) and end with "Every module, any region". `mailsADay` are the mails a day from an address of ours (0, 1,000 and 10,000). It is no perk of its own because the admin may have these addresses off: `PlanPicker` adds the line when they are on, and the page Mail of the admin takes no smaller number than it. Used as the price fallback by `monthlyPrice`.
-Trap: the plan numbers exist in three places (this list, `planStats`, and the pricing perks in `landing.ts`), and in the backend; keep them in step by hand.
-
-#### `export const planStats`
-Per plan, six `{ label, value }` rows (Games, Cloud saves, Cache in memory, Loops, Plugin runs a month, Use included a month). The payment page shows them before and after like stats after a level up. Live shows "No limit" games. Caller: `checkout-form.tsx`.
-
 #### `export const codeSamples`
 Two tabs, `TypeScript` and `Luau`, each with `label` and `code`. The TypeScript one uses `createClient`, `auth.login`, `rooms.match("duel")`, `rooms.join`, `room.on("state")`, `room.input`. The Luau one uses `ansekai.on("join")`, `ansekai.room.state.set/get`, `ansekai.on("message")`, `ansekai.history.raycast` (lag-compensated), `ansekai.room.broadcast`. Shown by `components/site/code-tabs.tsx`. These are display strings; they are not compiled or tested here, so they can drift from the real SDK (unclear: no test links them).
 
@@ -386,7 +409,7 @@ Two tabs, `TypeScript` and `Luau`, each with `label` and `code`. The TypeScript 
 Kept apart from the helpers of pages: the proxy (`proxy.ts`) runs it before any page and cannot read their headers. No `server-only` import, so it can run anywhere on the server side of Next.
 
 #### `export type Site`
-What `/api/site` returns: `setup` (first-run wizard needed), `local` (request came from the machine the server runs on), optional `setupToken` (the setup asks for the code `install.sh` printed), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (the stored landing changes), optional `hero` (`SavedHero` of `hero.ts`: the order and the scenes behind the headline that are shown), `role` (`"main"` or `"node"`; a node has no site, every page is missing), and optional `unlimited` (all limits lifted, no plans to buy), `preRegistration` (a sign up leaves a request the admin lets in), `planRequests` (accounts may ask the admin for a plan with a form), `readyMail` (games can write to their players from an address of ours), `docsUrl` (empty hides the docs link), `legal` (seller details).
+What `/api/site` returns: `setup` (first-run wizard needed), `local` (request came from the machine the server runs on), optional `setupToken` (the setup asks for the code `install.sh` printed), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (the stored landing changes), optional `hero` (`SavedHero` of `hero.ts`: the order and the scenes behind the headline that are shown), `role` (`"main"` or `"node"`; a node has no site, every page is missing), and optional `unlimited` (all limits lifted, no plans to buy), `preRegistration` (a sign up leaves a request the admin lets in), `planRequests` (accounts may ask the admin for a plan with a form), `readyMail` (games can write to their players from an address of ours), `docsUrl` (empty hides the docs link), `legal` (seller details), `plans` (those that are sold; a server from before them says nothing).
 
 #### `export const backendUrl`
 `process.env.ANSEKAI_BACKEND_URL` or `http://127.0.0.1:4000`.
@@ -401,10 +424,10 @@ If `client` (the visitor address) is set, returns `x-ansekai-frontend` (the secr
 GET `/api/site`, no cache. Not OK or error: `fallbackSite`. Otherwise merges `fallbackSite` with the JSON (so missing fields stay closed) and checks `language` with `isLanguage`, else `"en"`. A closed site only tells a stranger that it is closed. Callers: `site.ts`, `proxy.ts`, `share-image/route.tsx`.
 
 #### `export async function adminState(path, cookie, client)`
-GET `/api/admin/state` with the request `cookie`, header `x-ansekai-admin: path` (the hidden admin path) plus `backendHeaders`. Returns `AdminState` or `null` on any failure. "The admin side answers only the admin that knows its path, anything else is a missing page." Callers: `proxy.ts` and the admin pages (`[admin]/page.tsx`, observe, docs, incidents, setup...).
+GET `/api/admin/state` with the request `cookie`, header `x-ansekai-admin: path` (the hidden admin path) plus `backendHeaders`. Returns `AdminState`, `LockedState`, or `null` on any failure. "The admin side answers only the admin that knows its path, anything else is a missing page." Callers: `proxy.ts` and `[admin]/admin-page.tsx`, the server component every admin page draws.
 
-#### `export type AdminState`
-`Site` plus `adminPath`, `region`, `nodeName`, `nameLocked`, optional `heartbeatUrl`.
+#### `export type AdminState`, `export type LockedState`
+`AdminState`: `Site` plus `adminPath`, `region`, `nodeName`, `nameLocked`, optional `heartbeatUrl`, `secondStep` (false: the admin sets the second step up first) and `gate` (does this server ask for the codes). Its `plans` are all living ones, also those nobody can buy any more. `LockedState` is all a session hears that didn't open the admin side yet: `locked: true`, `needs` (what is missing of `password`, `second` and `mail`), `email` with only its first letter, `language` and `adminPath`.
 
 #### `export type NetworkMember`
 What gossip (the message exchange between servers) heard of a member: `name`, `role`, `region`, `joinedAt`, `status` (`alive`/`suspect`/`dead`/`unknown`), `lastSeen` (milliseconds, 0 means never), `software` (build it runs), `protocol` (`[number, number]` or null; formats it reads; software and protocol are empty until it said so), `peerPort`, `update` (`{ deadline, rooms }` or null: a member taking a new release gets no new rooms, existing rooms end by the deadline in ms), `signs` (signs with a key of its own that the main signed into its certificate; a member from before only has the key of gossip).
@@ -535,7 +558,7 @@ Makes a file of primitives the way the panel editor saves it: no binary data, so
 | `sitemapParts` | `pages`, `jams`, `legal` | Parts of the sitemap index |
 | Sitemap cache | `public, max-age=60` | One minute |
 | `legalPaths` | `/terms`, `/privacy`, `/refunds` | Legal page URLs |
-| Plan prices | `$0`, `$49`, `$299` | In `plans` and in the pricing text of both languages |
+| Plans named in the pages for search engines | Studio `$49`, Live `$299` | `namedPlans` in `pages/index.ts`, the only place with fixed prices |
 
 ## Things that bite
 
@@ -546,8 +569,8 @@ Makes a file of primitives the way the panel editor saves it: no binary data, so
 - Arrays (`steps`, `items`, `plans`, `perks`, `engines.items`...) are replaced whole by a stored array. If you add an item to a default list, a site that edited that list will not see it.
 - `changedFrom` saves a whole array if one item differs. After you improve a default array, sites that touched it keep the old one.
 - English and Turkish are two separate copies in `landing.ts` and in `legal.ts`. Keep them equal in meaning, and the same in structure.
-- Plan numbers live in several places: `landing.ts` perks (both languages), `site-data.ts` `plans` and `planStats`, legal text ($2, $20, $75), and the backend. They do not update each other.
-- `monthlyPrice` fallback reads `site-data.ts` `plans`, not the admin-edited landing prices.
+- Plans, prices and limits come from the server. Only the texts in `pages/content/` name some as fixed text, nothing updates them.
+- A server from before the plans sends no `site.plans` and no `planInfo`: the lists are empty then, no page may break on it.
 - Changing legal text without changing `legalVersion` (and the backend's copy) means acceptances record the wrong version.
 - `loadPaddle` caches the first call. A second call with another token or environment gets the first one's Paddle object.
 - `markdown.ts` must stay strict: raw HTML escaped, `safeSrc` and `safeHref` allow-lists. Loosening them opens script injection in the docs.

@@ -463,7 +463,7 @@ All of them come from `206_ready_mail.sql`.
 
 ## How to change it
 
-**Another number of mails for a plan.** `mail_day` in `auth/plans.cpp`, and the numbers in the docs.
+**Another number of mails for a plan.** `mail_day` of the plan, the admin gives it when a plan is made. The numbers of Studio and Live stand in the docs too.
 
 **A new reason to hold a mail back.** Return `later` or `refused` with a new word in `send` or `take`, and add its sentence to `mail/words.ts` of the panel. When it holds back everybody, put it into `held_back` and show it in `admin_view`.
 

@@ -6,7 +6,7 @@ Kısa sözlük: **Ansekai** oyun arka ucudur. **Tsunagi** onun io_uring ağ moto
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 
-Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `aws.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Kaynaklar bu klasördedir.
+Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `aws.hpp`, `critical.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Kaynaklar bu klasördedir.
 
 ```
                           +----------------------------+
@@ -31,6 +31,7 @@ Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `aws.hpp`
  docs_search.cpp: yapay zekâ asistanları için yayınlanmış sayfalarda arama, mcp.cpp'nin tool'ları çağırır; bir sayfa
  değişince docs tablosundan kurulan, bellekte bir dizin.
  aws.cpp: AWS'ye giden bir çağrıyı imzalar (Signature Version 4). operations.cpp onunla maliyetleri sorar, game_mail/ses.cpp mail atar.
+ critical.cpp: admin tarafını açar ve kritik bir isteği kodunu getirene kadar tutar. Router her handler'dan önce ona sorar.
  users.cpp, plan_requests.cpp, pre_registrations.cpp, legal.cpp: admin ya da kayıt yardımcıları;
  auth, billing ve mail'i çağırırlar; legal.cpp sadece bir tabloya yazar.
 ```
@@ -68,8 +69,8 @@ gate() -- /metrics ---------------------------------------> bırak geçsin
   | -- kurulmuş herkese açık site / local / /api/site -----> bırak geçsin
   | -- yoksa 404 (oyun/network yollarında ve iki /api/mail/ bağlantısında geçer)
   v
-router -> handler -> (admin) admin_of(): X-Ansekai-Admin başlığı == admin_path (sabit zamanlı)
-                                         + giriş yapmış + is_admin   yoksa 404 not_found
+router -> critical::guard() (2.8) -> handler -> (admin) admin_of(): X-Ansekai-Admin başlığı == admin_path (sabit zamanlı)
+                                         + giriş yapmış + is_admin + ikinci adım + sessions.admin_until   yoksa 404 not_found
 ```
 
 ### 2.2 Uyarılar
@@ -137,6 +138,30 @@ GET /api/site                -> "hero": sıra + gösterilen sahneler, hiçbir ş
 GET /api/site/hero?id=       -> yalnızca kaydedilmiş bir sahnenin adını verdiği dosyalar, bütün ya da parça, tarayıcı bir yıl tutar
 ```
 
+### 2.8 Admin tarafını açmak ve kritik işler
+
+```
+GET  /api/admin/state        kapalı: {locked, needs, gizlenmiş email, language, adminPath}, başka hiçbir şey
+                             açık: ayarlar, yaşayan her plan, ve gate: bu sunucu kodları soruyor mu
+POST /api/admin/unlock       parola + uygulama kodu (second_factor::ask), ikisiyle girişten sonraki 10 dk'da ikisi de sorulmaz
+                               -> open_ticket("unlock"): admin_confirms satırı, admin_code postası -> {ticket}
+POST /api/admin/unlock/code  take_ticket -> sessions.admin_until = now() + 8 saat.  E-posta yoksa: ilk adım açar
+POST /api/admin/lock         bu oturumun admin_until ve admin_ready_at değerleri gider
+
+panelin bir isteği -> guard(): kTable Plain diyor -> handler
+                               Critical, ya da Sometimes ve asks() evet diyor:
+   X-Ansekai-Confirm yok -> words_of(): 403 confirm_required + sözler, ya da işin hatası (doc_not_found gibi)
+   POST /api/admin/confirm {path, body, password, second}
+        sözler -> postaya yer var mı? (10 dk'da 5) -> parola + uygulama -> open_ticket("action") -> {ticket, words}
+   aynı istek X-Ansekai-Confirm: <ticket>.<code> ile
+        take_ticket: bir deneme (commit edilir) -> hesap, oturum, access_epoch -> özet -> kod -> used_at
+                     bu oturumun aynı isteği onu daha önce kullandıysa: 409 confirm_done, iki kez çalışmaz
+        settings, setup: words_of() bir kez daha, postadakilerden başkaysa: 409 confirm_changed
+        -> handler -> 300'ün altı: her admine admin_done postası
+```
+
+Özet; bilet, metod, yol, sorgu, hesap, oturum ve gövdenin `nlohmann::json`'ın yazdığı hâli (anahtarlar sıralı) üzerinden SHA-256'dır; panel aynı baytları değil aynı değerleri gönderir. Boş gövde ve `{}` aynıdır.
+
 ### Dokümanlara bir soru
 
 ```
@@ -172,6 +197,9 @@ search_docs (mcp.cpp)
 | Operations | `store_listings`, `aws_costs`, `servers`, `site_settings.aws_costs_*` | |
 | Bekleme listesi, plan istekleri | `pre_registrations`, `plan_requests` | |
 | Hesaplar | `users`, `sessions`, `account_revision` | |
+| Açık admin tarafı | `sessions.admin_until`, `sessions.admin_ready_at` | tek bir oturumun, `auth/accounts.cpp` yazar |
+| Admin tarafının biletleri | `admin_confirms` | yalnız özetler ve sözler; kullanılan bir tanesi süresi dolana kadar kalır: postası sayılır ve aynı istek ondan daha önce gönderildiğini öğrenir |
+| Başka modüllerin sözleri | `critical.cpp` içindeki `described` (bellek) | sunucu çalışmadan önce `critical::describe` doldurur, sonra yalnız okunur |
 
 (unclear: bazı sütun adları bölüm dosyalarından alındı; bir ada güvenmeden önce `backend/migrations` altındaki migration'lara bak.)
 
@@ -228,7 +256,10 @@ Neye güvenir:
 
 Neyi kontrol eder:
 
-- Admin route'ları: önce `admin_of`, cevap 404. Başlık `CRYPTO_memcmp` ile karşılaştırılır.  İkinci adımı olmayan admin, kurana kadar `admin_of`'tan hiçbir şey alamaz (her yerde 404); yalnız `/api/admin/state` ve ikinci adım route'ları `admin_before_second_step` kullanır, böylece panel kurulumu isteyebilir. `set_second_step_required` (`config.admin_second_step`'ten, varsayılan açık) kuralı kapatır, e2e testleri kapatır.
+- Admin route'ları: önce `admin_of`, cevap 404. Başlık `CRYPTO_memcmp` ile karşılaştırılır.  İkinci adımı olmayan admin, kurana kadar `admin_of`'tan hiçbir şey alamaz (her yerde 404); yalnız `/api/admin/state` ve ikinci adım route'ları `admin_before_second_step` kullanır, böylece panel kurulumu isteyebilir. `set_second_step_required` (`config.admin_second_step`'ten, varsayılan açık) kuralı, onunla birlikte kilit açmayı ve kritik işlerin kodunu kapatır, e2e testleri kapatır.
+- Açık admin tarafı: `admin_of` ayrıca gelecekte bir `sessions.admin_until` ister. `admin_before_unlock` onsuz aynı denetimdir, yalnız durum, kilit açma ve kilitleme kullanır.
+- Kritik işler: `critical.cpp` içindeki `kTable`, `/api/admin/` altındaki her POST route'unu içerir. `check_routes`, orada olmayan, ağ thread'inde çalışan, ya da kritik olup gövdesini akıtan veya sözleri olmayan bir route için başlangıcı bitirir. Kapalı bir oturuma 404'ü guard kendisi verir: handler bir an sonra yeniden sorar ve arada açılan bir oturum geçerdi.
+- Bir işin sözleri: sunucuda veritabanından yapılır, isteğin metinleri `in_quotes`'tan geçer (tek satır, 200 harf, tırnaksız, metni ters çeviren işaretler olmadan). Parolalar, token'lar ve webhook'lar içinde hiç durmaz.
 - Siteler arası: değiştiren metotta yabancı `Origin` ile oturum çerezi 403 verir.
 - Flood: IP başına limit (`site_limit`, `kAuthPaths` üzerinde daha sıkı `auth_limit`).
 - Özel site ve node'lar: izin verilmeyen her şeye 404, hiçbir şey görünmez.
@@ -258,6 +289,7 @@ Neyi kontrol eder:
 
 - `website.py`: `test_setup`, `test_site`, `test_hero` (kim gönderebilir, neyin video ya da resim olmadığı, her alan, parçalar, özel bir site, neyin silindiği), `test_docs`, `test_status`, `test_pre_registration` (plan isteklerini de kapsar), `test_numbers`.
 - `oauth.py` içindeki `test_docs_mcp`: gerçek sayfalar ve PostgreSQL'in kökleriyle arama, `/mcp/docs` üzerinden.
+- `admin_gate.py`, her şeyi soran kendi sunucularında: `test_admin_unlock`, `test_admin_confirm`, `test_admin_guesses`, `test_admin_lost_things` (e-posta yok, `--admin-code` ile posta yok, telefon yok), `test_admin_table` (`kTable`'ın kaynaktan okunan her kritik route'u kodunu bekler ve iki dilde de şeyinin adını söyler), `test_every_mail`. `backend/tests/critical_test.cpp`, `check_routes` ve `in_quotes`'u sınar.
 - `alerts.py`: `test_alerts`, `test_database_alert`, `test_watchdog`, `test_telegram` (sahte Telegram ve Discord alıcısı; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
 - `operations.py`: `FakeOutside` ile `test_operations` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member tarafı (gossip, sayılar, node'lardan uyarılar); `billing.py`, `oauth.py`, `native.py`, `faults.py` gate ve ayarlara dokunur. Giriş noktası: `__main__.py`.
@@ -269,7 +301,7 @@ Neyi kontrol eder:
 1. **Yeni bir uyarı**: `alerts.cpp` içinde `check()`'e, sabit bir eşikle testi ekle; `raise(key, sabit başlık, detay)` ya da `clear(key)` çağır. Tek seferlik olay: `alerts::tell`. Başlığı sabit tut.
 2. **Yeni bir uyarı kanalı**: `good_webhook`'un yanına doğrulayıcı, `admin_set`'e alan, `send()` içinde `post_json` ile gönderim, `admin_view()`'a bayrak.
 3. **Yeni bir geliştirici olayı**: `notify.hpp`'ye sabit, `kDefaults`'a varsayılanlar, sayısı varsa `save_notifications`'a aralık kontrolü, çağıran yerden `tell` ve `clear`, frontend'e kutu.
-4. **Yeni bir admin route'u**: doğru dosyada handler, `admin_of` ile başla ve 404 dön, JSON'u ayrıştır, `add_*_routes` içinde `RouteMode::Blocking` ile kaydet. Yalnız ikinci adımı kuran route bunun yerine `admin_before_second_step` kullanır.
+4. **Yeni bir admin route'u**: doğru dosyada handler, `admin_of` ile başla ve 404 dön, JSON'u ayrıştır, `add_*_routes` içinde `RouteMode::Blocking` ile kaydet. Yalnız ikinci adımı kuran route bunun yerine `admin_before_second_step` kullanır. Bir POST route'u ayrıca `critical.cpp` içindeki `kTable`'da bir satır ister, sunucu onsuz başlamaz: insanlardan bir şey alıyor, para hareket ettiriyor, bir giriş yolu açıyor ya da birini fark etmenin yolunu kapatıyorsa Critical, o zaman iki dilde sözleri için bir fonksiyon da. Şeylerini daha iyi bilen bir modül sözleri kendi `add_routes`'unda `critical::describe` ile verir. `admin_gate.py` içindeki `walk_bodies`'e onun için bir gövde ekle.
 5. **Yeni bir site ayarı**: yeni migration (eskisini asla düzenleme), `Settings`'e alan, `site::load`'daki SELECT'in sonuna, `settings_json`, `admin_settings`; sonra Unreleased altına CHANGELOG satırı.
 6. **Yeni oyun tarzı route**: önekini `site.cpp` içindeki `kGamePaths`'e ekle.
 7. **Yeni mağaza türü**: `version_api`, `store_version`, `store_name`, `save_listing`'deki izinli türler (sütunda CHECK varsa migration).

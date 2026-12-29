@@ -109,7 +109,7 @@ The one place that talks to the backend. Sets `pending`, clears `error` and `not
 1. `answer.secondFactor`: store its ticket, go to step `second`, clear the code, stop pending, return `true`.
 2. `answer.code`: store ticket, store `codeFor = answer.code.email`, go to `codeStep` (`"code"` by default, `"reset"` for forgot, `"second"` when called from the second step), return `true`.
 3. HTTP 202: this is the pre-registration case. Sets `waitingFor` to `codeFor || email`, clears the password, `changeStep("form")`, return `true`.
-4. `response.ok`: `irisNavigate(takeReturn() ?? "/dashboard")`, return `true`. `pending` stays true on purpose, the page is leaving.
+4. `response.ok`: on the second step the code of the app is remembered as used (`spendCode` of `@/lib/app-code`, the admin side knows it then), and `irisNavigate(takeReturn() ?? "/dashboard")`, return `true`. `pending` stays true on purpose, the page is leaving.
 5. Otherwise an error: a local map `second` turns `wrong_code` and `code_expired` into `words.secondWrong` / `words.secondExpired`, but only when `step === "second"` (an app code is not in a mail). Else `words.errors[answer.error]`, else `words.fallback`. On the `second` step with `recovery` off the code is then cleared, so the six boxes are empty for the next code (a recovery code stays, so a typo can be fixed).
 A network failure (`fetch` throws) sets `words.offline`. At the end sets `pending` false and returns `false`.
 Called by `submit`, `submitCode`, `submitForgot`, `sendAgain`.
@@ -143,8 +143,8 @@ A `<p role="alert">` showing `error`. It has `key={error}` so a new message remo
 
 A client component file (`"use client"`) with the two pieces of the `second` step that draw something more than an input. `auth-form.tsx` imports both. Styles come from `login.module.css`.
 
-#### `CodeBoxes({ value, label, disabled, onChange, onFull })` (exported component)
-Six boxes drawn over one real input. Props: `value` is the code so far (`code` of the form), `label` is the `aria-label` of the input (`words.secondDigits`), `disabled` is `pending`, `onChange` gets the new code, `onFull` gets the code when it has six digits. Inner state: `focused` (the input has focus).
+#### `CodeBoxes({ value, label, disabled, focus, onChange, onFull })` (exported component)
+Six boxes drawn over one real input. Props: `value` is the code so far (`code` of the form), `label` is the `aria-label` of the input (`words.secondDigits`), `disabled` is `pending`, `focus` (true by default) lets the boxes take the focus, the unlock screen of the admin side turns it off because the password comes first, `onChange` gets the new code, `onFull` gets the code when it has six digits. Inner state: `focused` (the input has focus).
 - The input (`.boxInput`) lies over the boxes with `position: absolute`, transparent and `opacity: 0`, so a tap anywhere on the boxes types into it. It has `type="text"`, `name="code"`, `inputMode="numeric"` (number keyboard on phones), `autoComplete="one-time-code"` (the code the phone suggests), `maxLength={6}`, `required`, `autoFocus`. Typing, a paste and a suggested code all land in it; the boxes only draw it.
 - Every change keeps only digits and the first six (`replace(/\D/g, "").slice(0, 6)`), calls `onChange`, and at six digits calls `onFull` right away. `auth-form.tsx` passes an `onFull` that posts `{ ticket, code }` to `/api/auth/login/second` with `send` (codeStep `"second"`), so the user does not press the button.
 - Box classes: `.box` always, `.boxFilled` for a box that holds a digit, `.boxCurrent` for the next empty box while the input has focus (a ring plus a blinking caret drawn with `::after`). The boxes are `aria-hidden`; screen readers see only the input.

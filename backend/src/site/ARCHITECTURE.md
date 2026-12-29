@@ -6,7 +6,7 @@ Short words: **Ansekai** is the game backend. **Tsunagi** is its io_uring networ
 
 ## 1. The parts and how they talk
 
-Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `aws.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Sources are in this folder.
+Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `aws.hpp`, `critical.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Sources are in this folder.
 
 ```
                           +----------------------------+
@@ -31,6 +31,7 @@ Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `aws.hpp`, `docs_s
  docs_search.cpp: the search over the published pages for AI assistants, the tools of mcp.cpp call it; an index in memory,
  made from the table docs when a page changed.
  aws.cpp: signs a call to AWS (Signature Version 4). operations.cpp asks for costs with it, game_mail/ses.cpp sends mails.
+ critical.cpp: opens the admin side, and holds a critical request until it brings its code. The router asks it before every handler.
  users.cpp, plan_requests.cpp, pre_registrations.cpp, legal.cpp: admin or sign-up helpers,
  they call auth, billing and mail; legal.cpp only writes one table.
 ```
@@ -68,8 +69,8 @@ gate() -- /metrics ---------------------------------------> let go
   | -- public set-up site / local / /api/site -------------> let go
   | -- else 404 (or let go for game/network paths and the two /api/mail/ links)
   v
-router -> handler -> (admin) admin_of(): header X-Ansekai-Admin == admin_path (constant time)
-                                         + signed-in + is_admin   else 404 not_found
+router -> critical::guard() (2.8) -> handler -> (admin) admin_of(): header X-Ansekai-Admin == admin_path (constant time)
+                                         + signed-in + is_admin + second step + sessions.admin_until   else 404 not_found
 ```
 
 ### 2.2 Alerts
@@ -137,6 +138,30 @@ GET /api/site                -> "hero": order + shown scenes, {} while nothing w
 GET /api/site/hero?id=       -> only files a saved scene names, whole or a range, kept by a browser for a year
 ```
 
+### 2.8 Opening the admin side, and critical actions
+
+```
+GET  /api/admin/state        closed: {locked, needs, email masked, language, adminPath} and nothing else
+                             open: the settings, every living plan, and gate: does this server ask for the codes
+POST /api/admin/unlock       password + code of the app (second_factor::ask), neither within 10 min of a sign in with both
+                               -> open_ticket("unlock"): row in admin_confirms, mail admin_code -> {ticket}
+POST /api/admin/unlock/code  take_ticket -> sessions.admin_until = now() + 8 h.  No email: the first step opens it
+POST /api/admin/lock         admin_until and admin_ready_at of this session are gone
+
+a request of the panel -> guard(): kTable says Plain -> handler
+                                   Critical, or Sometimes and its asks() says yes:
+   without X-Ansekai-Confirm -> words_of(): 403 confirm_required + words, or the error of the action (like doc_not_found)
+   POST /api/admin/confirm {path, body, password, second}
+        words -> room for a mail? (5 in 10 min) -> password + app -> open_ticket("action") -> {ticket, words}
+   the same request with X-Ansekai-Confirm: <ticket>.<code>
+        take_ticket: a try (committed) -> account, session, access_epoch -> digest -> code -> used_at
+                     used before by this very request of this session: 409 confirm_done, it doesn't run twice
+        settings, setup: words_of() once more, other ones than in the mail: 409 confirm_changed
+        -> handler -> below 300: mail admin_done to every admin
+```
+
+The digest is SHA-256 over the ticket, the method, the path, the query, the account, the session and the body as `nlohmann::json` writes it (keys in order), so the panel sends the same values and not the same bytes. An empty body and `{}` are the same.
+
 ### A question to the docs
 
 ```
@@ -172,6 +197,9 @@ search_docs (mcp.cpp)
 | Operations | `store_listings`, `aws_costs`, `servers`, `site_settings.aws_costs_*` | |
 | Waiting list, plan requests | `pre_registrations`, `plan_requests` | |
 | Accounts | `users`, `sessions`, `account_revision` | |
+| The open admin side | `sessions.admin_until`, `sessions.admin_ready_at` | of one session, `auth/accounts.cpp` writes them |
+| Tickets of the admin side | `admin_confirms` | only hashes and the words; a used one stays until it runs out: its mail counts, and the same request learns from it that it was sent before |
+| Words of other modules | `described` in `critical.cpp` (memory) | filled by `critical::describe` before the server runs, only read after it |
 
 (unclear: the exact table names of docs and some columns were taken from part files; check the migrations in `backend/migrations` before you rely on a name.)
 
@@ -228,7 +256,10 @@ What it trusts:
 
 What it checks:
 
-- Admin routes: `admin_of` first, answer 404. The header is compared with `CRYPTO_memcmp`.  An admin without a second step gets nothing from `admin_of` (so 404 everywhere) until it sets one up; only `/api/admin/state` and the second-factor routes use `admin_before_second_step`, so the panel can ask for the setup. `set_second_step_required` (from `config.admin_second_step`, default on) turns the rule off, the e2e tests do.
+- Admin routes: `admin_of` first, answer 404. The header is compared with `CRYPTO_memcmp`.  An admin without a second step gets nothing from `admin_of` (so 404 everywhere) until it sets one up; only `/api/admin/state` and the second-factor routes use `admin_before_second_step`, so the panel can ask for the setup. `set_second_step_required` (from `config.admin_second_step`, default on) turns the rule off, and the unlock and the codes of critical actions with it, the e2e tests do.
+- The open admin side: `admin_of` also wants `sessions.admin_until` in the future. `admin_before_unlock` is the same check without it, only the state, the unlock and the lock use it.
+- Critical actions: `kTable` in `critical.cpp` has every POST route below `/api/admin/`. `check_routes` ends the start for one that isn't there, that runs on the network thread, or that is critical and streams its body or has no words. The guard answers 404 to a closed session itself: the handler asks again a moment later, and a session that opened in between would pass.
+- The words of an action: made on the server from the database, texts of the request go through `in_quotes` (one line, 200 letters, no quotes, no signs that turn text around). Passwords, tokens and webhooks never stand in them.
 - Cross-site: a session cookie with a foreign `Origin` on a changing method gives 403.
 - Flood: per IP limit (`site_limit`, stricter `auth_limit` on `kAuthPaths`).
 - Private site and nodes: 404 for anything not allowed, so nothing shows.
@@ -258,6 +289,7 @@ What it checks:
 
 - `website.py`: `test_setup`, `test_site`, `test_hero` (who may send, what is no video or picture, every field, ranges, a private site, what is deleted), `test_docs`, `test_status`, `test_pre_registration` (also covers plan requests), `test_numbers`.
 - `oauth.py` `test_docs_mcp`: the search with the real pages and the stems of PostgreSQL, over `/mcp/docs`.
+- `admin_gate.py`, on servers of its own that ask for everything: `test_admin_unlock`, `test_admin_confirm`, `test_admin_guesses`, `test_admin_lost_things` (no email, no mails with `--admin-code`, no phone), `test_admin_table` (every critical route of `kTable`, read from the source, waits for its code and names its thing in both languages), `test_every_mail`. `backend/tests/critical_test.cpp` tests `check_routes` and `in_quotes`.
 - `alerts.py`: `test_alerts`, `test_database_alert`, `test_watchdog`, `test_telegram` (a fake Telegram and Discord receiver; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
 - `operations.py`: `test_operations` with `FakeOutside` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member side (gossip, numbers, alerts from nodes); `billing.py`, `oauth.py`, `native.py`, `faults.py` touch the gate and settings. Entry point: `__main__.py`.
@@ -269,7 +301,7 @@ What it checks:
 1. **A new alert**: in `alerts.cpp` `check()`, add the test with a constant threshold; call `raise(key, stable title, detail)` or `clear(key)`. One-off events: `alerts::tell`. Keep the title stable.
 2. **A new alert channel**: validator beside `good_webhook`, field in `admin_set`, send in `send()` with `post_json`, flag in `admin_view()`.
 3. **A new developer event**: add a constant in `notify.hpp`, defaults in `kDefaults`, a range check in `save_notifications` if it has a number, call `tell` and `clear` from the caller, add the box in the frontend.
-4. **A new admin route**: handler in the right file, start with `admin_of` and 404, parse JSON, register in the `add_*_routes` function with `RouteMode::Blocking`. Only a route that sets up the second step uses `admin_before_second_step` instead.
+4. **A new admin route**: handler in the right file, start with `admin_of` and 404, parse JSON, register in the `add_*_routes` function with `RouteMode::Blocking`. Only a route that sets up the second step uses `admin_before_second_step` instead. A POST route also needs a line in `kTable` of `critical.cpp`, the server doesn't start without it: Critical when it takes something away from people, moves money, opens a way in or closes a way to notice one, and then a function for its words in both languages. A module that knows its things better gives the words with `critical::describe` in its `add_routes`. Add a body for it to `walk_bodies` in `admin_gate.py`.
 5. **A new site setting**: new migration (never edit an old one), field in `Settings`, end of the SELECT in `site::load`, `settings_json`, `admin_settings`; then a CHANGELOG line under Unreleased.
 6. **A new game-style route**: add its prefix to `kGamePaths` in `site.cpp`.
 7. **A new store kind**: `version_api`, `store_version`, `store_name`, allowed kinds in `save_listing` (and a migration if the column has a CHECK).

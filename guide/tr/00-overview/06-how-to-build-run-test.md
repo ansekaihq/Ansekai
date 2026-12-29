@@ -87,7 +87,7 @@ ANSEKAI_FRONTEND_SECRET=... npm run dev     # http://localhost:3000 üzerinde a�
 
 `ANSEKAI_FRONTEND_SECRET`, `backend/.env` içinde ve frontend için **aynı uzun rastgele metin** olmalı (`openssl rand -hex 32` gibi). O olmadan hiç kimse "bu makine" sayılmaz, bu yüzden kurulum açılmaz. `next dev`'i doğrudan çalıştırma: `npm run dev`, ziyaretçinin adresini ve sırrı ekleyen `server.mjs` üzerinden geçer.
 
-`backend/.env` içinde kendi makinende iki ayar daha önemlidir. `ANSEKAI_ADMIN_SECOND_STEP` varsayılan olarak true'dur: admin tarafı açılmadan önce admin bir doğrulayıcı uygulaması (TOTP) kurmalıdır. Atılacak bir yerel sunucu için `backend/.env` içine `ANSEKAI_ADMIN_SECOND_STEP=false` yaz (e2e testleri de aynısını yapar). `ANSEKAI_SECRET_KEY_FILE`, veritabanındaki sırları (`site_settings`, main'in tuttuğu node sırları, admin doğrulayıcı sırları) kilitleyen anahtarın dosyasıdır; varsayılanı `/etc/ansekai/secret.key`'dir, sunucuda onu `deploy/install.sh` yapar. Kendi makinende klasör izin veriyorsa sunucu dosyayı ilk başlangıçta kendisi yapar. Yapamazsa `no secret key in ...` loglar ve sırları düz metin tutar, bu yüzden değişkeni repo dışındaki kendi dosyana yönlendir. Anahtar dosyasını veritabanı yedeklerinden ayrı yedekle (anahtarıyla birlikte sızan bir yedek ikisini de verir); başka sunucuya kopyalanan veritabanı aynı anahtarı ister.
+`backend/.env` içinde kendi makinende iki ayar daha önemlidir. `ANSEKAI_ADMIN_SECOND_STEP` varsayılan olarak true'dur: admin tarafı açılmadan önce admin bir doğrulayıcı uygulaması (TOTP) kurmalıdır, sonra onu parola, uygulamanın kodu ve maille gelen bir kodla açar. Mail sunucusu yoksa bu kod sunucunun günlüğünde durur. Atılacak bir yerel sunucu için `backend/.env` içine `ANSEKAI_ADMIN_SECOND_STEP=false` yaz (e2e testleri de aynısını yapar). `ANSEKAI_SECRET_KEY_FILE`, veritabanındaki sırları (`site_settings`, main'in tuttuğu node sırları, admin doğrulayıcı sırları) kilitleyen anahtarın dosyasıdır; varsayılanı `/etc/ansekai/secret.key`'dir, sunucuda onu `deploy/install.sh` yapar. Kendi makinende klasör izin veriyorsa sunucu dosyayı ilk başlangıçta kendisi yapar. Yapamazsa `no secret key in ...` loglar ve sırları düz metin tutar, bu yüzden değişkeni repo dışındaki kendi dosyana yönlendir. Anahtar dosyasını veritabanı yedeklerinden ayrı yedekle (anahtarıyla birlikte sızan bir yedek ikisini de verir); başka sunucuya kopyalanan veritabanı aynı anahtarı ister.
 
 ### İlk başlatma
 
@@ -99,7 +99,7 @@ ANSEKAI_FRONTEND_SECRET=... npm run dev     # http://localhost:3000 üzerinde a�
 ctest --test-dir backend/build --output-on-failure
 ```
 
-Bu on yedi birim programı (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test` ve sanitizer yoksa `crashes_test`) ve `e2e`'yi çalıştırır (`backend/tests/CMakeLists.txt`).
+Bu yirmi bir birim programı (`http_test`, `auth_test`, `critical_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `prices_test`, `plans_test`, veritabanı olmadan hiçbir şey yapmayan `plan_store_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test` ve sanitizer yoksa `crashes_test`) ve `e2e`'yi çalıştırır (`backend/tests/CMakeLists.txt`).
 
 **e2e** testi `ansekai_test` adında bir veritabanı oluşturur ve siler, gerçek `ansekai`'yi, sahte bir Google'ı, sahte bir mail sunucusunu ve başka sahte servisleri başlatır ve gerçek istemcileri oynatır. Sadece bir kısmını çalıştırabilirsin (`backend/tests/e2e/__main__.py`):
 
@@ -178,7 +178,7 @@ npm test             # node --test "test/*.test.mjs"
 | Docs | `cd Docs; cp .env.example .env; npm install; npm run dev` (port 3001, `PORT=8080 npm run dev` değiştirir) | `Docs/README.md` |
 | Inkpop | Klasörü Godot 4.7'de aç ve çalıştır. `addons/ansekai` platformunun eklenti kütüphanesini içermeli (Ansekai-Godot sürümünden kopyala). Sunucu kodu: `export ANSEKAI_DEPLOY_KEY=ansekai_dk_...; npx ansekai push --publish` | `Inkpop/README.md` |
 | Sasayaki | `python -m venv .venv && . .venv/bin/activate`, `pip install torch ...`, `pip install -r requirements.txt`, sonra `collect.py`, `tokenizer.py`, `prepare.py`, `train.py --tokens 1e9 --compile`, `evaluate.py`, `sample.py`, `export.py`. Kısa bir `--tokens 5e7` koşusu makinenin hızını söyler | `Sasayaki/README.md` |
-| Frontend testleri | `cd frontend; npm test` (Kumi testleri), `npm run lint` | `frontend/package.json` |
+| Frontend testleri | `cd frontend; npm test` (Kumi, planların metinleri, admin tarafı), `npm run lint` | `frontend/package.json` |
 
 ## 6. Gerçek bir sunucuya koy
 
@@ -197,6 +197,8 @@ Kodu SSH ile kopyalar ve `install.sh` çalıştırır. Debian 13 ya da Ubuntu 26
 | Kurulum sayfası açılmıyor | `ANSEKAI_FRONTEND_SECRET` boş ya da iki yerde farklı, ya da `next dev`'i doğrudan başlattın |
 | Kurulum "Bu kurulum kodu bu sunucunun kodu değil" diyerek reddediyor | `ANSEKAI_SETUP_TOKEN` ayarlı: kodu `install.sh` yazdı, `/etc/ansekai/ansekai.env` içinde duruyor |
 | Admin tarafı yalnız "Önce ikinci adımı kur" diyor | Adminin henüz doğrulayıcı uygulaması yok: o sayfada kur, yerel sunucuda ise `backend/.env` içine `ANSEKAI_ADMIN_SECOND_STEP=false` yaz |
+| Admin tarafı maille gelen bir kod istiyor ama gelmiyor | Sunucunun günlüğüne bak, ya da bir kod istedikten sonra `./backend/build/ansekai --admin-code` çalıştır |
+| Sunucu başlarken "isn't in the table of src/site/critical.cpp" ile bitiyor | `/api/admin/` altındaki yeni bir POST route'unun `kTable`'da satırı yok: kritik olup olmadığına karar ver ve ekle |
 | Sunucu logunda `no secret key in ...` | Anahtar dosyası yok ve klasör yapmaya izin vermiyor: `ANSEKAI_SECRET_KEY_FILE` değerini sana ait bir dosyaya ayarla. Başka sunucudan kopyalanan veritabanının kilitli sırları, o sunucunun anahtar dosyasını kullanana kadar boş kalır |
 | Bir node'da her şey 404 veriyor | Bilerek böyle: node'da sayfa yok, sadece oyun API'si var |
 | e2e testi başlangıçta düşüyor | PostgreSQL `postgres` kullanıcısına güvenmeli ve ScyllaDB 9142'de çalışmalı |

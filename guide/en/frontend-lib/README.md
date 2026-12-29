@@ -51,7 +51,7 @@ Part 1 is [part-1.md](part-1.md), part 2 is [part-2.md](part-2.md).
 | File | What it holds | Where |
 |---|---|---|
 | `auth.ts` | Types of backend answers (`User`, `Game`, `GameDetail`, module setting types) and server-only fetchers (`getCurrentUser`, `getGames`, `getGame`, ...) | [part-1](part-1.md#ansekaifrontendsrclibauthts--types-of-backend-answers-and-the-server-side-fetchers) |
-| `billing.ts` | Types of subscriptions, offers, balance; money and date text helpers | [part-1](part-1.md#ansekaifrontendsrclibbillingts--money-and-subscription-types-and-text-helpers) |
+| `billing.ts` | Types of subscriptions, offers, balance; money and date text helpers; `billing.test.ts` tests the interval a card shows | [part-1](part-1.md#ansekaifrontendsrclibbillingts--money-and-subscription-types-and-text-helpers) |
 | `costs.ts` | Types of the page Costs, the services with their colors, and its texts: money, months, amounts and prices | [Costs](../frontend-dashboard-costs/part-1.md#ansekaifrontendsrclibcoststs) |
 | `color.ts` | `isHex`, `fromHsv`, `toHsv`, `contrast`, `lettersOn`: colors as the color picker and the mail editor handle them | [part-1](part-1.md#ansekaifrontendsrclibcolorts-colors-and-how-well-they-can-be-read) |
 | `countries.ts` | `countryCodes` (allowed buyer countries) and `guessCountry` | [part-1](part-1.md#ansekaifrontendsrclibcountriests--buyer-countries) |
@@ -63,15 +63,18 @@ Part 1 is [part-1.md](part-1.md), part 2 is [part-2.md](part-2.md).
 | `jams.ts`, `jam-scenes.ts` | Types and texts of the game jams, their pictures | [frontend-jams](../frontend-jams/part-1.md#libjamsts) |
 | `landing.ts` | Every word of the landing page, both languages, and the merge of admin edits | [part-2](part-2.md#frontendsrcliblandingts--every-word-of-the-landing-page-in-english-and-turkish-plus-the-merge-logic) |
 | `legal.ts` | Terms, privacy and refund text, both languages, `legalVersion`, `legalText` | [part-2](part-2.md#frontendsrcliblegalts--terms-privacy-policy-and-refund-policy-in-english-and-turkish) |
-| `listing.ts` | `publicOffers`, `listed`, `monthlyPrice` | [part-2](part-2.md#frontendsrcliblistingts--what-paddle-sells-and-whether-search-engines-may-list-the-site) |
+| `listing.ts` | `publicOffers`, `listed`, `monthlyPrice`, `plansOnShow` | [part-2](part-2.md#frontendsrcliblistingts--what-paddle-sells-and-whether-search-engines-may-list-the-site) |
 | `markdown.ts` | `renderMarkdown` and `renderInline`: Markdown to safe HTML | [part-2](part-2.md#frontendsrclibmarkdownts--turns-docs-markdown-into-safe-html) |
 | `metrics.ts` | Chart types and number formatters | [part-2](part-2.md#frontendsrclibmetricsts--types-and-number-formatters-for-the-charts) |
 | `modules.ts` | Game modules menu and option lists of module settings | [part-2](part-2.md#frontendsrclibmodulests--the-option-lists-of-module-settings) |
 | `pages/` | The engine pages, comparisons and guides: the list, their content and types, and the place (pictures and colors) of each | [part-2](part-2.md#frontendsrclibpages-engine-pages-comparisons-and-guides) |
 | `paddle.ts` | `loadPaddle`, `onPaddleEvent`, checkout types | [part-2](part-2.md#frontendsrclibpaddlets--loads-paddlejs-and-shares-its-events) |
 | `ping.ts` | `timePing`, `speedOf` | [part-2](part-2.md#frontendsrclibpingts--measure-the-ping-from-this-browser-to-a-server) |
+| `plan-cards.ts` | `cardsOf`, `editableWords`: the cards of the plans on the landing and the words of the admin on them | [part-2](part-2.md#frontendsrclibplan-cardsts--the-cards-of-the-landing) |
+| `plans.ts` | `Plan`, `OwnPlan`, `perksOf`, `statsOf`, `ownPlan` and the texts of numbers; `plans.test.ts` tests it | [part-2](part-2.md#frontendsrclibplansts--plans-and-their-texts-written-from-the-limits) |
+| `app-code.ts` | Remembers the code of the authenticator app that was used last in this tab | [the gate of the admin side](../frontend-app-admin/part-3.md#libapp-codets--a-code-of-the-app-that-was-used) |
 | `return-to.ts` | `safeReturn`, `invitation`, `keptReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--where-a-sign-in-goes-on-to) |
-| `site-data.ts` | `siteDescription`, `pictureAlt`, demo pictures, chart numbers, `plans`, `planStats`, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--pictures-chart-numbers-plan-table-code-samples) |
+| `site-data.ts` | `siteDescription`, `pictureAlt`, demo pictures, chart numbers, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--pictures-chart-numbers-code-samples) |
 | `site-fetch.ts` | `Site`, `fetchSite`, `adminState`, `adminNetwork`, `backendHeaders`, `fallbackSite` | [part-2](part-2.md#frontendsrclibsite-fetchts--ask-the-backend-about-the-site-and-the-admin-state) |
 | `site.ts` | Page-side `getSite`, `siteOrigin`, `originOf` | [part-2](part-2.md#frontendsrclibsitets--the-page-side-version-of-fetchsite) |
 | `sitemaps.ts` | Hand-written sitemap XML helpers | [part-2](part-2.md#frontendsrclibsitemapsts--hand-written-sitemaps) |
@@ -89,7 +92,7 @@ Each part file also ends with three sections: "Settings, constants and limits", 
 - **Fetchers fail in different ways.** Some swallow errors and return a safe default, some throw. See "Things that bite" in part 1.
 - **Two languages, two copies.** `i18n.ts` is type-checked (a missing key is a compile error). `landing.ts` and `legal.ts` are two separate copies kept equal by hand.
 - **Landing text merge.** The admin saves only what changed (`changedFrom`); the page lays it over the defaults (`merge`, `landingContent`).
-- **Plan numbers live in several places** (`landing.ts`, `site-data.ts`, `legal.ts`, the backend) and do not update each other.
+- **Plans come from the server.** The admin makes them there. `plans.ts` writes their texts from the limits, so no text tells another number. Only the pages for search engines name prices as fixed text.
 - **Safe Markdown.** `markdown.ts` escapes raw HTML and allow-lists link and image addresses.
 - **Return address.** After sign in only three destinations are allowed (`safeReturn`): `/connect?request=<uuid>`, `/jam/<name>` with or without `?code=`, and `/dashboard/jams` with or without `?jam=` and `&code=`.
 

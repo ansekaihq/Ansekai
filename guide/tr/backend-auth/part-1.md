@@ -52,7 +52,7 @@ Her yerde dolaştırılan hesap kaydı. Alanlar: `id` (uuid metni), `email`, `di
 `google_user` sonucu: `Done` ya da `EmailTaken` (e-posta zaten bir parola hesabına ait; birleştirmek o parolanın bu hesaba girmesine izin verirdi, bu yüzden reddedilir).
 
 #### Fonksiyon bildirimleri
-`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `close_access`, `session_user`, `delete_session`. Her biri aşağıda `accounts.cpp` altında açıklanır.
+`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `admin_session`, `open_admin`, `lock_admin`, `close_access`, `right_password`, `session_user`, `delete_session`. Her biri aşağıda `accounts.cpp` altında açıklanır.
 
 ### `include/ansekai/auth/codes.hpp` — e-posta kodu API'si
 
@@ -69,7 +69,7 @@ Kod bekleyen şey: `email`, `user_id` (kayıt için boştur, çünkü hesap hen�
 `check` (varsayılan `Gone`) ve `ticket` (yalnızca `Done` iken doldurulur).
 
 #### Bildirimler
-`send_code`, `send_taken`, `check_code`, `fake_ticket`: bkz. `codes.cpp`. `send_code` ve `send_taken` her zaman bir ticket döndürür, posta gitmediğinde de.
+`send_code`, `send_taken`, `send_nothing`, `check_code`: bkz. `codes.cpp`. Gönderenlerin hepsi bir ticket döndürür, posta gitmediğinde de.
 
 ### `include/ansekai/auth/crypto.hpp` — kriptografi API'si
 
@@ -91,20 +91,26 @@ Ayrıca `google_login_url` ve `google_profile` bildirilir.
 ### `include/ansekai/auth/plans.hpp` — plan tablosu API'si
 
 #### `struct Plan`
-Bir limit satırı. Alanlar sırasıyla: `id`; `game_limit` (isteğe bağlı, boş = limit yok); `storage_bytes` (hesabın tüm oyunlarının bulut kayıtları: Player Data, Realtime Database, dosyalar ve disk önbelleği); `max_loops` (bir oyunda aynı anda çalışan loop sayısı); `max_tick_rate` (saniyedeki tick sayısı); `loop_budget_ms` (bir oyunun tüm loop'larının bir saniyedeki kod süresi); `included_runs` (ayda ücretsiz plugin çalıştırma sayısı; aşılması oyunu asla durdurmaz); `max_file_size` (tek dosya; bir oyun daha azını isteyebilir); `cache_memory` (bu sunucunun hesap için her zaman tuttuğu bellek içi önbellek; yer olduğu sürece fazlası ödünç verilir); `cache_disk` (disk önbelleği, bulut kayıtlarından sayılır); `dollars` (aylık fiyat; bunun üstündeki kullanım ayrıca eklenir); `max_room_tick_rate` (room'lar 1, 2, 4 ... bu değere kadar tick atar); `max_rooms` (bir oyunun aynı anda açık room sayısı); `room_budget_ms` (bir oyunun bütün room'larının paylaşılan thread'lerden bir saniyede aldığı zaman); `max_room_regions` (bir oyunun room'lar için seçtiği bölge sayısı); `included_cents` (planın ayda karşıladığı kullanım; üstünde yalnızca geliştiricinin aşım limitlerinde izin verdiği kadar); `mail_accounts` (bir oyunun bağladığı kendi mail hesapları; boş = planın limiti yok, `game_mail` 100'de durur); `mail_day` (bizim adreslerimizden günde giden mail, hesabın bütün oyunları için toplam; 0 sadece deneme maili yollar. Admin tek bir hesaba daha fazlasını onaylayabilir, bkz. [backend-game-mail](../backend-game-mail/README.md) içinde `mail_day()`).
+`plans` tablosunun bir satırının bellekteki hali. Önce ne olduğu: `id` (küçük harf, rakam ve çizgi, kalıcı), `name` (insanların okuduğu ad), `note_en` ve `note_tr` (fiyatın altındaki birkaç kelime), `cents` (aylık fiyat, yalnızca solo'da 0; bunun üstündeki kullanım ayrıca eklenir), `featured` (sitenin öne çıkardığı plan), `stopped` ve `deleted` (1970'ten beri saniye, olmadıysa boş).
 
-#### `kUnlimited`
-`"unlimited"` stringi. Sahibinin kendi sunucusu herkese sınırsız planı verebilir (Ansekai açık kaynaktır).
+Sonra limitler: `game_limit` (isteğe bağlı, boş = limit yok); `storage_bytes` (hesabın tüm oyunlarının bulut kayıtları: Player Data, Realtime Database, dosyalar ve disk önbelleği); `max_loops` (bir oyunda aynı anda çalışan loop sayısı); `max_tick_rate` (saniyedeki tick sayısı); `loop_budget_ms` (bir oyunun tüm loop'larının bir saniyedeki kod süresi); `included_runs` (ayda ücretsiz plugin çalıştırma sayısı; aşılması oyunu asla durdurmaz); `max_file_size` (tek dosya; bir oyun daha azını isteyebilir); `cache_memory` (bu sunucunun hesap için her zaman tuttuğu bellek içi önbellek; yer olduğu sürece fazlası ödünç verilir); `cache_disk` (disk önbelleği, bulut kayıtlarından sayılır); `max_room_tick_rate` (room'lar 1, 2, 4 ... bu değere kadar tick atar); `max_rooms` (bir oyunun aynı anda açık room sayısı); `room_budget_ms` (bir oyunun bütün room'larının paylaşılan thread'lerden bir saniyede aldığı zaman); `max_room_regions` (bir oyunun room'lar için seçtiği bölge sayısı); `included_cents` (planın ayda karşıladığı kullanım; üstünde yalnızca geliştiricinin aşım limitlerinde izin verdiği kadar); `mail_accounts` (bir oyunun bağladığı kendi mail hesapları; boş = planın limiti yok, `game_mail` 100'de durur); `mail_day` (bizim adreslerimizden günde giden mail, hesabın bütün oyunları için toplam; 0 sadece deneme maili yollar. Admin tek bir hesaba daha fazlasını onaylayabilir, bkz. [backend-game-mail](../backend-game-mail/README.md) içinde `mail_day()`).
 
-Ayrıca `find_plan`, `choosable_plan`, `set_everyone_unlimited`, `everyone_unlimited` bildirilir.
+#### `kSolo`, `kUnlimited`
+Her hesabın başladığı ücretsiz plan ve `"unlimited"` metni. Kendi sunucusunun sahibi herkese sınırsız planı verebilir (Ansekai açık kaynaktır). Bu plan derlemenin parçasıdır, tabloda satırı yoktur.
+
+Fonksiyonlar aşağıda, [`src/auth/plans.cpp`](#srcauthplanscpp--plan-tablosu) altında.
+
+### `include/ansekai/auth/plan_store.hpp` — plan tablosunun değişiklikleri
+
+Plan yapmak, değiştirmek, satışını durdurmak ve silmek, bir de bir sunucunun diğerine bir plan hakkında söylediği. Bkz. [`src/auth/plan_store.cpp`](#srcauthplan_storecpp--plan-tablosunun-değişiklikleri).
 
 ### `include/ansekai/auth/routes.hpp` — oturum route'ları API'si (gerçekleme 2. bölümde)
 
-Bildirimler: `is_json(request)` (içerik türü JSON ise true; başka bir sitenin formu tarayıcı ön kontrolü olmadan bu türü gönderemez, bu bir CSRF savunmasıdır); `request_user(request)` (oturum cookie'sinin kullanıcısı; sorgu çalıştırır, bu yüzden Blocking route gerekir); `refuse_held(request)` (askıya alınmış (suspended) bir hesap bakabilir ama değiştiremez; boş sonuç devam et demektir); `signed_in(config, user, status)` (kullanıcıyla yanıt verir ve cookie'de oturum başlatır); `check_password(request, user_id, typed)` (bir hesabın giriş şeklini değiştiren adım parolayı yeniden ister; boş sonuç doğru ya da hesabın parolası yok demektir; tahminler girişler gibi sayılır); `known_device(request, name)` (bu tarayıcı hesaba daha önce giriş yapmış mı; hesap e-postasıyla, adminin adıyla ya da kimliğiyle sorulur; cookie'yi yalnızca `/api/auth` altındaki yollar alır); `add_routes(router, config)` (`/api/auth` route'larını ekler; config router'dan uzun yaşamalıdır). `deploy_keys.cpp` (`request_user`, `is_json`) ve diğerleri tarafından kullanılır. (belirsiz: tam davranışlar, kod `routes.cpp` içinde, bölüm 2.)
+Bildirimler: `is_json(request)` (içerik türü JSON ise true; başka bir sitenin formu tarayıcı ön kontrolü olmadan bu türü gönderemez, bu bir CSRF savunmasıdır); `request_user(request)` (oturum cookie'sinin kullanıcısı; sorgu çalıştırır, bu yüzden Blocking route gerekir); `refuse_held(request)` (askıya alınmış (suspended) bir hesap bakabilir ama değiştiremez; boş sonuç devam et demektir); `signed_in(config, user, status, proven = false)` (kullanıcıyla yanıt verir ve cookie'de oturum başlatır); `check_password(request, user_id, typed)` (bir hesabın giriş şeklini değiştiren adım parolayı yeniden ister; boş sonuç doğru ya da hesabın parolası yok demektir; tahminler girişler gibi sayılır); `known_device(request, name)` (bu tarayıcı hesaba daha önce giriş yapmış mı; hesap e-postasıyla, adminin adıyla ya da kimliğiyle sorulur; cookie'yi yalnızca `/api/auth` altındaki yollar alır); `add_routes(router, config)` (`/api/auth` route'larını ekler; config router'dan uzun yaşamalıdır). `deploy_keys.cpp` (`request_user`, `is_json`) ve diğerleri tarafından kullanılır. (belirsiz: tam davranışlar, kod `routes.cpp` içinde, bölüm 2.)
 
 ### `include/ansekai/auth/second_factor.hpp` — yönetici ikinci adım API'si (gerçekleme 2. bölümde)
 
-Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: hesap ikinci adımla mı giriş yapıyor. `ticket_for(db, user)`: parola doğru olduktan sonra, tarayıcının ikinci adıma kadar tuttuğu bir ticket. `add_routes(router, config)`: `/api/auth/login/second` ve yönetici ayarları. Yorum, bunun bir TOTP kodu (RFC 6238) ya da on kurtarma kodundan biri olduğunu ve posta sunucusu gerektirmediğini söyler; böylece bozuk bir posta sunucusu, onu düzelten kişiyi dışarıda bırakamaz.
+Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: hesap ikinci adımla mı giriş yapıyor. `ticket_for(db, user, with_password = false)`: ilk adım doğru olduktan sonra, tarayıcının ikinci adıma kadar tuttuğu bir ticket ve o adımın parola olup olmadığı. `ask(db, admin, password, code, codes)` ve `ask_app(db, admin, code)`: giriş yapmış bir admin kendini yeniden kanıtlar, boş doğru demektir. `add_routes(router, config)`: `/api/auth/login/second` ve yönetici ayarları. Yorum, bunun bir TOTP kodu (RFC 6238) ya da on kurtarma kodundan biri olduğunu ve posta sunucusu gerektirmediğini söyler; böylece bozuk bir posta sunucusu, onu düzelten kişiyi dışarıda bırakamaz.
 
 ### `src/auth/accounts.cpp` — Postgres'te hesaplar ve oturumlar
 
@@ -140,7 +146,15 @@ Yöneticiyi ekler: `display_name` = username, `is_admin` true, plan `live`. Kull
 #### `google_user(database, google_id, email, display_name, user)`
 `identities` tablosunda (sağlayıcı `google`) bağlı kullanıcıyı bulur. Bulursa `user`'ı doldurur ve `Done` döndürür. Bulamazsa bir `db::Transaction` açar (çağıranın açık bir transaction'ı varsa onun parçası olur), parolasız bir `users` satırı ve bir `identities` satırı ekler ve commit eder. Herhangi bir `DatabaseError` bunu geri alır; benzersizlik ihlali `EmailTaken` döndürür; diğer hatalar yeniden fırlatılır. Çıktı `user` referansı üzerinden gider. Çağıranlar: `routes.cpp`, `site/pre_registrations.cpp`. Uç durum: hesaptaki hold `user.hold` içinde kalır, karar çağırana aittir.
 
-#### `create_session(database, user)` -> `optional<string>`
+#### `right_password(database, user_id, password)`
+Hesabın parolası mı; parolası olmayan için false.
+
+#### `admin_session(database, token)`, `open_admin(database, token)`, `lock_admin(database, token)`
+Bir oturumun admin tarafındaki yeri: `sessions.admin_until`'e kadar `open`, parola ve ikinci adımla bir girişten sonra 10 dakika `ready` (`admin_ready_at`). `open_admin` onu `kAdminHours` (8) saatliğine açar, `lock_admin` ikisini de alır.
+
+#### `create_session(database, user, proven = false)` -> `optional<string>`
+Proven, bir adminin `admin_ready_at`'ini koyar ve e-postası olmayanın admin tarafını açar: soracak bir posta kutusu yoktur.
+
 Rastgele bir token üretir, yalnızca `sha256_hex(token)` değerini `now() + 30 days` bitiş süresiyle saklar, ham token'ı döndürür (yalnızca cookie'ye gider). Satır yalnızca `users.access_epoch` hâlâ verilen `user` içindeki değerse, hesabın satırını tutan tek bir ifadede (`FOR SHARE`) oluşur. Parola kontrolü saniyenin onda birini alır ve bu arada yeni bir parola gelebilir: o zaman hiçbir şey oluşmaz ve sonuç boştur. Players modülünün oyuncular için aynı adlı kendi fonksiyonu vardır.
 
 #### `close_access(database, user_id, keep = {})`
@@ -159,13 +173,13 @@ Tablo `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name
 #### Sabitler
 `kTicketSize = 32` bayt; `kLifeMinutes = 10`; `kMaxTries = 5` (ticket ölmeden önce yanlış kod sayısı); `kMaxCodes = 5` (bir kod yaşarken bir e-postaya aynı amaçtan giden posta sayısı); `kMaxTickets = 1000` (bir e-postanın bir amaç için aynı anda sahip olabileceği postasız ticket sayısı); `kLetters` (birbirine benzeyenler olmadan 32 büyük harf ve rakam: `0`, `1`, `I`, `O` yok); `kCodeLetters = 8`.
 
-#### `new_code()` (özel)
+#### `new_code()`, `shown_code(code)`
 Sekiz karakter: 5 rastgele bayt (40 bit) alır ve her 5 bit için `kLetters` içinden bir karakter seçer; yani her kodun gelme ihtimali aynıdır.
 
 #### `code_hash(purpose, email, code)` (özel)
 `sha256(purpose + ":" + email + ":" + code)`. Kodu e-postasına ve amacına bağlar; aynı harfler başka bir e-posta ya da başka bir adım için farklı özetlenir.
 
-#### `letters_of(code)` (özel)
+#### `letters_of(code)`
 Harfleri büyütür ve yalnızca `kLetters` içindekileri tutar; böylece `"K7QM 4TXP"`, küçük harf ve araya konan boşluk ya da tire çalışır.
 
 #### `room_for_mail(database, purpose, email)` (özel)
@@ -183,8 +197,8 @@ Biri zaten hesabı olan bir e-postayla kayıt olduğunda. Bunu belli etmemek iç
 #### `check_code(database, purpose, ticket, code)`
 Boş ticket `Gone` döndürür (varsayılan). Sonra tek bir UPDATE, ticket özeti ve amaç eşleşen, süresi dolmamış ve `attempts < 5` olan satırda `attempts` değerini 1 artırır ve e-postayı döndürür. Bir hesabın ticket'ı ayrıca hesabın şimdiki `access_epoch` değerini taşımalıdır: yeni bir parola ya da e-postadan sonra eskileri `Gone` olur, hesabın bıraktığı bir adrese giden de. Sayımı aynı ifadede yapmak, paralel tahminlerin her birinin bir deneme harcaması demektir. Satır yoksa: `Gone`. Ardından `letters_of(code)` amaç ve bu e-postayla özetlenir ve o e-posta ile amacın posta göndermiş her canlı satırının koduyla, ilk eşleşmede durmadan, sabit zamanda (`same_text`) karşılaştırılır: bu adım için gelen kutusunda bekleyen her kod doğrudur, kişi hangi postayı açmış olursa olsun. Eşleşme yoksa `Wrong`. Eşleşme, ticket'ın satırını verisini `RETURNING` ile döndürerek DELETE eder ve kodu tutan satırın `code_hash` değerini boşaltır; böylece kod başka bir ticket'ı da açmaz. Silme hiçbir şey döndürmediyse (paralel bir istek kazandı) sonuç `Gone`; aksi halde ticket ile `Done`. Yani bir kod tam olarak bir kez çalışır. Not: `loops.cpp` içinde ilgisiz, özel bir `check_code` fonksiyonu vardır; karıştırmayın.
 
-#### `fake_ticket()`
-Hex olarak 32 rastgele bayt döndürür. Route'lar, bir saldırgan hesabın var olup olmadığını anlayamasın diye bilinmeyen e-postalar için bunu verir. Hiçbir şey açmaz.
+#### `send_nothing(database, purpose, email)`
+Hesabı olup olmadığını ya da şu an kod alamayacağını öğrenmemesi gereken bir e-posta için. `send_code`'un işini postasız yapar: `room_for_mail` ve boş `code_hash` ile `mailed = false` olan bir satır. Hiçbir kodun açmadığı bir ticket döndürür. Yanlış bir kod gerçek bir ticket'taki gibi beş kez `Wrong`, sonra `Gone` alır.
 
 ### `src/auth/crypto.cpp` — OpenSSL yardımcıları
 
@@ -344,29 +358,71 @@ Kodu `config.google_token_url` adresinde bir `id_token` ile takas eder. `iss` Go
 
 ### `src/auth/plans.cpp` — plan tablosu
 
-#### Sabitler
-`kMegabyte = 1,000,000`, `kGigabyte = 1,000 MB`, `kMillion`.
+Planlar `plans` tablosunda yaşar (migration `211_plans.sql`). Bu dosya silinenler dahil bütün satırların bir kopyasını bellekte tutar, önce fiyata sonra id'ye göre sıralı. Bakan biri kısa bir kilit altında bir `shared_ptr` alır, bir değişiklik yerine başka bir liste koyar.
 
-#### `kPlans`
-Üç plan (alan sırası `Plan` içindeki gibi):
+#### `plans_of_the_build()`
+Veritabanı okunana kadar bellekteki planlar, migration'ın yazdığı üç planın aynısı. Birim testleri bunlarla çalışır.
 - `solo`: 1 oyun, 1 GB depolama, 1 loop, tick 5, loop bütçesi 50 ms, 1M çalıştırma, 50 MB dosya, 1 MB önbellek belleği, 50 MB disk önbelleği, $0, room tick 8, 5 room, 500 ms room bütçesi, 1 bölge, 200 cent dahil, oyun başına 1 mail hesabı, bizim adreslerimizden deneme dışında mail yok.
 - `studio`: 5 oyun, 50 GB, 5 loop, tick 20, 200 ms, 10M çalıştırma, 1 GB dosya, 32 MB önbellek belleği, 500 MB disk önbelleği, $49, room tick 32, 100 room, 2000 ms room bütçesi, 3 bölge, 2000 cent, 5 mail hesabı, bizim adreslerimizden günde 1000 mail.
 - `live`: sınırsız oyun, 500 GB, 20 loop, tick 60, 1000 ms, 100M çalıştırma, 5 GB dosya, 256 MB önbellek belleği, 5 GB disk önbelleği, $299, room tick 128, 1000 room, 4000 ms room bütçesi, 10 bölge, 7500 cent, mail hesabı limiti yok, bizim adreslerimizden günde 10000 mail.
 
-#### `kUnlimitedPlan`
-Yalnızca taşmayı önleyen büyük sayılar: oyun limiti yok, depolama 10^6 GB, 100 loop, tick 60, 1000 ms loop bütçesi, 10^6 milyon çalıştırma, 50 GB dosya, 256 MB önbellek belleği, 1000 GB disk önbelleği, $0, room tick 128, 10000 room, 4000 ms room bütçesi, 100 bölge, 0 cent, mail hesabı limiti yok, bizim adreslerimizden günde 10000 mail (gerçek bir sayı: hepsi Amazon'daki tek bir hesaptan gider). Kimliği `kUnlimited`.
-
-#### `unlimited_for_everyone`
-Genel bir `std::atomic<bool>`, varsayılan false.
+#### `unlimited_plan()`
+Yalnızca taşmayı önleyen büyük sayılar: oyun limiti yok, depolama 10^6 GB, 100 loop, tick 60, 1000 ms loop bütçesi, 10^6 milyon çalıştırma, 50 GB dosya, 256 MB önbellek belleği, 1000 GB disk önbelleği, $0, room tick 128, 10000 room, 4000 ms room bütçesi, 100 bölge, 0 cent, mail hesabı limiti yok, bizim adreslerimizden günde 10000 mail (gerçek bir sayı: hepsi Amazon'daki tek bir hesaptan gider).
 
 #### `find_plan(id)`
-Genel bayrak ayarlıysa ya da kimlik `"unlimited"` ise sınırsız planı döndürür (bir node `unlimited` değerini hesabın planı olarak duyar). Aksi halde kimliğe göre bulur, bilinmeyen kimlikte `nullopt`. Çok sayıda çağıranı var (billing, games, cache, loops, homes, game_mail).
+Bir hesabın bu planla sahip olduğu limitler. Herkes sınırsızken ve `"unlimited"` id'si için bu, sınırsız plandır (bir node `unlimited` değerini hesabın planı olarak duyar). Aksi halde satır, silinmiş bir planınki de; bilinmeyen id için `nullopt`.
 
-#### `choosable_plan(id)`
-Yalnızca `solo`/`studio`/`live` için true (böylece `unlimited` yalnızca sunucu yöneticisinden gelebilir). Çağıranlar: billing, games route'ları, plan istekleri.
+#### `plan_or_free(id)`
+Her durumda limite ihtiyacı olan yerler için aynısı. Kimsenin bilmediği bir id solo'nun limitlerini ve log'da bir satır verir, asla tanımsız davranış olmaz.
+
+#### `plan_row(id)`, `all_plans()`, `living_plans()`, `sold_plans()`
+Tablonun olduğu hali, herkes sınırsızken de: fiyatlar, adlar ve adminin yaptıkları için. Bütün satırlar, silinmemiş olanlar ve bir hesabın kendi alabildikleri (solo her zaman onlardan biridir).
+
+#### `plan_label(id)`
+Maillerdeki ve faturalardaki ad. Bilinmeyen bir id olduğu gibi kalır, id'den ad üretilmez.
+
+#### `plan_rank(id)`
+Önce fiyat, sonra id: iki plandan hangisinin daha iyi olduğunu söyler. Satırı olmayan bir id her planın altındadır.
+
+#### `choosable_plan(id)`, `sellable_plan(id)`, `paid_plan(id)`, `part_of_the_build(id)`
+Admin verebilir mi (silinmemiş her plan); bir hesap kendi alabilir ya da isteyebilir mi (solo ve satılanlar); ücretli mi; her sunucuda olan üç plandan biri mi.
+
+#### `plan_json(plan)`, `plans_json(plans)`, `budgets_json(plan)`
+Bir planın her sayfanın ve her sunucunun okuduğu hali: `{id, name, note: {en, tr}, cents, featured, sold, limits: {...}}`, null limit yok demektir. Bütçeler `{loopMs, roomMs}` ayrı gider, onları yalnızca admin ve diğer sunucular okur.
+
+#### `check_limits(limits, budgets, plan)`
+Bu JSON'u bir plana okur ve eksik ya da aralığının dışındaki ilk alanın adını verir, hepsi iyiyse boş. Bir planın ne verebileceğini bilen tek yer burasıdır: adminin yazdığını da bir sunucunun main'den duyduğunu da denetler. Kredi ve plugin çalıştırmaları hiçbir zaman solo'nunkilerin altında olmaz, dosyalar ve diskteki önbellek hiçbir zaman bulut kayıtlarından büyük olmaz. Tabloda aynı aralıklar CHECK olarak durur, yalnızca kredi ve çalıştırmalar orada 0'dan başlar.
+
+#### `read_plans(database, hold)`, `load_plans(database)`, `set_plans(plans)`
+`read_plans` tabloyu veritabanındaki haliyle verir. `hold` ile satırları çağıranın transaction'ı bitene kadar tutulur: o sırada kimse bir planı değiştirmez ya da vermez. `load_plans` onu belleğe koyar: başlangıçta migration'lardan hemen sonra ve her değişiklikten sonra. Sırayla çalışır, böylece bir değişiklikten önceki bakış sonrakinin yerine geçmez. `set_plans` işin son kısmını yapar, veritabanı olmayan testler onu çağırır.
 
 #### `set_everyone_unlimited(bool)` / `everyone_unlimited()`
 Bayrağı ayarlar ve okur. Ayarlayıcı, ayarlar yüklendiğinde/değiştiğinde `site/site.cpp` içinden çağrılır.
+
+### `src/auth/plan_store.cpp` — plan tablosunun değişiklikleri
+
+Her değişiklik, sırada bekleyen (`db::line_up` "plans"), planının satırını tutan ve planları belleğe yeniden okuyan kendi transaction'ıdır. Çağıranın transaction'ı içinde son adımı ona bırakır: commit'ten sonra `load_plans`, yoksa bellek geri alınabilecek bir şeyi gösterirdi. İş bittiyse hiçbir şey vermez, yoksa durumu, kelimeyi ve ona ait olanı taşıyan bir `Refusal` verir.
+
+#### `create(database, plan)`
+Yeni bir plan. `invalid_id`, `id_taken` (silinmiş bir planın id'si de), `invalid_name`, `name_taken` (büyük küçük harf ayrımı olmadan, yaşayanlar arasında), `invalid_note`, `invalid_cents` (1 ile 10.000 dolar arası), `field` ile `invalid_limits`, `too_many_plans` (8).
+
+#### `change(database, id, name, note_en, note_tr, featured)`
+Kelimeler ve sitedeki işaret, her zaman değişebilir. Solo'nun adı sabittir. Birini öne çıkarmak işareti önceki plandan alır.
+
+#### `change_limits(database, plan)`
+Limitler ve fiyat, yalnızca planı hiç kimse almamışken (`ever_used`), yoksa 409 `plan_used`: fatura bitmiş aylar için onları okur ve daha düşük bir sayı kimsenin yeniden başlatmadığı loop'ları durdurur.
+
+#### `stop`, `sell`, `remove`
+Durdurulan bir plan kimseye satılmaz, sahibi onu korur ve admin yine verebilir. Yalnızca durdurulmuş bir plan silinir: `use_of`'un her şeyiyle 409 `plan_in_use`, ya da ne zamandan sonra silinebileceğiyle `plan_sold_lately`; Paddle'da fiyatı olduysa son satışından 24 saat sonra. Satır faturalar için kalır, id'si bir daha kullanılmaz.
+
+#### `use_of(database, id, environment)`, `ever_used(database, id)`
+Bir plan kimde var ya da kimde olacak: en çok beş adla hesaplar, iptal edilmemiş abonelikler (production her zaman, sandbox yalnızca çalışırken), süren ya da başlayacak hediyeler, bekleyen jam hediyeleri, açık başvurular. İkincisi bütün geçmişe bakar.
+
+#### `hold(database, id)`
+Satırı `FOR SHARE` ile tutar. Bir planı veren bunu transaction'ında önce yapar (`give_plan`, `change_plan`, bir başvuru, bir jam hediyesi, gelen bir abonelik), böylece aynı andaki bir silme verileni görür, ya da onlar planı artık bulamaz.
+
+#### `definition(id)`, `learn(database, told)`
+Planı derlemedekilerden biri olmayan bir hesapla birlikte main'in gönderdiği ve bir node'un ondan sakladığı. Aralığının dışındaki sayılar reddedilir, derlemenin planları olduğu gibi kalır ve aynı tanım yeniden gelirse hiçbir şey yazılmaz.
 
 ## Ayarlar, sabitler ve limitler
 
@@ -401,7 +457,7 @@ Bayrağı ayarlar ve okur. Ayarlayıcı, ayarlar yüklendiğinde/değiştiğinde
 - `check_code` denemeyi karşılaştırmadan önce sayar. Sayımı karşılaştırmanın sonrasına taşımayın.
 - Bir kod DELETE...RETURNING ile kullanılır. Böyle kalsın ki iki istek birden başarılı olamasın. Kodu tutan satır aynı çağrıda özetini kaybeder.
 - Bir kod tek bir ticket'a değil, e-postasına ve amacına aittir. Posta göndermemiş bir ticket da geçerli bir ticket'tır.
-- Bilinmeyen bir e-posta için "hesap yok" diyen her şey, yanıtları ve süreleri eşit tutmak için `fake_ticket`, `send_taken` ve `waste_password_check` üzerinden geçmelidir.
+- Bilinmeyen bir e-posta için "hesap yok" diyen her şey, yanıtları ve süreleri eşit tutmak için `send_nothing`, `send_taken` ve `waste_password_check` üzerinden geçmelidir.
 - `hash_password` ve `verify_password` `http::Busy` fırlatabilir. Bunları blocking route'larda çağırın ve yanıtı HTTP katmanına bırakın.
 - Oyuncu parolaları için oyun kimliğini verin, panel/yönetici için hiçbir şey vermeyin; yoksa yanlış havuzu kullanırsınız.
 - `verify_login` normalize edilmiş (küçük harfli) e-posta bekler; kendisi normalize etmez.
@@ -410,12 +466,12 @@ Bayrağı ayarlar ve okur. Ayarlayıcı, ayarlar yüklendiğinde/değiştiğinde
 - Deploy anahtarları node'larda çalışmaz.
 - Google profili: doğrulanmamış e-postalar reddedilir; zaten parola hesabı olan bir e-posta `EmailTaken` döndürür.
 - Posta kapalıyken kodlar logda yazdırılır (`std::cerr`).
-- Bayrak ayarlıyken `find_plan` her şey için, bilinmeyen kimlikler dahil, sınırsız döndürür.
+- Bayrak ayarlıyken `find_plan` her şey için, bilinmeyen kimlikler dahil, sınırsız döndürür. Bir fiyat, bir ad ya da bir liste için `plan_row` ve yanındakilere sorun.
 
 ## Nasıl değiştirilir
 
 1. **Yeni bir kod amacı eklemek** (örneğin "hesabı sil"): `codes.hpp` içinde `codes` namespace'ine `inline constexpr const char *kX` ekleyin; mail modülünde (bu parçanın dışında) bir posta şablonu ekleyin; `codes.cpp` içindeki `template_of`'a bir dal ekleyin; `routes.cpp` içinde onunla `send_code` ve `check_code` çağırın.
 2. **Deploy anahtarlarının yeni bir route'u çağırmasına izin vermek**: `deploy_keys.cpp` içindeki `kRoutes`'a `{"METHOD", "/path", "scope"}` ekleyin ve `std::array<Route, 26>` içindeki dizi boyutunu artırın. Route'un oyununu `network::homes::request_game` ile bulduğundan emin olun.
 3. **Yeni bir deploy anahtarı scope'u eklemek**: `deploy_keys.cpp` içinde `kScopes`'a ekleyin (ve dizi boyutunu artırın), `kRoutes` içinde kullanın ve panel arayüzünü güncelleyin (bu parçanın dışında).
-4. **Bir plan limitini değiştirmek ya da plan eklemek**: `plans.cpp` içindeki `kPlans`'ı düzenleyin (ve `std::array<Plan, N>`); `plans.hpp` içindeki `struct Plan`'a bir alan ekleyin ve üç satırın hepsinde ve `kUnlimitedPlan` içinde doldurun. `choosable_plan` yeni planı kendiliğinden alır; billing bir fiyat isteyebilir (belirsiz: bkz. billing modülü).
+4. **Planlara bir limit eklemek**: var olan satırlar için varsayılanı olan bir sütunla yeni bir migration, `struct Plan`'da bir alan, `plans.cpp`'nin başındaki iki plan fonksiyonunda, `plan_json` ya da `budgets_json`'da, aralığıyla `check_limits`'te, `load_plans`'ta ve `plan_store.cpp` içindeki `write()`'ta. Planın kendisi kod istemez, onu admin yapar.
 5. **Parola özetlemeyi güçlendirmek**: `crypto.cpp` içinde `kMemoryKib`/`kIterations` değerlerini değiştirin. Eski özetler yine doğrulanır.

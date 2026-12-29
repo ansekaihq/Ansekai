@@ -82,7 +82,7 @@ Hareketli şekil en çok 256, geri alma 200 adım, pixel ratio en çok 2, kaldı
 
 ## Nasıl test edilir
 
-Bu klasörde test dosyası yok. Frontend'de bulunan tek testler `src/lib/kumi/layout.test.ts` ve `src/lib/kumi/import.test.ts`; bunlar başka bir konuyla ilgili. `shapes.ts` saftır ve teste başlamak için iyi bir yerdir (`toBody` / `fromBody` gidiş-dönüş testi).
+Bu klasörde test dosyası yok. Frontend'in testleri `src/lib` ve `src/lib/kumi` içindedir ve başka konularla ilgilidir. `shapes.ts` saftır ve teste başlamak için iyi bir yerdir (`toBody` / `fromBody` gidiş-dönüş testi).
 
 ## Nasıl eklenir ya da değiştirilir
 

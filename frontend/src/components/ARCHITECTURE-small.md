@@ -108,7 +108,7 @@ Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice)
 
 ## Tests
 
-No test file covers these components. The frontend `npm test` runs only `src/lib/kumi/*.test.ts`. The billing routes behind `SpendLimit` are exercised in `backend/tests/e2e/billing.py` (`/limit`, `/game-limit`, `/retry`). Components are checked by lint and by hand.
+No test file covers these components. The frontend `npm test` runs only tests of `src/lib` and a look through the admin side. The billing routes behind `SpendLimit` are exercised in `backend/tests/e2e/billing.py` (`/limit`, `/game-limit`, `/retry`). Components are checked by lint and by hand.
 
 ## How to add or change
 

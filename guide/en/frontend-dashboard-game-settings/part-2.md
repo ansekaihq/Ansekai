@@ -52,7 +52,7 @@ From no address to a mail that works, with an own account:
 With an address from Ansekai it is shorter:
 
 1. "Get an address" asks for the name before the @, the name of the sender and who gets answers. It works at once, without a test, and becomes the main address when the game has none.
-2. On Solo it only sends tests, so it doesn't become the main one there. From Studio on it sends to players, and a game without a main address gets it as one by itself.
+2. On a plan without mails a day, like Solo, it only sends tests, so it doesn't become the main one there. On every other plan it sends to players, and a game without a main address gets it as one by itself.
 3. Tests go to the owner. Everybody else gets an invitation first and has to say yes.
 
 The Mail page leads here with a note when the game has no address, when an own account stopped, or when no address sends the codes.
@@ -122,13 +122,13 @@ Without an address: a line that says what one is and what 1,000 mails cost, and 
 - The question before "Remove" says how many mails wait for it, and that the name stays with this game.
 
 #### `waits(account)`, `State({ ready, account })`, `stoppedText(ready)` (private)
-`State` is the tag. The first of these that is true counts: "Taken away", "Stopped", "Only codes" (mails of code are stopped), "Only tests" (Solo), "Waits" (the day is used up), "Only codes today" (the part for mails of code is used up), "Waits" (it rests for a moment), "Works". `stoppedText` says why it was stopped (spam, addresses that don't exist, Amazon, by hand) and what goes on.
+`State` is the tag. The first of these that is true counts: "Taken away", "Stopped", "Only codes" (mails of code are stopped), "Only tests" (a plan without mails a day), "Waits" (the day is used up), "Only codes today" (the part for mails of code is used up), "Waits" (it rests for a moment), "Works". `stoppedText` says why it was stopped (spam, addresses that don't exist, Amazon, by hand) and what goes on.
 
 #### `Day({ ready, account })` (private)
 The bar of the last 24 hours. Three quarters are for what code sends, the last quarter is kept for codes and drawn apart. The text below says how many are gone, how many of them came from other games of the account, and how many wait.
 
 #### `More({ ready, onAsk })` (private)
-The line that leads to `MoreForm`. While a question waits it says how many were asked for instead, and after a no it says that first. On Solo it asks whether the game needs to write to players. It is missing when the name was taken away or all mails are stopped, a higher number would change nothing then.
+The line that leads to `MoreForm`. While a question waits it says how many were asked for instead, and after a no it says that first. On a plan without mails a day it asks whether the game needs to write to players. It is missing when the name was taken away or all mails are stopped, a higher number would change nothing then.
 
 #### `Testers({ ready, onChange })` (private)
 The list of the testers with their state, a field to invite somebody, "Invite again" when an invitation got no answer, and "Remove". Every answer is the whole list. Words for a refusal come from `readyErrors`.
@@ -181,10 +181,10 @@ Imported as `own` by all three components. Groups: the round buttons (`add`, `sa
 | server field | at most 253 letters | HTML attribute |
 | user name and password fields | at most 256 letters | HTML attribute |
 | mails a day | 1 to 10,000,000 | HTML attribute |
-| own accounts of a game | Solo 1, Studio 5, Live no limit of the plan | from the server as `most`, 100 at most |
+| own accounts of a game | Solo 1, Studio 5, Live no limit of the plan, others as the admin made them | from the server as `most`, 100 at most |
 | addresses from Ansekai | 1 for a game | beside the own accounts |
 | the name before the @ | 3 to 32 letters, digits and single hyphens | the server checks it |
-| mails a day from Ansekai | Solo only tests, Studio 1,000, Live 10,000 | from the main as `day`, more on request |
+| mails a day from Ansekai | Solo only tests, Studio 1,000, Live 10,000, others as the admin made them | from the main as `day`, more on request |
 | testers | 10, five tests a day each, 100 for the account | the main counts them |
 | invitations | 10 a day, one a day for an address | the main counts them |
 | `dollarsPerThousand` | $0.20 | from the main |

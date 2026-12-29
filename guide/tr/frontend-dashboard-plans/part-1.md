@@ -52,8 +52,8 @@ Kullanıcıyı, ödeme bilgisini ve siteyi paralel yükler (`Promise.all`).
 - Kullanıcı yoksa: `/login` sayfasına yönlendirir.
 - `user.plan === "unlimited"` ise: `/dashboard` sayfasına yönlendirir, çünkü bütün limitleri kaldırmış bir sunucuda satın alınacak bir şey yoktur.
 - `subscription`, ödeme açıksa `billing.subscription`'dır, değilse `null`.
-- `yearly`, ödeme açıkken en az bir planın aralıkları arasında `"year"` varsa doğrudur (Paddle o plan için yıllık satar).
-- `SubscriptionCard` yalnızca ödeme açıkken çizilir, sonra `PlanPicker` çizilir; `current=user.plan`, abonelik, `yearly`, `offers` (ödeme kapalıysa `null`) ve sitenin oyunların mailleri için adresleri varsa doğru olan `mails` verilir.
+- `own`, `ownPlan(user, site.plans)`'dır: hesabın planı, adı, fiyatı ve limitleriyle; artık kimse satın alamasa da.
+- `SubscriptionCard` yalnızca ödeme açıkken çizilir, sonra `PlanPicker` çizilir; satılan planlar (`site.plans`), `own`, abonelik, `intervals` ve `offers` (ödeme kapalıysa ikisi de `null`) ve sitenin oyunların mailleri için adresleri varsa doğru olan `mails` verilir.
 Yan etkiler: üç backend okuması. Sınır durum: `getBilling` içinde backend çağrısı başarısız olursa davranış o fonksiyona bağlıdır (belirsiz: burada okunmadı).
 
 #### `PlansPage()` (varsayılan export)
@@ -64,26 +64,28 @@ Sayfanın kendisi. "Choose your plan" başlığını, kısa bir giriş satırın
 Seçilen ödeme aralığını state içinde tuttuğu için `"use client"` kullanır.
 
 #### `PlanPickerProps` (tip)
-- `current`: hesabın plan kimliği (id).
+- `plans`: satılan planlar.
+- `own`: hesabın planı (`OwnPlan`). Artık satılmasa da kutusu vardır, bunu söyleyen bir satırla.
 - `subscription`: çalışan abonelik veya `null`.
-- `yearly`: Monthly/Yearly anahtarının gösterilip gösterilmeyeceği.
-- `offers`: Paddle'dan gelen gerçek fiyatlar ve denemeler (trial), veya `null`.
-- `mails`: oyunlar bizim bir adresimizden yazabilir; bir planın kutusu o zaman günde kaç mail verdiğini de söyler (`mailsADay`).
+- `intervals`, `offers`: Paddle'ın ne sattığı ve gerçek fiyatlarıyla denemeleri (trial), veya `null`.
+- `mails`: oyunlar bizim bir adresimizden yazabilir; bir planın kutusu o zaman günde kaç mail verdiğini de söyler.
 
 #### `PlanPicker(props)`
-`interval` başlangıçta aboneliğin aralığıdır, yoksa `"month"`. `currentIndex`, mevcut planın `plans` listesindeki (`@/lib/site-data` içinden) konumudur; yani "listede daha sonra" demek "daha pahalı" demektir.
+`wanted` başlangıçta aboneliğin aralığıdır, yoksa `"month"`. `shown`, kutusu olan planlardır, fiyat sırasıyla: satılanlar ve hesabınki. Ödemeler açıkken Paddle kodu olmayan ücretli bir plan görünmez, hiçbir yere götürmezdi. Bir sırada kaçının durduğunu `columnsFor` belirler. Ay ve yıl anahtarı, biri yıllık satın alınabiliyorsa oradadır.
 
 Her plan için şunları hesaplar:
-- `free`: plan `solo` ise.
-- `active`: mevcut plandır ve (ücretsizdir, ya da abonelik yoktur, ya da abonelik aralığı gösterilen aralığa eşittir). Yani yıllık abonelikte aylık görünüm o planı sizin planınız olarak işaretlemez.
+- `free`: plan `freePlan` (`solo`) ise.
+- `interval`: `shownInterval`, yıllık satılmayan bir plan ayını korur, artık kimsenin satın alamadığı kendi planı aylık fiyatını gösterir. Plan için ödeyen, seçili aralığı görür.
+- `active`: mevcut plandır ve (ücretsizdir, ya da onun için bir abonelik yoktur, ya da abonelik aralığı gösterilen aralığa eşittir). Yani yıllık abonelikte aylık görünüm o planı sizin planınız olarak işaretlemez.
 - `trial`: ücretsiz plan için veya zaten bir abonelik varsa boştur (deneme ilk abonelik içindir). Aksi halde `trialText(offers[plan][interval].trial)`.
-- `label`: "Your plan", mevcut plandan sonraki planlar için "Upgrade to X", öncekiler için "Move to X".
+- `label`: "Your plan", daha pahalı bir plan için "Upgrade to X", daha ucuz biri için "Move to X".
+- Avantajlar: `perksOf(plan, "en", mails)`, hesabın planı için kendi limitlerinden.
 
-Fiyat çizimi: deneme varsa gerçek fiyat üstü çizili gösterilir ve sıfır yazılır (`money(0, currency)`); yıllık görünümde ve deneme yoksa "on iki ay" fiyatı üstü çizili, yıllık fiyat yanında gösterilir. Not satırı "<trial>, then <price> <every>" der ya da yalnızca every metnini gösterir; ücretsiz plan kendi `plan.price` ve `plan.note` değerlerini gösterir.
+Fiyat çizimi: bir plan için ödeyen, aboneliğin gerçekte ne tuttuğunu görür (`subscription.cents`); plan artık başka bir fiyata satılıyor olabilir. Birine verilen plan, aboneliğin ödediğinden başka bir plan olabilir (`paid` o zaman null'dur), o kendi fiyatını gösterir. Deneme varsa gerçek fiyat üstü çizili gösterilir ve sıfır yazılır (`money(0, currency)`); yıllık görünümde ve deneme yoksa "on iki ay" fiyatı üstü çizili, yıllık fiyat yanında gösterilir. Alttaki satır "<trial>, then <price> <every>" der ya da yalnızca every metnini gösterir, planın notu onun altında durur.
 
 Düğme: plan aktifse veya herhangi bir abonelik varsa tıklanamayan bir span gösterilir ("Your plan" veya "After your subscription ends"). Aksi halde bir `Link`, `/dashboard/plans/checkout?plan=<id>&interval=<interval>` adresine gider; ücretsiz plan aralık göndermez. Alt metin Paddle'ı, vergileri ve plan üstündeki kullanımın, bir doları geçince her hafta ücretlendirildiğini açıklar. Abonelik varsa önce iptal etmekle ilgili cümleyi ekler.
 
-Sınır durumlar: `interval` state'i, yalnızca bazı planlar yıllık satsa bile "Yearly" gösterebilir; ödeme sayfası bu aralığı olmayan planı reddeder ve geri yönlendirir.
+Sınır durum: "Yearly" seçiliyken yalnızca aylık satılan bir plan ayını gösterir ve oraya götürür.
 
 ### `Ansekai/frontend/src/app/dashboard/plans/subscription-card.tsx` — abonelik kutusu (istemci bileşeni)
 
@@ -96,7 +98,7 @@ Bir kullanım ücreti (usage charge) durumunu cümleye eşler: `charged` "Charge
 #### `monthText(month)` (özel)
 "2026-12" değerini, `${month}-01T00:00:00Z` ile bir tarih oluşturarak "December 2026" yapar (en-GB, UTC). Bir ücretin kapsadığı ayları listelemek için kullanılır.
 
-#### `SubscriptionCard({ subscription, others, charges, offers })`
+#### `SubscriptionCard({ subscription, others, charges, plans })`
 Hesabın ne ödediğini, ne zaman yenilendiğini veya bittiğini gösterir; Paddle portalını (kart ve faturalar) açmak, iptal etmek veya devam ettirmek için düğmeler sunar. "Kullanım ücreti" (usage charge), planın içerdiğinin üstündeki kullanım için alınan paradır (seçicinin alt metnine bakın).
 
 State: `pending` (hangi istek çalışıyor: portal, cancel, resume veya hiçbiri), `problem` (hata metni), `confirming` (kullanıcı "Cancel subscription" düğmesine bir kez bastı).
@@ -106,7 +108,8 @@ State: `pending` (hangi istek çalışıyor: portal, cancel, resume veya hiçbir
 
 Çizim:
 - Abonelik ve ücret yoksa `null` döner.
-- Başlık: plan adı (varsa `paidPlan`, yoksa `plan`) artı yıllık/aylık.
+- Başlık: plan adı (varsa `paidPlanName`, yoksa `planName`) artı yıllık/aylık. Adları henüz söylemeyen bir sunucuda `plans`'ten gelirler.
+- Fiyat, aboneliğin gerçekte ne tuttuğudur (`cents`, `currency`), asla planın şimdi satıldığı fiyat değil. Paddle'a sorulmadan önce kimse bilmez, o zaman cümle fiyatsız kurulur.
 - Altındaki cümlenin sırayla dört durumu vardır: `cancelAt` ayarlıysa (o gün biter, sonra Solo); `paidPlan` ayarlıysa (pahalı plan `paidUntil` tarihine kadar ödenmiştir, sonra ucuz plan kendi fiyatıyla); durum `trialing` ise (dönem sonuna kadar ücretsiz deneme, sonra fiyat); aksi halde fiyat ve yenilenme tarihi.
 - Düğmeler: "Card and invoices" her zaman; `cancelAt` ayarlıysa "Keep <plan>" (resume); değilse `confirming` varsa kırmızı "Yes, cancel"; yoksa "Cancel subscription". Herhangi bir istek çalışırken hepsi devre dışıdır.
 - `confirming` iken küçük bir not, planın dönem sonuna kadar kalacağını ve planın üstündeki ödenmemiş kullanımın, 1 doları aşıyorsa şimdi ücretlendirileceğini açıklar (yalnızca metin; kuralın kendisi backend'dedir).
@@ -124,9 +127,9 @@ Sayfa, seçici ve abonelik kartı için tek bir CSS modülü: sayfa düzeni, pla
 Başlık "Checkout · Ansekai".
 
 #### `Checkout({ searchParams })` (özel)
-Kullanıcıyı, ödeme bilgisini ve sorguyu (`plan`, `interval`) birlikte okur. Kullanıcı yoksa: `/login`. İstenen `plan`'ı ve kullanıcının `current` planını `plans` içinde bulur. `interval`, yalnızca sorgu öyle diyorsa `"year"`, aksi halde `"month"` olur. `subscribed`, ödemenin açık olduğu ve bir aboneliğin bulunduğu anlamına gelir.
+Kullanıcıyı, ödeme bilgisini, siteyi ve sorguyu (`plan`, `interval`) birlikte okur. Kullanıcı yoksa: `/login`. İstenen `plan`'ı satılanlar (`site.plans`) arasında bulur, hesabınki `ownPlan(user, sold)`'dur. `interval`, yalnızca sorgu öyle diyorsa `"year"`, aksi halde `"month"` olur. `subscribed`, ödemenin açık olduğu ve bir aboneliğin bulunduğu anlamına gelir.
 
-Şunlardan biri doğruysa yönlendirir (unlimited plan için `/dashboard`, aksi halde `/dashboard/plans`): bilinmeyen plan, bilinmeyen mevcut plan, plan mevcut plana eşit, bir abonelik çalışıyor, ya da ödeme açık, plan Solo değil ve Paddle o plan için o aralığı satmıyor (`billing.intervals[plan.id]` içinde yok). Aksi halde oyunları ve plan isteğini yükler ve `gameCount = games.length` ile `CheckoutForm` çizer.
+Şunlardan biri doğruysa yönlendirir (unlimited plan için `/dashboard`, aksi halde `/dashboard/plans`): plan satılmıyor, plan mevcut plana eşit, bir abonelik çalışıyor, ya da plan o aralık için satın alınamıyor (`buyable`). Aksi halde oyunları ve plan isteğini yükler ve `gameCount = games.length` ile o istekteki planın adı olan `askedFor` ile `CheckoutForm` çizer.
 
 Neden: URL elle yazılsa bile kimsenin çalışamayacak bir ödeme sayfasına düşmemesi için. Bu kontrolün, ödeme kapalıyken daha ucuz plana geçişi (downgrade) engellemediğini unutmayın; backend de limitleri uygulamalıdır (aşağıdaki `too_many_games` bölümüne bakın).
 
@@ -135,11 +138,8 @@ Neden: URL elle yazılsa bile kimsenin çalışamayacak bir ödeme sayfasına d�
 
 ### `Ansekai/frontend/src/app/dashboard/plans/checkout/checkout-form.tsx` — ödeme sayfası (istemci bileşeni)
 
-#### `Plan` (tip)
-`@/lib/site-data` içindeki `plans` dizisinin bir elemanı.
-
 #### `CheckoutFormProps` (tip)
-`plan` (istenen), `interval`, `current`, `gameCount`, `billing`, `asking` (`open`: başvuru formu açık mı; `request`: hesabın son plan isteği).
+`plan` (istenen), `interval`, `current` (hesabın planı, limitleriyle), `gameCount`, `billing`, `asking` (`open`: başvuru formu açık mı; `request`: hesabın son plan isteği), `askedFor`.
 
 #### `frame` (sabit)
 `"paddle-checkout"`. Paddle.js'in satır içi (inline) ödemesini çizdiği div'in CSS sınıfı. `Checkout.open` içinde `frameTarget` olarak kullanılır.
@@ -173,7 +173,7 @@ JSON POST eder. `pending` ayarlar, `problem` temizler. OK olmayan bir cevapta `e
 ##### `confirm()` (iç)
 Ücretsiz plan için: `{ plan }` ile `POST /api/plan`; başarıda `/dashboard` sayfasına gider ve yeniler.
 
-Çizim: `price`, `before`, `after` (mevcut ve istenen planın `planStats` satırları), `needsCheckout = !free`, `trial` metni, `title` ("Upgrade to X" veya "Move to X") ve `lead` (üç varyant: ödenecek bir şey yok; ücretsiz deneme sonra fiyat; bugün fiyat sonra her dönem).
+Çizim: `price`, `before`, `after` (mevcut ve istenen planın limitlerinden yazılan `statsOf` satırları), `needsCheckout = !free`, `trial` metni, `title` ("Upgrade to X" veya "Move to X") ve `lead` (üç varyant: ödenecek bir şey yok; ücretsiz deneme sonra fiyat; bugün fiyat sonra her dönem).
 
 Sol sütun, dalların şu sırasıyla: (1) ücretli plan ve bekleyen bir plan isteği: incelendiğine dair bildirim; (2) ücretli plan ve ödeme kapalı: admin notu (`billing.note` veya `pausedNote`, `{plan}` değiştirilmiş) ve başvuru formu açıksa ve bu bir yükseltmeyse "Apply for X" bağlantısı; (3) ödeme açık ücretli plan: şartlar kutusu, "Getting the payment ready...", boş Paddle çerçevesi div'i (`opened` olana ve `paid` olmayana kadar gizli), sorun uyarısı ve Paddle notu; `paid` olunca kutunun yerine "Payment received. Turning on X..." gelir; (4) ücretsiz plan: açıklama ve bir "Move to X" düğmesi. Bunun altında, ödeme açıkken, form açıkken, bu bir yükseltmeyken ve bekleyen istek yokken "Can't pay online? Apply for X instead" bağlantısı.
 
@@ -188,7 +188,7 @@ Sayfa, geri bağlantısı, iki sütunlu düzen, ana kart, lead, form, şartlar k
 Başlık "Apply for a plan · Ansekai".
 
 #### `Apply({ searchParams })` (özel)
-Kullanıcıyı, plan isteği durumunu ve sorguyu yükler. Kullanıcı yoksa: `/login`. Form kapalıysa (`asking.open` false) veya plan `unlimited` ise `/dashboard/plans` sayfasına yönlendirir. `choices`, solo olmayan ve kullanıcının planından daha pahalı (`dollarsOf`) planlardır; hiç yoksa yönlendirir. Varsayılan `plan`, sorgudaki plan seçenekler arasındaysa o, değilse ilk seçenektir. Her seçeneğin yalnızca `id` ve `name` alanlarıyla `ApplyForm` çizer.
+Kullanıcıyı, plan isteği durumunu, siteyi ve sorguyu yükler. Kullanıcı yoksa: `/login`. Form kapalıysa (`asking.open` false) veya plan `unlimited` ise `/dashboard/plans` sayfasına yönlendirir. `choices`, satılan, ücretsiz olmayan ve kullanıcınınkinden daha pahalı planlardır, en ucuzu önce; hiç yoksa yönlendirir. Varsayılan `plan`, sorgudaki plan seçenekler arasındaysa o, değilse ilk seçenektir. Her seçeneğin yalnızca `id` ve `name` alanlarıyla `ApplyForm` çizer.
 
 #### `ApplyPage()` (varsayılan export)
 Diğerleri gibi Suspense sarmalayıcısı.
@@ -207,8 +207,8 @@ Backend hata kodlarını metne eşler: `invalid_name`, `invalid_plan`, `invalid_
 ##### `send(event)` (iç)
 Varsayılan submit'i engeller, `{ kind, name, company, plan, purpose, message }` ile `POST /api/plan-requests` yapar. `request` içeren OK cevabında onu `sent` içinde saklar; aksi halde eşlenmiş hatayı gösterir. Ağ hatası: "Can't reach the server. Check your connection.". E-posta gönderilmez: sunucuda hesaptan alınır.
 
-##### `planName(id)` (iç)
-Bir seçeneğin adı, bulunamazsa id'nin kendisi.
+##### `nameOf(id)` (iç)
+Bir seçeneğin adı. Bir istek artık satılmayan bir planı hâlâ anabilir, o zaman metin adsız kurulur.
 
 Çizim: geri bağlantısı, başlık, lead; `sent` olduktan sonra durum bildirimi; Individual/Company segmentli kontrolü; ad (en fazla 120 karakter, zorunlu); yalnızca şirketler için şirket adı (o zaman zorunlu); salt okunur e-posta; plan için bir `Select`; amaç (en fazla 500, zorunlu); isteğe bağlı mesaj (en fazla 2000, textarea); hata uyarısı; gönder düğmesi ("Send the request" veya "Update the request"). Sınır durum: kullanıcı tekrar Individual'a geçse bile şirket metni state içinde kalır ve yine gönderilir (belirsiz: backend'in bunu yok sayıp saymadığı).
 
@@ -230,7 +230,7 @@ Dört sınıf: `.card` (form kartı), `.form` (dikey düzen), `.row` (yan yana i
 | mesaj en fazla | 2000 | Başvuru formu |
 | `chargeWords`, `reasonWords` | yukarıya bakın | Kullanım ücretleri için metinler |
 | `pausedNote` (lib/billing) | "Online purchases are paused..." | Ödeme kapalıyken varsayılan metin |
-| `monthsInYear` (lib/billing) | 10 | `dollarsOf` içinde yıllık fiyat = aylık x 10 (yani iki ay bedava) |
+| `monthsInYear` (lib/billing) | 10 | Paddle'da fiyatı yokken bir yıl: ayın on katı, yani iki ay bedava |
 
 ## Dikkat edilecekler
 
@@ -241,12 +241,13 @@ Dört sınıf: `.card` (form kartı), `.form` (dikey düzen), `.row` (yan yana i
 - `guessed` sunucu çiziminde boştur, istemcide dolar. Dili çizim sırasında doğrudan okumayın, yoksa hydration uyuşmazlığı olur.
 - Başvuru formu `checkout.module.css` dosyasını yeniden kullanır; oradaki bir sınıfı yeniden adlandırmak onu bozar.
 - `searchParams` bir promise'tir; `Promise.all` içinde await edilir.
-- Fiyatlar Paddle'dan gelir (`offers`); sitenin liste fiyatı (`plan.price`) yalnızca yedektir ve ücretsiz planın metnidir.
+- Fiyatlar Paddle'dan gelir (`offers`), planın fiyatı yalnızca yedektir. Bir aboneliğin ne tuttuğu abonelikte yazar.
+- Hesabın planı `site.plans` içinde olmayabilir: artık satılmıyordur ya da onu admin vermiştir. Onu orada aramayın, `ownPlan`'ı alın.
 - Metinleri metin okları olmadan yazın; proje bunun yerine `Arrow` ikon bileşenini kullanır.
 
 ## Nasıl değiştirilir
 
-1. Yeni bir ücretli plan eklemek: onu `@/lib/site-data` içindeki `plans` ve `planStats` listesine ekleyin (sıra önemlidir: daha sonra gelen daha pahalıdır, "Upgrade"i ve `dollarsOf`'u o belirler). Seçici, ödeme ve başvuru formu burada hiçbir değişiklik olmadan onu alır. Paddle ve backend'in de fiyata ihtiyacı vardır.
+1. Yeni bir ücretli plan eklemek: burada yapılacak bir şey yok. Admin onu admin tarafının Planlar sayfasında yapar ([frontend-app-admin, bölüm 3](../frontend-app-admin/part-3.md#planstsx--planlar-sayfası)); seçici, ödeme ve başvuru formu onu hemen gösterir.
 2. Ödemede yeni bir backend hata mesajı eklemek: `checkout/checkout-form.tsx` içindeki `send` fonksiyonuna bir dal ekleyin (`answer.error` kontrolleri zinciri).
 3. Yeni bir başvuru alanı eklemek: `apply/apply-form.tsx` içine state ve bir input ekleyin, `send` içindeki JSON gövdesine ekleyin, `errors` içine bir hata metni ekleyin, `apply.module.css` ile stilleyin ve backend rotasını ile `@/lib/auth` içindeki `PlanRequest` tipini güncelleyin.
 4. Ödeme sonrası beklemeyi değiştirmek: `checkout-form.tsx` içindeki ikinci `useEffect`'teki `1500` ve `60_000` değerlerini düzenleyin.

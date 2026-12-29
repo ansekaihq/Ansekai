@@ -14,7 +14,7 @@ This part is the "engine" of Kumi inside the frontend, folder `Ansekai/frontend/
 
 The node catalog itself (`nodes.ts`: `nodeDef`, `nodeDefs`, `defaultValues`, `luauString`, `hooks`, the types `NodeDef` and `Pin`) is not in this part. It is described in the other part of this module. Everything here only uses it.
 
-The test files `compile.test.ts`, `import.test.ts` and `layout.test.ts` are run with `node --test src/lib/kumi/*.test.ts` (the `test` script in `Ansekai/frontend/package.json`).
+The test files `compile.test.ts`, `import.test.ts` and `layout.test.ts` are run with `node --test src/lib/kumi/*.test.ts` (a part of the `test` script in `Ansekai/frontend/package.json`).
 
 Two words used a lot below. A **white wire** is an "exec" wire: it says what runs after what. A **colored wire** carries a value (number, string, table...). A node has **pins**: inputs on the left, outputs on the right. A node that has white pins "runs" in order. A node with only value pins is "pure": it is just an expression and is written inside the line that uses it.
 
@@ -384,7 +384,7 @@ Helper `drawn` imports code and requires success. `checkTidy(graph)` asserts no 
 | default node size | 200x80 unknown, 170x76 symbol, 230 x (44 + rows*36 + fields*50) | `guessSize` |
 | `gapX` / `gapY` (import.ts) | 340 / 260 | First placement spacing in the importer |
 | `LUAU_COMPILE` env var | path of `luau-compile` | Makes the tests check output with the real compiler |
-| `npm test` | `node --test src/lib/kumi/*.test.ts` | Runs the tests (in `package.json`) |
+| `npm test` | `node --test src/lib/*.test.ts src/lib/kumi/*.test.ts` | Runs the tests (in `package.json`) |
 
 ## Things that bite
 

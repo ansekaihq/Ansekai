@@ -180,7 +180,7 @@ True for `auto`, `http`, `websocket`, `webtransport`.
 If the setting is not `auto`, the setting; otherwise the connection mode string of the module (`mode`).
 
 #### `max_file_size(database, game_id, settings)`
-Looks up the plan of the game's owner and returns the smaller of the setting and `find_plan(plan)->max_file_size`. Returns 0 when the game is not found. (It dereferences `find_plan`'s result without checking.)
+Looks up the plan of the game's owner and returns the smaller of the setting and `max_file_size` of the plan (`auth::plan_or_free`). Returns 0 when the game is not found.
 
 #### `find_file(database, id)`
 `SELECT` one row of `storage_files` by id. Empty means no such file. Note: it does not check the game; callers compare `game_id`.

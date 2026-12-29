@@ -180,7 +180,7 @@ Modülün ayar JSON'unu fırlatmadan ayrıştırır. Nesne olmayan bir girdi var
 Ayar `auto` değilse ayarın kendisi; değilse modülün bağlantı modu metni (`mode`).
 
 #### `max_file_size(database, game_id, settings)`
-Oyunun sahibinin planına bakar ve ayar ile `find_plan(plan)->max_file_size` değerinden küçüğünü döndürür. Oyun bulunamazsa 0 döndürür. (`find_plan` sonucunu denetlemeden dereference eder.)
+Oyunun sahibinin planına bakar ve ayar ile planın `max_file_size` değerinden (`auth::plan_or_free`) küçüğünü döndürür. Oyun bulunamazsa 0 döndürür.
 
 #### `find_file(database, id)`
 `storage_files` tablosundan id ile tek bir satırı `SELECT` eder. Boş sonuç böyle bir dosya olmadığı anlamına gelir. Not: oyunu denetlemez; çağıranlar `game_id`'yi kendileri karşılaştırır.

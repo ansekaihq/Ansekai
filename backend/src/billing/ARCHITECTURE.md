@@ -8,19 +8,24 @@ Detailed per-function reading: [part 1](../../../guide/en/backend-billing/part-1
 
 ```
  headers (backend/include/ansekai/billing/)
-   billing.hpp   money.hpp   paddle.hpp
+   billing.hpp   money.hpp   paddle.hpp   prices.hpp   plan_routes.hpp
  sources (this folder)
    billing.cpp  ------------> money.cpp     pure sums, no database, no clock
         |  \---------------> paddle.cpp     libcurl client + webhook signature check
         |                        |
         |                        +--> auth (hmac_sha256_hex, same_text), site::settings (environment)
+        +--> prices.cpp      what the plans are sold for, in site_settings.prices
+        |         ^
+        |   plan_routes.cpp  the page Plans of the admin side: auth::plan_store + prices + paddle, words for site::critical
         +--> db (Database, Transaction, thread_connection)
         +--> auth (plans, request_user), usage (month_spend, standing_of)
         +--> games::enforce_game_limit, loops::apply_plan, game_mail::try_again, network::homes::push_user
         +--> site (settings, load, alerts, notify, mail, accepted_terms)
 ```
 
-- `paddle.cpp`: three globals (`sandbox`, `production`, `fallback`), `call`, `call_in`, `problem`, `signed_by_paddle`.
+- `paddle.cpp`: three globals (`sandbox`, `production`, `fallback`), `has_keys`, `call`, `call_in`, `problem`, `Place`, `signed_by_paddle`.
+- `prices.cpp`: a book of prices for each environment, sold and old (`runs`, `sells`, `sold`, `still_sold`, `owner_of`, `replace`), the import from the env file (`take_over`) and what Paddle says of them (`learn`).
+- `plan_routes.cpp`: the routes below `/api/admin/plans` and the words of the critical ones.
 - `money.cpp`: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `counts_since`, `charge_outcome`.
 - `counted.cpp`: which use has a price (`follow`, `measure_all`, `measure_one`, `priced`, `rest`). It reads `usage::measure` and writes `billing_spans`, `overage_use` and `billing_servers`.
 - `billing.cpp`: everything else. Helpers sit in an anonymous namespace. Public functions are at the end: `configure`, `enabled`, `refresh_limits`, `give_plan`, `give_balance`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
@@ -48,6 +53,28 @@ Callers from outside: `main.cpp` (`configure`, `add_routes`, a `std::jthread` wi
 ```
 
 The subscription is not created by the checkout route. The webhook places a new one by its Paddle customer, and only when its custom data carries the `proof` of `checkout` (an HMAC over the account and the customer) and its price is sold now or was until a day ago. One that fails this gives nobody a plan, and the admin gets an alert. A subscription that is known already stays with its account.
+
+### Plans and prices from the admin side
+
+```
+ panel                     site/critical.cpp                 plan_routes.cpp                      Paddle
+   | GET /api/admin/plans ------------------------------------> page(): plans, prices, revision
+   | POST .../plans/save        |                              |
+   |--------------------------->| guard: words? --------------> words_of: read_change ----------> only codes that are new
+   |                            |                              |           carry_out, undone again
+   |<-- 403 confirm_required, or the error of the change ------|
+   |  password, app, mail: a ticket with its code              |
+   | the same request again --->| the code fits this body ---> run_change: read_change ---------> asked again
+   |                            |                              |  BEGIN  settings and plans FOR UPDATE
+   |                            |                              |         revision as the admin saw it? (else 409 plans_changed)
+   |                            |                              |         auth::plan_store + prices::replace
+   |                            |                              |  COMMIT load_plans, site::load, sale_changed
+   |<-- the whole page ----------------------------------------|
+```
+
+The revision names every plan and which code belongs where. It travels in the body, so the code of the mail is bound to the state the admin saw, and two saves at once can't both be done. A change is tried and undone before a code is mailed: what can't be done costs nobody a code.
+
+A plan is **sold** while `stopped_at` is empty. It can be **bought** for an interval while it is sold and has a code there. A code belongs for good to the plan and interval it was first saved for, old ones stay in the book, because a subscription is only known by its price. For real money the month costs what the plan says. Stopping a plan, or replacing a price, leaves a day to whoever stood in the checkout (`still_sold`), and a plan that had a price is deleted a day after its stop at the earliest.
 
 ### Weekly overage charge (main thread `run`)
 
@@ -129,7 +156,8 @@ The rules are written before `announce`, so the homes hear the plan and its rule
 | State | Where | Notes |
 |---|---|---|
 | Account plan, spend rules, limits, stops | database: `users` (`plan`, `spend_rules`, `account_revision`) | `settle_account` and `refresh_rules` write them |
-| Subscriptions, customers | `billing_subscriptions`, `billing_customers` | per environment |
+| Subscriptions, customers | `billing_subscriptions`, `billing_customers` | per environment. `price_id`, `price_cents` and `currency` are what a subscription pays, its plan may be sold for something else by now |
+| Prices of the plans | `site_settings.prices` | `prices.cpp`, written with the row held. `imported` says that the env file was read |
 | Webhook events seen, replays | `billing_events`, `billing_replays` | idempotency |
 | Charges and weekly schedule | `overage_charges`, `overage_weeks`, `overage_notices` | statuses: waiting, charged, failed, unsure, uncollectible |
 | What a month used above the plan under a limit lowered later | `overage_floors` | one row per account and month, only grows |
@@ -142,16 +170,17 @@ The rules are written before `announce`, so the homes hear the plan and its rule
 | Process memory | `settings` (timings, two `Account`s), the Paddle price cache (`offers`), the call counter of `may_call`, two atomics, `Endpoint` globals in `paddle.cpp` | lost on restart; rebuilt |
 | Files | none | env file read at start by `core::Config` |
 
-The tables were created by `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql`, `172_billing_floors.sql`, `179_billing_starts.sql` and `183_use_by_membership.sql` (and others in between; (unclear: the full list of migrations that touch billing tables)).
+The plans themselves are in `plans`, see [auth](../auth/ARCHITECTURE.md). The tables were created by `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql`, `172_billing_floors.sql`, `179_billing_starts.sql`, `183_use_by_membership.sql` and `213_plan_prices.sql` (and others in between; (unclear: the full list of migrations that touch billing tables)).
 
 ## Threads and locks
 
 - HTTP route handlers run `RouteMode::Blocking` on worker threads. They may wait for the database or Paddle (up to 20 s per call, `kTimeoutSeconds`).
 - One `std::jthread` runs `billing::run`. It wakes every 5 s (`kRunEvery`) or on stop. A second one inside it (`keep_offers`) reads the prices of Paddle when somebody asks for them.
 - The database lock that matters is `SELECT ... FOR NO KEY UPDATE` on the user row (rows that name the account can still be written, so two webhooks never wait for each other). Money functions lock the user row first (`add_charge`, `pay_from_balance`, `give_plan`, `settle_account`, `refresh_rules`, the limit routes) and read after it. Nested `Transaction` objects become savepoints. Keep that order to avoid deadlock.
-- `offers_mutex` guards the Paddle price cache. It is never held during a call to Paddle. Only the first two requests wait up to 2 s for the very first prices.
+- `offers_mutex` guards the Paddle price cache. It is never held during a call to Paddle. Requests wait only for prices nothing is known of, two of them up to 2 s.
+- A critical change of the plans waits in line (`db::line_up` "plans"), then holds the settings, then every plan. Whoever gives a plan holds its row for reading (`plan_store::hold`) before the account. Paddle is asked before any of that.
 - `refused_webhooks` and `refusals_checked_at` are `std::atomic`. A compare-and-swap makes only one thread ask Paddle about waiting notifications.
-- `paid_topups`, `left_subscription` and `second_subscription` are `thread_local`: filled inside a transaction, read after commit.
+- `paid_topups`, `left_subscription`, `second_subscription` and `strange_price` are `thread_local`: filled inside a transaction, read after commit.
 - One charge has one sender: `send_charge` takes the row with an UPDATE that only finds it `waiting` or `failed`, so the loop, a cancel and **Try again** never send the same one twice.
 - The `Endpoint` globals in `paddle.cpp` and `settings` in `billing.cpp` have no lock. They are written once at start by `configure`.
 
@@ -169,10 +198,14 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 - **Failed charge**: retried after waiting `attempts` hours, up to `kMaxChargeAttempts` (6), then the admin gets an alert. After `kPausesAfter` (2) refusals the use above the plan stops until it is paid. A charge that waits for an answer of Paddle isn't paid yet.
 - **Payment taken back through the bank**: stops the use above the plan at once, until the bank gives it back. No card pays that one.
 - **Second trial that can't be ended**: a card that is refused loses the subscription at once; on any other answer the admin gets an alert and `end_second_trials` tries again every hour.
-- **Paddle down or hanging for prices**: the old offers stay, or none when none were read yet and the site shows its own prices; `keep_offers` tries again after a minute. No request waits for it.
+- **The trial of a plan is turned off while accounts have it**: theirs run to the last day, only one that begins afterwards (`subscription.created`) is ended like a second one.
+- **Paddle down or hanging for prices**: the old offers stay, after a start those kept with the prices, and only when there are none the site shows its own; `keep_offers` tries again after a minute. No request waits for it.
 - **Exceptions in `run`**: each part has its own try/catch, it is logged, the loop goes on. `counted::follow`, `measure_all` and `refresh_everyone` are tried again on the next round.
 - **`cancel_plan` partial failure**: earlier Paddle cancels stay canceled; the function returns `PaddleFailed` and nothing else changes.
-- **Bad price list in the env file**: `parse_prices` throws and the server does not start.
+- **Bad line in the price list of the env file**: it is left out with a line in the log, the server starts. The list is only read once for each environment (`prices::take_over`), and never again after the admin saved a price.
+- **The last price goes, or the last plan is stopped**: nothing can be bought, everything else goes on: renewals, cancels, the card page, charges (`prices::runs` and `prices::sells`).
+- **A subscription on a price no plan has**, like after a change by hand in Paddle: a known one keeps its plan and its end is heard, a new one gives nobody a plan. The admin gets an alert for both.
+- **Somebody changed plans or prices since the admin looked**: 409 `plans_changed`, nothing is done, and the server reads both again.
 
 ## Security boundaries
 
@@ -181,8 +214,8 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 - **Not trusted**: browser input. Each route checks sign-in, payments on, JSON, ranges (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stops floors), terms accepted, and ownership of the game.
 - **Not trusted**: what the browser gives Paddle. The custom data and the price of a checkout are written by the browser, so a new subscription is placed only with the proof of `checkout`, compared in constant time, and only on a price that is sold.
 - **Rate limits** per account and hour: 10 top-ups (`kTopupsPerHour`), 20 checkouts and 20 customer pages (`kCallsPerHour`), 3 tries again of refused charges (`kRetriesPerHour`). They count before Paddle is asked.
-- Paddle JSON fields are read with `text` and `amount_of`, which never throw on odd shapes. A Paddle price not known to us is skipped.
-- The Paddle API key and webhook secret are never logged. Switching payments or prices mails the admin.
+- Paddle JSON fields are read with `text` and `amount_of`, which never throw on odd shapes. A code an admin types becomes a part of an address only when it is letters, digits and underscores (`prices::valid_code`).
+- The Paddle API key and webhook secret are never logged. Making, pricing, selling and deleting a plan and switching payments are critical actions of the admin side: password, app and mail, and every admin hears of them after. Without the second step a mail still goes out when payments or prices change.
 - Card data never reaches Ansekai.
 
 ## Performance limits
@@ -190,7 +223,7 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 - Paddle calls are blocking, up to 20 s. Never call them on a network or tick thread.
 - The Paddle price cache lasts `kOffersFor` (10 min). A slow Paddle slows only the thread that reads it.
 - A switch of payments is quick whatever the number of accounts. The billing thread measures every account with a game once a minute, a hundred at a time, and writes only those that did something.
-- `kPaddlePlaces` (3) requests wait for Paddle at once, the next one gets 503 `paddle_busy`. The charges of a round stop when Paddle gave no answer.
+- `kPlaces` (3) requests wait for Paddle at once, the next one gets 503 `paddle_busy`. The charges of a round and `check_overdue` stop when Paddle gave no answer.
 - `check_overdue` and `end_second_trials` handle at most 100 subscriptions per pass. `replay_failed` reads 200 notifications per pass.
 - Passes: usage pass every `billing_usage_seconds` (600), check pass every `billing_check_seconds` (3600), overage every `billing_week_seconds` (604800).
 - (unclear: any load numbers; none are measured in this module.)
@@ -198,6 +231,8 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 ## How it is tested
 
 - `backend/tests/billing_test.cpp`: unit tests of `money.cpp`: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, called from `main`. See [tests ARCHITECTURE](../../tests/ARCHITECTURE.md).
+- `backend/tests/prices_test.cpp`: unit tests of `prices.cpp`: the book, codes, who has one, when a subscription may begin, the list of the env file.
+- `backend/tests/e2e/plans.py`: the page Plans, codes, checkouts while a plan stops, the import, and the words with the gate on: `test_plan_page`, `test_plan_prices`, `test_plan_checkouts`, `test_plan_import`, `test_plan_gate`.
 - `backend/tests/e2e/billing.py`: end to end against a fake Paddle (`paddle_api_url`) with signed webhooks: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_gifted_balance`, `test_balance_after_subscription`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_overage_escapes`, `test_trials`, `test_payment_orders`, `test_payments_switched`, `test_paddle_hangs`, `test_payments_of_many`, `test_payments_on_servers`, `test_use_of_members`, `test_use_of_two_rows`, `test_use_counted_twice`, `test_prices`.
 - `backend/tests/e2e/website.py` and `alerts.py` also touch the billing routes.
 
@@ -209,5 +244,6 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 - **New route**: handler in the anonymous namespace (check `auth::request_user`, `enabled()`, `auth::is_json`), register in `add_routes` as `RouteMode::Blocking`. Money change: lock the user row in a `Transaction`, commit, then `refresh_rules`.
 - **New admin setting**: a NEW migration (never edit an old one), a handler like `open_plan_requests`, a key branch in `switch_payments`, show it in `admin_payments`.
 - **Change a limit**: constants at the top of `billing.cpp` and `kMaxGiftMonths` in `billing.hpp`; timings are config values read in `configure`.
-- **New paid plan**: plans live in `auth/plans.hpp`; here add it to `price_places`; `settle_account` and `rules_for` follow `rank`.
+- **New paid plan**: the admin makes it, nothing here names one. `settle_account` follows `rank` (price, then id) and `rules_for` the limits of the plan. A deleted plan keeps its row, so months that are over are still billed with it.
+- **New critical change of a plan**: a reader in `plan_routes.cpp` that gives a `Change` with its words, a line in `add_plan_routes`, and one in the table of `site/critical.cpp`.
 - **Every feature** also adds a line to `CHANGELOG.md` under Unreleased.

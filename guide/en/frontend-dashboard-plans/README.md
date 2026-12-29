@@ -46,11 +46,12 @@ Also: [constants and limits table](part-1.md#settings-constants-and-limits), [th
 ## Key concepts
 
 - Server component: runs on the Next.js server, reads data, redirects. Client component (`"use client"`): runs in the browser, holds state.
-- Plan: `solo` (free), paid plans, `unlimited` (server with no limits; the page redirects away). Order in `plans` (`@/lib/site-data`) means cheaper to dearer.
-- Interval: `month` or `year`. Yearly price is monthly x `monthsInYear` (10) in `dollarsOf`.
-- Offers: real prices and trials from Paddle. The site list price is only the fallback.
+- Plan: `solo` (free), paid plans the admin made (`/api/site` has those that are sold), `unlimited` (server with no limits; the page redirects away). They stand by price.
+- Own plan: what the account has, also when nobody can buy it any more (`ownPlan` in `@/lib/plans`).
+- Interval: `month` or `year`. While Paddle has no price for a year it is shown as ten months.
+- Offers: real prices and trials from Paddle. The price of the plan is only the fallback.
 - Webhook: Paddle calls the backend after payment; the backend turns the plan on. The browser only polls `/api/billing`.
-- Usage charge: money for use above what the plan includes, charged monthly.
+- Usage charge: money for use above what the plan includes, charged every week once it is more than a dollar.
 - Plan request: a form asking the admin for a plan for free (jam, school).
 - A running subscription keeps its plan; to switch, cancel, wait for the end, buy again.
 

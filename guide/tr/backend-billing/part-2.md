@@ -84,7 +84,6 @@ Genel sabitler (hepsi daha sonraki tabloda da var):
 - `kPausesAfter` = 2. Bir tahsilat bu kadar reddedilince plan üstü kullanım, ödenene kadar durur. Tek bir ret hiçbir şeyi değiştirmez, bir kart arada bir başarısız olur.
 - `kCallsPerHour` = 20. Bir hesabın saatte checkout'a yapabildiği çağrı sayısı; müşteri sayfaları için de aynı sayı geçerlidir. Her biri Paddle'a bir çağrıdır ve Paddle'ın sınırı bütün hesaplar için ortaktır.
 - `kRetriesPerHour` = 3. Bir geliştiricinin reddedilen bir tahsilatı saatte kaç kez yeniden gönderebildiği.
-- `kOldPriceFor` = 24 saat. Admin fiyatı değiştirmeden önce açılmış bir checkout bu süre boyunca yine düzgün biter.
 - `kPaymentsNoteMax` = 500. "Ödemeler kapalı" notunun uzunluğu.
 - `kOffersFor` = 10 dakika. Paddle fiyatlarının ne kadar süre önbellekte (cache) tutulduğu. `kOffersAgain` = 1 dakika, Paddle cevap vermeyince beklenen süre. `kOffersWait` = 2 saniye ve `kOffersWaiting` = 2: ilk fiyatları kaç isteğin ne kadar beklediği.
 - `kRunEvery` = 5 saniye. Billing thread'inin tik aralığı.
@@ -94,11 +93,8 @@ Makrolar:
 - `ANSEKAI_RUNNING` = `('active', 'trialing', 'past_due')`. Planını koruyan abonelik durumlarının SQL listesi. `past_due` bilerek dahil edilmiştir: başarısız olan bir ödeme, Paddle'ın yeniden denemek için verdiği günleri alır.
 - `ANSEKAI_SUBSCRIPTION_COLUMNS`. Bir aboneliği okumak için SQL sütun listesi; bütün tarihler ISO UTC metni olarak biçimlendirilir (`YYYY-MM-DDTHH:MM:SSZ`). `paid_plan` yalnızca `paid_until > now()` iken döner. Sütunların sırası `running_subscription` içindeki `Subscription` yapıcısıyla eşleşmelidir.
 
-#### `struct Price`
-Satılabilen tek bir Paddle fiyatı. Alanlar: `plan`, `interval` (`month` veya `year`), `id` (Paddle fiyat kimliği, `pri_` ile başlar), `again` (aynı fiyatın ücretsiz deneme OLMADAN hali; zaten aboneliği olmuş bir hesap için kullanılır; yoksa boş), `replaced_at` (adminin onu satmayı bıraktığı an, 1970'ten beri saniye; satılan bir fiyatta ve bu bilgi tutulmadan önce değiştirilmiş olanlarda 0). `prices_from`, `parse_prices` ve `set_prices` tarafından oluşturulur.
-
 #### `struct Account`
-Tek bir Paddle ortamının ayarları: `environment` ("sandbox" veya "production"), `client_token` (Paddle.js'in ihtiyaç duyduğu genel token), `webhook_secret`, `usage_product` (aşım ve bakiye satırlarının altında satıldığı Paddle ürününün kimliği), `env_prices` (env dosyasındaki fiyatlar, admin fiyat seçene kadar kullanılır) ve `keys` (bir API anahtarı VE bir webhook secret varsa true; fiyatlar ayrıca kontrol edilir, bkz. `configured`).
+Tek bir Paddle ortamının ayarları: `environment` ("sandbox" veya "production"), `client_token` (Paddle.js'in ihtiyaç duyduğu genel token), `webhook_secret` ve `usage_product` (aşım ve bakiye satırlarının altında satıldığı Paddle ürününün kimliği). Anahtarlarının orada olup olmadığını `paddle::has_keys` söyler, fiyatları [prices.cpp](part-3.md#backendsrcbillingpricescpp--planların-ne-karşılığında-satıldığı) içindedir.
 
 #### `struct Settings`
 `usage_every` (varsayılan 600 sn), `check_every` (3600 sn), `week` (7 gün) ve iki `Account` değerini tutar. `configure` tarafından doldurulur.
@@ -116,7 +112,7 @@ Sorar: "Paddle'ın yeniden denemeyi bekleyen bildirimleri var mı?" Neden: inter
 Paddle fiyatlarının önbelleği: `{plan: {interval: {cents, currency, trial}}}` gibi bir JSON, okunduğu ortam ve süresinin dolacağı zaman. `offers_mutex` ile korunur.
 
 #### `struct Subscription`
-Sunucunun tuttuğu haliyle bir abonelik satırı: `id`, `status`, `plan`, `interval`, `period_ends_at`, `cancel_at`, `paid_plan` (hâlâ ödenmiş daha pahalı bir plan, yoksa boş), `paid_until`, `started_at`, `period_starts_at`. Tarihler ISO metnidir, null ise boş.
+Sunucunun tuttuğu haliyle bir abonelik satırı: `id`, `status`, `plan`, `interval`, `period_ends_at`, `cancel_at`, `paid_plan` (hâlâ ödenmiş daha pahalı bir plan, yoksa boş), `paid_until`, `started_at`, `period_starts_at`, `cents` ve `currency` (ne ödediği, Paddle söyleyene kadar boş). Tarihler ISO metnidir, null ise boş.
 
 #### `text(const json &object, const char *name)` -> string
 Güvenli metin okuma: `object` bir JSON nesnesiyse ve alan bir metinse alanı verir, değilse `""`. Paddle'ın JSON'unda alanlar eksik olabildiği için her Paddle yükünde (payload) kullanılır. Asla exception fırlatmaz.
@@ -127,50 +123,11 @@ Null olabilen bir veritabanı değerini metne çevirir, null `""` olur.
 #### `nullable(const std::string &)` -> `db::Value`
 Ters yön: boş bir metin SQL NULL olur. İsteğe bağlı zaman damgalarını yazmak için kullanılır.
 
-#### `rank(const std::string &plan)` -> int
-Bir planın aylık doları, planları karşılaştırmak için kullanılır. Bilinmeyen plan -1 verir (her planın altında). Ücretsiz `solo` 0'dır. Birçok kontrol "ücretli plan değil" demek için `rank(plan) <= 0` kullanır.
+#### `rank(const std::string &plan)` -> pair
+`auth::plan_rank`: bir planın cent olarak aylık fiyatı ve id'si, iki plandan hangisinin daha iyi olduğunu söylemek için. Bilinmeyen bir plan her planın altındadır. Bir planın ücretli olup olmadığı `auth::paid_plan`, maillerdeki ve faturalardaki adı `auth::plan_label`.
 
-#### `plan_name(std::string id)` -> string
-İlk harfi büyütür ("studio" -> "Studio"). Mailler ve fatura metni için.
-
-#### `prices_from(const json &list)` -> `vector<Price>`
-Fiyat nesnelerinden oluşan bir JSON dizisini okur (site ayarlarında tutulan biçim), tam sayıysa `replacedAt` ile birlikte. Plan, interval veya `pri_` kimliği olmayan girdiler sessizce atılır. Dizi olmayan bir değer boş liste verir.
-
-#### `prices_json(const vector<Price> &)` -> json
-Ters yön: ayarlara kaydetmek için `{plan, interval, id, again}` nesnelerinden oluşan liste. Değiştirilmiş bir fiyatta `replacedAt` da vardır.
-
-#### `picked_prices(const std::string &environment)` -> json
-`site::settings()->prices` değerini (bir JSON metin sütunu) okur ve o ortamın nesnesini (`{"sell": [...], "old": [...]}`) döndürür; admin hiçbir şey seçmediyse null. Ayrıştırma hataları null verir (exception yok).
-
-#### `prices_of(const Account &)` -> `vector<Price>`
-Bir ortamın sattığı fiyatlar: adminin seçtikleri (`sell`), hiçbiri seçilmemişse veya seçilen liste boşsa env dosyasındaki fiyatlar. Admin bu arada ayarları değiştirebileceği için bir KOPYA döndürür.
-
-#### `prices()` -> `vector<Price>`
-`prices_of(account())`.
-
-#### `configured(const Account &)` -> bool
-Bir ortam, anahtarları VE en az bir fiyatı varsa satış yapabilir.
-
-#### `price_of(plan, interval)` -> `optional<Price>`
-Bir plan ve interval için satılan fiyatı bulur. Checkout tarafından kullanılır (`read_choice`).
-
-#### `now_seconds()` -> int64
-Şu an, 1970'ten beri saniye olarak. `still_sold` ve `set_prices` kullanır.
-
-#### `still_sold(const Price &)` -> bool
-Fiyat şu anda satılıyorsa ya da `kOldPriceFor`'dan daha kısa süre önce değiştirildiyse true. Tarayıcı Paddle'a ne verirse versin, yeni bir aboneliği yalnızca böyle bir fiyat başlatır. Zaten bilinen bir abonelik, çalıştığı sürece fiyatını korur. `store_subscription` kullanır.
-
-#### `price_by_id(const std::string &id)` -> `optional<Price>`
-Bir fiyatı Paddle kimliğiyle bulur; satılan fiyatlarda VE `old` fiyatlarda (adminin değiştirdiği fiyatlar) arar. `id` veya `again` ile eşleşir. Neden: değiştirilmiş bir fiyat üzerinde çalışmakta olan bir aboneliğin webhook tarafından hâlâ anlaşılması gerekir. `store_subscription` ve `end_second_trial` kullanır.
-
-#### `parse_prices(const std::string &text)` -> `vector<Price>`
-`ANSEKAI_PADDLE_PRICES` env değerini ayrıştırır: virgülle ayrılmış `plan:interval:price_id[:again_price_id]`. Örnek: `studio:month:pri_a1,studio:year:pri_a2:pri_a3`. Bir girdide 3'ten az parça varsa, plan seçilebilir veya ücretli değilse, interval month/year değilse ya da kimlikler `pri_` ile başlamıyorsa `std::runtime_error` fırlatır (sunucu başlangıcını durdurur). `configure` çağırır.
-
-#### `current_offers()` (önceden bildirildi, sonra tanımlanır)
-Aşağıya bakın.
-
-#### `trial_on(const std::string &plan)` -> bool
-Bu planın ücretsiz denemesi açık mı? Admin `site settings trials` içine `{plan: bool}` yazar. Plan yoksa veya değer bir boolean değilse varsayılan AÇIK'tır. Denemenin kendisi (süresi) Paddle fiyatında yaşar, burası yalnızca onu açıp kapatır.
+#### `price_of(plan, interval)` -> `optional<Price>` ve `intervals_json()`
+Bir planın şu an satıldığı fiyat, checkout için (`read_choice`), ve hangi planların hangi aralıklarla satıldığı, site ve panel için. İkisi de `prices::sold` üzerinden gider: durdurulmuş bir plan, hangi kodları olursa olsun, içinde yoktur.
 
 #### `offers_for(bool trial_used)` -> json
 Fiyatlar, bir izleyicinin görmesi gerektiği gibi: önbellekteki teklifler; denemesi kapalı bir plan için ya da `trial_used` iken (hesabın zaten bir aboneliği olmuşsa) `trial` null yapılır. `public_offers` (false) ve `state` çağırır.
@@ -185,7 +142,7 @@ Hesabın bu ortamda `ANSEKAI_RUNNING` durumlarında olan bütün abonelikleri. B
 Onların ilki, yoksa hiçbir şey. Hemen her yerde kullanılır.
 
 #### `subscription_json(const Subscription &)` -> json
-Panelin gördüğü biçim: `id, status, plan, interval, startedAt, periodStartsAt, periodEndsAt, cancelAt, paidPlan, paidUntil` (boş metin null olur; `paidPlan` yoksa `paidUntil` null olur).
+Panelin gördüğü biçim: `id, status, plan, planName, interval, cents, currency, startedAt, periodStartsAt, periodEndsAt, cancelAt, paidPlan, paidPlanName, paidUntil` (boş metin null olur; `paidPlan` yoksa `paidUntil` null olur). `cents` ve `currency` bu aboneliğin ödediğidir, planı bu arada başka bir fiyata satılıyor olabilir. Paddle söyleyene kadar null'dır, panel o zaman yanlış bir fiyat yerine hiç fiyat yazmaz. Adlar da gelir, çünkü plan artık sitede olmayabilir.
 
 #### `settle_account(database, user_id)` -> `optional<string>`
 Plan mantığının kalbi. Hesabın hangi plana sahip olması gerektiğine karar verir ve `users.plan` değerini günceller. Adımlar:
@@ -203,13 +160,15 @@ Bir plan değişikliği commit edildikten sonra: her `(user, plan)` için `games
 #### `checkout_proof(user_id, customer)` -> string
 Çalışan ortamın webhook secret'ı ile `checkout:<kullanıcı id>:<müşteri id>` üzerinde HMAC-SHA256 (`auth::hmac_sha256_hex`). Şunu söyler: bu Paddle müşterisini bu hesaba bu sunucu verdi. `checkout` onu yanıtlar, tarayıcı Paddle'ın custom data'sına koyar, `store_subscription` karşılaştırır.
 
-#### `left_subscription` (thread_local) ve `tell_left()`
-`store_subscription`, yeni bir aboneliği neden bıraktığını buraya yazar. Bir transaction içinde çalıştığı için admin bunu ancak sonra duyar: `tell_left` metni boşaltır ve "A subscription came that belongs to nobody" uyarısını gönderir. `take_answer` ve `webhook`, commit'lerinden sonra çağırır.
+#### `left_subscription`, `strange_price` (thread_local) ve `tell_left()`
+`store_subscription`, yeni bir aboneliği neden bıraktığını ve bilinen hangi aboneliğin hiçbir planda olmayan bir fiyatla çalıştığını buraya yazar. Bir transaction içinde çalıştığı için admin bunu ancak sonra duyar: `tell_left` metinleri boşaltır ve "A subscription came that belongs to nobody" ile "A subscription runs on a price no plan has" uyarılarını gönderir. `take_answer` ve `webhook`, commit'lerinden sonra çağırır.
 
 #### `store_subscription(database, subscription)` -> `optional<string>`
 Paddle'dan gelen bir abonelik nesnesini `billing_subscriptions` tablosuna kaydeder ve sahip hesabın kimliğini döndürür.
-- id, status, customer, `updated_at` değerlerini okur ve fiyatı `items[].price.id` üzerinden `price_by_id` ile bulur. Fiyatı bizimkilerden biri olmayan bir abonelik loglanır ve atlanır (hiçbir şey döndürmez).
-- Sahibi bulur. Zaten bilinen bir abonelik hesabında kalır. YENİ bir abonelik üç şey ister: müşterisi `billing_customers` içinde olmalı (bu sunucu onu bir hesap için oluşturmuş), `custom_data.proof` o hesap ve müşterinin `checkout_proof` değerine eşit olmalı (`same_text` ile sabit zamanda karşılaştırılır) ve fiyatı `still_sold` olmalı. Biri eksikse abonelik bırakılır: loglanır, nedeni admin için `left_subscription`'a yazılır ve kimse ondan plan almaz.
+- id, status, customer, `updated_at` değerlerini okur ve fiyatı `items[].price.id` üzerinden `prices::price_with` ile, satılanlar ve daha önce satılmış olanlar arasında bulur.
+- Hiçbir planda olmayan bir fiyat: bununla gelen YENİ bir abonelik bırakılır ve çalıştığı sürece admin bunu duyar. BİLİNEN bir abonelik planını ve aralığını korur, olaydaki diğer her şey alınır, bitişi de. Admin bunu her fiyat için bir kez duyar.
+- `price_id`, `price_cents` ve `currency` her olayla, Paddle'ın söylediği gibi yazılır. Tutarı olmayan bir olay, fiyatla birlikte tutulan tutarı alır.
+- Sahibi bulur. Zaten bilinen bir abonelik hesabında kalır. YENİ bir abonelik üç şey ister: müşterisi `billing_customers` içinde olmalı (bu sunucu onu bir hesap için oluşturmuş), `custom_data.proof` o hesap ve müşterinin `checkout_proof` değerine eşit olmalı (`same_text` ile sabit zamanda karşılaştırılır) ve fiyatı `prices::still_sold` olmalı. Biri eksikse abonelik bırakılır: loglanır, nedeni admin için `left_subscription`'a yazılır ve kimse ondan plan almaz.
 - `cancel_at` yalnızca `scheduled_change.action == "cancel"` iken ayarlanır.
 - Insert bir UPSERT'tür ve `WHERE billing_subscriptions.updated_at <= EXCLUDED.updated_at` koşulu vardır: ESKİ bir kopya yeni olanın üzerine asla yazmaz (webhook'lar sırasız gelebilir). Bu durumda hiçbir şey dönmez (RETURNING boş) ve fonksiyon hiçbir şey döndürmez.
 - `was_past_due` hatırlanır: yeni durum `past_due` ise ya da abonelik past due olduktan sonra iyi durumlardan çıkıyorsa true.
@@ -227,13 +186,13 @@ Daha sonra tanımlanır.
 `rules_for` sonucunu JSON olarak yalnızca farklıysa `users.spend_rules` içine yazar (`spend_rules <> $2::jsonb`) ve o zaman `account_revision` değerini artırır. Neden karşılaştırılır: gereksiz itme olmasın. Hesabı çağıran tutar (`rewrite_rules`).
 
 #### `look_at_trial` (önceden bildirildi)
-`look_at_trial`, denemesinde gelen bir aboneliği billing thread'inin listesine koyar, hiçbir istek bunun için Paddle'ı beklemez. Aşağıda tanımlanır.
+`look_at_trial(subscription)`, denemesinde gelen bir aboneliği billing thread'inin listesine koyar (`trials_seen`), hiçbir istek bunun için Paddle'ı beklemez. Aşağıda tanımlanır.
 
 #### `take_answer(database, subscription)`
 Paddle'ın YANITLADIĞI (webhook olmayan) bir abonelik JSON'unu kullanır: tek bir transaction içinde `store_subscription` ve `settle_account`; commit'ten sonra `tell_left`, `refresh_rules`, `announce` ve `look_at_trial`. Çağıranlar: `cancel`, `cancel_plan`, `end_second_trial`, `end_second_trials`, `check_overdue`.
 
 #### `end_second_trial(database, subscription)`
-Deneme yalnızca bir hesabın İLK aboneliği içindir (ve yalnızca admin o planın denemesini açtıysa). Bir abonelik `trialing` ise ama hesabın başka bir aboneliği ondan önce başlamışsa (ya da planın denemesi kapalıysa), Paddle'a `POST /subscriptions/{id}/activate` denir; bu denemeyi bitirir ve hemen tahsilat yapar. İlk abonelik, yanına ne gelirse gelsin denemesini korur; iptali olan bir abonelik kendiliğinden biter ve ondan bunun için hiç tahsilat yapılmaz. 2xx ve deneme olmayan bir durum gelirse yanıt `take_answer` ile saklanır. Aksi halde `GET /subscriptions/{id}` sorar; abonelik artık denemede değilse başka bir olay daha hızlı davranmıştır ve yapılacak bir şey kalmaz. Hâlâ denemedeyse ve Paddle'ın kodu `subscription_payment_declined` ise, abonelik hemen iptal edilir (`POST /subscriptions/{id}/cancel`, `effective_from: immediately`) ve yanıt saklanır: ödeyemeyen bir kart ikinci bir deneme almaz. Başka her hayır alıcının suçu değildir: admin uyarılır (`alerts::tell`) ve `end_second_trials` yeniden dener. Onu yalnızca billing thread'i, `look_at_trial`'ın topladıkları için çağırır.
+Deneme yalnızca bir hesabın İLK aboneliği içindir (ve yalnızca admin o planın denemesini açtıysa). Bir abonelik `trialing` ise ama hesabın başka bir aboneliği ondan önce başlamışsa (ya da planın denemesi kapalıyken başlamışsa: satırındaki `trial_refused`, ilk kaydedildiğinde bir kez belirlenir), Paddle'a `POST /subscriptions/{id}/activate` denir; bu denemeyi bitirir ve hemen tahsilat yapar. İlk abonelik, yanına ne gelirse gelsin, admin bu arada planın denemesini kapatsa da denemesini korur; iptali olan bir abonelik kendiliğinden biter ve ondan bunun için hiç tahsilat yapılmaz. 2xx ve deneme olmayan bir durum gelirse yanıt `take_answer` ile saklanır. Aksi halde `GET /subscriptions/{id}` sorar; abonelik artık denemede değilse başka bir olay daha hızlı davranmıştır ve yapılacak bir şey kalmaz. Hâlâ denemedeyse ve Paddle'ın kodu `subscription_payment_declined` ise, abonelik hemen iptal edilir (`POST /subscriptions/{id}/cancel`, `effective_from: immediately`) ve yanıt saklanır: ödeyemeyen bir kart ikinci bir deneme almaz. Başka her hayır alıcının suçu değildir: admin uyarılır (`alerts::tell`), hesabın daha önce bir aboneliği varsa `end_second_trials` yeniden dener. Onu yalnızca billing thread'i, `look_at_trial`'ın topladıkları için çağırır.
 
 #### `percent_encode(std::string_view)` -> string
 URL yüzde-kodlaması (harfleri, rakamları ve `- _ . ~` karakterlerini korur). Müşteri aramasında e-posta için kullanılır.
@@ -244,12 +203,6 @@ Bir hesabın Paddle müşteri kimliğini alır, ilk seferde bir tane oluşturur.
 #### `may_call(user_id, what, per_hour)` -> bool
 Bir hesabın Paddle'a ulaşan çağrılarını, bellekteki tek bir `limits::Limiter` ile, türüne göre (`topup`, `checkout`, `portal`, `retry`) bir saat üzerinden sayar. Sayıya ulaşılınca false döner. Paddle'ın çağrı sınırı bütün sunucu için tektir ve haftalık tahsilatlar da ona muhtaçtır. Paddle'a sorulmadan önce sayar; böylece aynı anda gelen çok sayıda istek hep birlikte geçemez.
 
-#### `struct PaddlePlace`, `paddle_busy()`
-Paddle'ı çağıran bir istek, herkese hizmet eden bir thread'i tutar; Paddle takılırsa 20 saniyeye kadar. Aynı anda `kPaddlePlaces` (3) tanesi bekler: müşterisi olmayan bir hesabın checkout'u, cancel, resume, portal, retry ve top-up. Sonraki, hesabın hiçbir sayacı artmadan hemen `Retry-After` ile 503 `paddle_busy` alır.
-
-#### `paddle_failed(const paddle::Answer &)` -> Response
-`{"error":"paddle_error","message": paddle::problem(answer)}` ile HTTP 502.
-
 #### `struct Choice`
 Kontrol edilmiş bir satın alma isteği: `User` ve seçilen `Price`.
 
@@ -257,16 +210,19 @@ Kontrol edilmiş bir satın alma isteği: `User` ve seçilen `Price`.
 Bir checkout isteğini doğrular. Kontrol ve yanıt sırası: ödemeler kapalı -> 404 `payments_off`; gövde JSON nesnesi değil veya content type yanlış -> 400 `invalid_request`; giriş yapılmamış -> 401 `not_signed_in`; plan/interval satılmıyor -> 400 `invalid_plan`; şartlar kutusu işaretlenmemiş (`site::accepted_terms`) -> 400 `terms_required`. Ya `Choice` ya da hata `Response` verir. Çağıran: `checkout`.
 
 #### `current_offers()` -> json
-Paddle'ın fiyat listesi, en son okunduğu haliyle; kullanılan ortam için hiç yoksa null. Paddle'ı kendisi hiç çağırmaz. Liste `kOffersFor` süresinden eskiyse `keep_offers`'ı uyandırır ve o sırada eskisini verir. Hiç liste yoksa ilk `kOffersWaiting` istek en çok `kOffersWait` kadar bekler, diğerleri hemen null alır ve site kendi fiyatlarını gösterir. Her teklif: `{cents, currency, trial: null | {interval, frequency}}`. Çağıranlar: `offers_for`, `admin_revenue`, `trials_json`.
+Paddle'ın fiyat listesi, en son okunduğu haliyle. Paddle'ı kendisi hiç çağırmaz. Liste `kOffersFor` süresinden eskiyse `keep_offers`'ı uyandırır ve o sırada eskisini verir. İlk bakıştan önce, bir değişiklikten hemen sonra ve başlangıçtan beri Paddle yokken, veritabanında fiyatlarla birlikte tutulandır, yani kimse beklemez. Yalnızca orada bir tutar eksikse, örneğin bir env dosyası yeni alındığında, ilk `kOffersWaiting` istek en çok `kOffersWait` kadar bekler. Hiçbir şey bilinmiyorsa null'dır, site o zaman kendi fiyatlarını gösterir. Her teklif: `{cents, currency, trial: null | {interval, frequency}}`. Çağıran: `offers_for`.
 
-#### `read_offers(environment, sold)` -> `optional<json>`
-Satılan her fiyatı Paddle'a sorar (`GET /prices/{id}`). Biri gelmezse hiçbir şey döndürmez. Boş tutar 0 sayılır.
+#### `read_prices(environment, sold)` -> `optional<vector<Listed>>`
+Satılan her fiyatı Paddle'a sorar (`GET /prices/{id}`). Biri gelmezse hiçbir şey döndürmez. Okunamayan bir tutar 0'dır.
+
+#### `learn_the_rest(asked)`
+Env dosyasından gelen fiyatların tutarı yoktu. Satılanlar kendininkini `keep_offers`'tan alır, bu fonksiyon diğer hepsini bir kez sorar: diğer ortam, durdurulmuş planlar ve birinin hâlâ ödediği eski fiyatlar. Paddle'ın bilmediği bir kod tutarsız kalır.
 
 #### `keep_offers(std::stop_token)`
-`run` içinde kendi thread'i: biri fiyat isteyene kadar bekler, onları kilit tutmadan okur ve saklar. Başarısızlıktan sonra eskiler kalır ve `kOffersAgain` süresince yeniden denenmez. O okurken admin başka fiyatlar seçtiyse ya da ortam değiştiyse (`offers_changed`) okunan atılır ve yeniden okunur. Takılan bir Paddle yalnızca bu thread'i tutar.
+`run` içinde kendi thread'i: fiyatları başlangıçta bir kez, sonra da biri istediğinde ve eskidiklerinde, kilit tutmadan okur. Okuduğu önbelleğe ve yeniyse veritabanında fiyatların yanına gider (`prices::learn`). Başarısızlıktan sonra eskiler kalır ve `kOffersAgain` süresince yeniden denenmez. O okurken bir plan ya da fiyat değiştiyse veya ortam taşındıysa (`offers_changed`) okunan atılır ve yeniden okunur. Takılan bir Paddle yalnızca bu thread'i tutar.
 
 #### `public_offers(const Request &)` -> Response
-Açılış sayfası için `GET /api/billing/offers` rotası. Hesap gerekmez. Ödemeler kapalıyken `{enabled:false}`, aksi halde `{enabled:true, intervals, offers}` yanıtlar; burada `intervals` planı interval listesine eşler.
+Açılış sayfası için `GET /api/billing/offers` rotası. Hesap gerekmez. Ödemeler kapalıyken ya da satılan hiçbir planın fiyatı yokken `{enabled:false}`, aksi halde `{enabled:true, intervals, offers}` yanıtlar; burada `intervals` planı interval listesine eşler.
 
 #### `struct Unpaid`
 Bir hesabın planının üstünde kullanıp ödemediği: `cents` (tamamı), `taken_back` (banka üzerinden geri dönen kısmı, onu bir kart yeniden ödeyemez), `asking` (Paddle tahsilatlardan birine henüz yanıt vermedi, ödenmiş olabilir).
@@ -475,7 +431,7 @@ En az 10 dakikadır `unsure` olan tahsilatlar için: aboneliğin transaction'lar
 Haftalık aşım tahsilatı. Haftası gelmiş active/past_due abonelikleri bulur (`overage_weeks.next_at` null, geçmiş ya da iptalden önceki son gün). Her biri için: iptalden önceki son bakışta önce `refresh_rules`, böylece son tahsilattan sonra planın üstünde bir şey kullanılmaz. İlk görüş değilse (`next_at` null ilk kez demektir: yalnızca zamanlar), `end` nedeniyle (iptalden önceki son bakış) ya da `week` nedeniyle `add_charge`, sonra `send_charge`. Bir sonraki zamanı yazar (`now + settings.week`); iptalden önceki son bakıştan sonra, iki kez tahsilat yapılmasın diye bir sonraki zamanı iptalin ötesine taşır. Sonra `settle_unsure` ve ardından, `attempts` saat bekledikten sonra, attempts değeri maksimumun altında olan `waiting`/`failed` tahsilatları yeniden dener. Paddle son bir dakikada hiç cevap vermediyse (`paddle::silent`) ya da ödemeler bu arada kapatıldıysa tur erken biter: sonraki devam eder ve bir değişim yüzlerce çağrının arkasında beklemez.
 
 #### `check_overdue(database)`
-Kaybolan webhook'lar için bir güvenlik ağı. Dönemi bir günden uzun süre önce bitmiş ya da iptali bir saat önce geçmiş ve son 6 saatte kontrol edilmemiş çalışan abonelikler için (çalıştırma başına en fazla 100): `GET /subscriptions/{id}`, `checked_at` ayarla ve `take_answer` yap.
+Kaybolan webhook'lar için bir güvenlik ağı. Dönemi bir günden uzun süre önce bitmiş ya da iptali bir saat önce geçmiş ve son 6 saatte kontrol edilmemiş çalışan abonelikler için (çalıştırma başına en fazla 100), ayrıca 1.25.0 öncesinden kalan ve `price_id`'si olmayan, bir kez sorulanlar için: `GET /subscriptions/{id}`, `checked_at` ayarla ve `take_answer` yap. `price_id`'si olmayan ve denemesinde olan bir abonelik sorulmaz, fiyatı denemeyi bitiren olay getirir. Paddle cevap vermezse tur biter (`paddle::silent`): onu bekleyen bir çağrı bu thread'in geri kalan her işini bekletir, biri yeter. Böyle bir çağrı `checked_at` ayarlamaz, sonraki tur yeniden sorar.
 
 #### `end_second_trials(database)`
 Hâlâ `trialing` olan, iptali olmayan ve hesabının başka bir aboneliğinden sonra başlamış abonelikler (çalıştırma başına en fazla 100): `GET /subscriptions/{id}` ve `take_answer`; denemeyi sonraki tur bitirir. Olay geldiğinde Paddle'ın ya da bu sunucunun ulaşılamaz olduğu zamanlar içindir.
@@ -492,16 +448,13 @@ Billing döngüsünün bir geçişi: (1) `paid_until` süresi geçen hesaplar `p
 #### Admin bölümü (ikinci anonim namespace)
 
 #### `admin_revenue(const Request &)` -> Response
-`GET /api/admin/revenue` rotası, yalnızca admin (rotayı gizlemek için aksi halde 404). Çalışan ortam için şunları verir: `billing_transactions` içinden tür ve para birimine göre `total` ve `month` toplamları (count, gross, fee, earnings, refunded), `since` (ilk transaction zamanı), `expected` (ay bitmeden güncel Paddle fiyatından yenilenecek active aboneliklerin `renewalsCents` değeri, hâlâ tahsil edilmemiş `usageCents`) ve `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`, `giftCents`): henüz bizim çekemeyeceğimiz, tutulan para. İçinde yalnızca ödenmiş olan sayılır. Her hesapta tutulan, bakiyedir ama top-up'larından kalandan asla fazla değildir, yani bir hediyeden kalan içinde yoktur. Harcanan, eklenenden geri giden ve tutulan çıkınca kalandır. `giftCents` ise verilen hediyelerdir, diğerlerinin yanında durur. `sums` lambda'sı gruplanmış sorguyu ve `refunded` SQL ifadesini oluşturur.
-
-#### `trials_json()` -> json
-Satılan her plan için: `{on, trial}`; burada `trial`, Paddle fiyatının sahip olduğu denemedir. Denemesi olan ilk fiyatı gösterir.
+`GET /api/admin/revenue` rotası, yalnızca admin (rotayı gizlemek için aksi halde 404). Çalışan ortam için şunları verir: `billing_transactions` içinden tür ve para birimine göre `total` ve `month` toplamları (count, gross, fee, earnings, refunded), `since` (ilk transaction zamanı), `expected` (ay bitmeden yenilenecek active aboneliklerin, her biri çalıştığı fiyattan, `renewalsCents` değeri, hâlâ tahsil edilmemiş `usageCents`) ve `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`, `giftCents`): henüz bizim çekemeyeceğimiz, tutulan para. İçinde yalnızca ödenmiş olan sayılır. Her hesapta tutulan, bakiyedir ama top-up'larından kalandan asla fazla değildir, yani bir hediyeden kalan içinde yoktur. Harcanan, eklenenden geri giden ve tutulan çıkınca kalandır. `giftCents` ise verilen hediyelerdir, diğerlerinin yanında durur. `sums` lambda'sı gruplanmış sorguyu ve `refunded` SQL ifadesini oluşturur.
 
 #### `admin_payments(const Request &)` -> Response
-`GET /api/admin/payments` rotası, yalnızca admin. `environment`, `enabled`, `note`, `requests` (plan isteği formu açık mı), `trials`, `sandbox`/`production` (yapılandırılmışlar mı), `adminEmail` (adminin e-postası var mı). Ayrıca bütün admin değişikliklerinin döndürdüğü yanıt da budur.
+`GET /api/admin/payments` rotası, yalnızca admin. `environment`, `enabled`, `note`, `requests` (plan isteği formu açık mı), `sandbox`/`production` (bir şey satıyor mu, `prices::sells`), `adminEmail` (adminin e-postası var mı). Bu rotadaki değişikliklerin döndürdüğü yanıt da budur. Fiyatlar ve denemeler Planlar sayfasındadır.
 
 #### `turn_payments(request, admin, wanted)`
-Ödemeleri açar/kapatır. Bir boolean (400 `invalid_enabled`), bir admin e-postası (409 `admin_email_required`) gerekir ve açarken ortamın yapılandırılmış olması gerekir (409 `payments_not_configured`). Değer değişmediyse yalnızca yanıtlar. Aksi halde `site_settings.payments_enabled` günceller, `site::load`, `counted::follow` (şimdiye kadarki kullanım ücretsizdir), `let_everyone_go`, admine mail atar (zaman ve IP ile `kPaymentsChanged`), loglar. Neden mail: sessiz bir geçiş parayı almanın en sessiz yoludur.
+Ödemeleri açar/kapatır. Bir boolean (400 `invalid_enabled`), bir admin e-postası (409 `admin_email_required`) gerekir ve açarken ortamın bir şey satıyor olması gerekir (`prices::sells`, yoksa 409 `payments_not_configured`). Değer değişmediyse yalnızca yanıtlar. Aksi halde `site_settings.payments_enabled` günceller, `site::load`, `counted::follow` (şimdiye kadarki kullanım ücretsizdir), `let_everyone_go`, loglar. Admin bunu mail ile duyar: ikinci adım açıkken admin tarafının kapısından, değilse buradan (zaman ve IP ile `kPaymentsChanged`).
 
 #### `set_payments_note(request, wanted)`
 Ödemeler kapalıyken checkout'un gösterdiği metni ayarlar. `kPaymentsNoteMax` uzunluğuna kadar bir metin (400 `invalid_note`). Hiçbir şey satmadığı için admin e-postası gerekmez.
@@ -509,31 +462,19 @@ Satılan her plan için: `{on, trial}`; burada `trial`, Paddle fiyatının sahip
 #### `open_plan_requests(request, wanted)`
 Plan isteği formunu açar/kapatır (boolean, 400 `invalid_requests`). Ödemeler açıkken de kapalıyken de çalışır.
 
-#### `set_trials(request, wanted)`
-Admin `{"studio": false}` tarzı deneme anahtarlarını ayarlar. Her plan seçilebilir ve ücretli olmalı, her değer bir boolean olmalı, aksi halde 400 `invalid_trials`. `site_settings.trials` içine kaydedilir. Denemesi kapalı bir planda başlayan abonelikten hemen tahsilat yapılır (bkz. `end_second_trial`).
-
-#### `price_places()` -> `vector<pair<plan, interval>>`
-Adminin doldurabileceği bütün yerler: studio ve live, month ve year.
-
-#### `price_offer(const json &price)` -> json
-Bir Paddle fiyatını `{id, name, cents, currency, interval, frequency, trial}` biçiminde okur. Rakam olmayan ya da çok uzun tutarlar 0 verir.
-
-#### `admin_prices(const Request &)` -> Response
-`GET /api/admin/payments/prices?environment=sandbox|production` rotası. Her yer için şu an neyin satıldığını (`id`, `again`), `fromEnv` değerini (fiyatlar env dosyasından geliyorsa true) ve ortamın anahtarları varsa `available` değerini gösterir: her 1 ayda veya 1 yılda faturalanan aktif yinelenen Paddle fiyatları. Anahtarlar yoksa `keys:false` yanıtlar. Kötü bir `environment` sorgusu 400 `invalid_environment` verir. Paddle başarısızlığı 502 verir.
-
-#### `set_prices(request, admin, body)`
-Gövde `{environment, sell: [{plan, interval, id, again}] | null}`. Null, env dosyası fiyatlarına geri döner. Dizi olmayan ya da boş bir `sell` 400 `invalid_prices` verir; kötü bir ortam 400 `invalid_environment`; eksik admin e-postası 409 `admin_email_required`; anahtarsız bir ortam 409 `payments_not_configured`. Admin e-postası ve anahtarları olan yapılandırılmış bir ortam gerekir. Doğrulama: yerler geçerli olmalı ve tekrar etmemeli; kimlikler `pri_` ile başlamalı; `again`, `id`'den farklı olmalı. Her fiyat Paddle'da canlı kontrol edilir: aktif, aynı interval, frequency 1 (400 `price_not_sold`); `again` fiyatının denemesi olmamalı ve aynı tutar ve para birimine sahip olmalı (400 `price_not_same`). Daha önce satılan ve şimdi satılmayan fiyatlar `replacedAt` içindeki zamanla `old` olur (tekrarsız, en yeni yer önce); böylece mevcut abonelikler planlarını korur ve o anda açık olan bir checkout yine düzgün biter (`still_sold`). `site_settings.prices` içine kaydeder, yeniden yükler, teklif önbelleğini temizler (`offers_environment.clear()`), admine mail atar, loglar.
-
 #### `switch_payments(const Request &)` -> Response
-`POST /api/admin/payments` rotası. Tek rota, JSON gövdesindeki bir anahtarla seçilen birçok iş: `enabled` -> `turn_payments`; `note` -> `set_payments_note`; `requests` -> `open_plan_requests`; `trials` -> `set_trials`; `sell` -> `set_prices`; hiçbiri değilse `environment`, sandbox ile production arasında geçiş yapar. Bir geçiş için admin e-postası ve yapılandırılmış bir hedef gerekir ve zaten o çalışıyorsa hiçbir şey yapmaz. `site_settings.paddle_environment` yazar, yeniden yükler, `counted::follow` ve `let_everyone_go` çalıştırır, hiç aboneliği olmuş her hesabı yeniden yerleştirir (planlar artık yeni ortamı izler), `announce`, admine mail atar ve loglar. Admin olmayanlar 404 alır.
+`POST /api/admin/payments` rotası. Tek rota, JSON gövdesindeki bir anahtarla seçilen birçok iş: `enabled` -> `turn_payments`; `note` -> `set_payments_note`; `requests` -> `open_plan_requests`; hiçbiri değilse `environment`, sandbox ile production arasında geçiş yapar. `sell` ya da `trials` içeren bir gövde, 1.25.0 öncesinden kalan bir sayfanın gönderdiği gibi, 400 `invalid_request` alır: o da bir ortam adı söyler ve ödemeleri oraya taşımamalıdır. Bir geçiş için admin e-postası ve bir şey satan bir hedef gerekir ve zaten o çalışıyorsa hiçbir şey yapmaz. `site_settings.paddle_environment` yazar, yeniden yükler, `counted::follow` ve `let_everyone_go` çalıştırır, hiç aboneliği olmuş her hesabı yeniden yerleştirir (planlar artık yeni ortamı izler), `announce` ve loglar. Admin bunu `turn_payments`'taki gibi duyar. Admin olmayanlar 404 alır.
 
 #### Genel fonksiyonlar
 
 #### `ansekai::billing::configure(const core::Config &)`
-`main.cpp` tarafından bir kez çağrılır. `paddle::configure` çağırır. Her ortam için bir `Account` oluşturur: webhook secret'ı kırpar ve bir boşluk, `#` ya da tırnak içeriyorsa uyarır (env dosyasında yanlışlıkla bir yorum); fiyatları `parse_prices` ile ayrıştırır (kötü bir env satırında exception fırlatır, yani sunucu başlamaz); `keys`, API anahtarı ve secret'ın ikisinin de var olmasıdır. Üç zamanlama ayarını kopyalar. Sonra eski satırları taşır: `environment` değeri boş olan müşteriler ve abonelikler env dosyasının ortamını alır. Yan etki: iki UPDATE.
+`main.cpp` tarafından bir kez çağrılır. `paddle::configure` çağırır. Her ortam için bir `Account` oluşturur: webhook secret'ı kırpar ve bir boşluk, `#` ya da tırnak içeriyorsa uyarır (env dosyasında yanlışlıkla bir yorum). Üç zamanlama ayarını kopyalar. Sonra eski satırları taşır: `environment` değeri boş olan müşteriler ve abonelikler env dosyasının ortamını alır. En son `prices::take_over`, env dosyasındaki fiyat listesini her ortam için bir kez veritabanına alır. Yan etki: iki UPDATE, fiyatlar için en çok iki tane daha.
 
 #### `ansekai::billing::enabled()` -> bool
-Çalışan ortam yapılandırılmışsa VE admin ödemeleri açtıysa true. Çok kullanılır, bu dosyanın dokümantasyon kapsamı dışında da.
+Çalışan ortamın ödemeleri çalışıyorsa (`prices::runs`: anahtarları orada ve bir şey satıyor ya da satmış) VE admin ödemeleri açtıysa true. Bir şeyin satın alınabileceğini söylemez, onu `prices::sells` söyler: aboneliği olan biri, artık hiçbir şey satılmıyorken de duyulur, iptal edebilir ve kullanımını öder. Çok kullanılır, bu dosyanın dokümantasyon kapsamı dışında da.
+
+#### `ansekai::billing::sale_changed()`
+Satılan bir plan ya da fiyat değişti: önbellekteki teklifler unutulur ve yeniden okunur, o zamana kadar site fiyatlarla birlikte tutulanı gösterir. Çağıran: `plan_routes.cpp`.
 
 #### `ansekai::billing::refresh_limits(database, user_id)`
 `refresh_rules` gibi ama home'lara itme yok: kuralları yalnızca değiştiyse yazar. Home'lara haber vermek çağıranın işidir. `end_gifts`, `give_plan`, `cancel_plan` ve `games/routes.cpp` tarafından çağrılır.
@@ -568,11 +509,12 @@ Bütün rotaları kaydeder, hepsi `RouteMode::Blocking` (veritabanında ya da Pa
 | GET | `/api/billing/spend` | `spend` |
 | POST | `/api/billing/paddle` | `webhook` |
 | GET | `/api/admin/payments` | `admin_payments` |
-| GET | `/api/admin/payments/prices` | `admin_prices` |
 | GET | `/api/admin/revenue` | `admin_revenue` |
 | POST | `/api/billing/limit` | `set_account_limit` |
 | POST | `/api/billing/game-limit` | `set_game_limit` |
 | POST | `/api/admin/payments` | `switch_payments` |
+
+`/api/admin/plans` altındaki rotalar `add_plan_routes`'tan gelir, bkz. [bölüm 3](part-3.md#backendsrcbillingplan_routescpp--admin-tarafının-planlar-sayfası).
 
 #### `ansekai::billing::run(std::stop_token)`
 Billing thread'i (`main.cpp` içinde bir `std::jthread` olarak başlatılır). Durdurmayla ve `wake_billing` ile uyanan bir condition variable ile `kRunEvery` (5 sn) uyur. Her tur `run_round`'dur. Her tikte, yalnızca main üzerinde (`site::settings()->role == "main"`): `counted::follow`, `tell_homes`, `counted::measure_all`, ve o öyle söylerse ya da ay son seferkinden farklıysa (`synced`, başlangıçta boş) `refresh_everyone`; sonra `end_gifts`; sonra ödemeler etkinse `run_once`. Node'lar hepsini atlar. Her parça kendi try/catch içindedir, hata loglanır ve döngü devam eder. `keep_offers` thread'ini de o başlatır.
@@ -589,9 +531,8 @@ Billing thread'i (`main.cpp` içinde bir `std::jthread` olarak başlatılır). D
 | `kMaxChargeAttempts` | 6 | Başarısız bir aşım tahsilatı için deneme sayısı |
 | `kPausesAfter` | 2 | Plan üstü kullanım, ödenene kadar durmadan önce bir tahsilatın kaç kez reddedildiği |
 | `kCallsPerHour` | 20 | Hesap başına saatlik checkout ve ayrıca müşteri sayfası sayısı |
-| `kPaddlePlaces` | 3 | Aynı anda Paddle'ı bekleyen istekler |
 | `kRetriesPerHour` | 3 | Reddedilen tahsilatların hesap başına saatlik yeniden deneme sayısı |
-| `kOldPriceFor` | 24 sa | Değiştirilmiş bir fiyatın ne kadar süre daha abonelik başlatabildiği |
+| `plan_store::kCheckoutFor` | 24 sa | Değiştirilmiş bir fiyatın ya da durdurulmuş bir planın fiyatının ne kadar süre daha abonelik başlatabildiği |
 | `kPaymentsNoteMax` | 500 | "Ödemeler kapalı" notunun en büyük uzunluğu |
 | `kOffersFor` | 10 dk | Paddle fiyatlarının önbellek süresi (Paddle başarısızlığından sonra 1 dk) |
 | `kRunEvery` | 5 sn | Billing thread'inin tiki |
@@ -608,7 +549,7 @@ Billing thread'i (`main.cpp` içinde bir `std::jthread` olarak başlatılır). D
 | Unsure tahsilat bekleme | 10 dk | `settle_unsure` bakmadan önce |
 | Gecikme kontrolü | dönem 1 gün önce bitti / iptal 1 saat önce geçti, yeniden kontrol 6 sa, çalıştırma başına 100 | `check_overdue` |
 | `spend_samples` | saatte bir, 40 gün tutulur | Eğri grafiği verisi |
-| Env `ANSEKAI_PADDLE_PRICES` | `plan:interval:price_id[:again_id],...` | Admin seçmeden önceki fiyatlar (`parse_prices`) |
+| Env `ANSEKAI_PADDLE_PRICES` | `plan:interval:price_id[:again_id],...` | Bir kez veritabanına alınır, 1.25.0 öncesi sürümlerden (`prices::take_over`) |
 | Hediye üst sınırı | `kMaxGiftMonths` = 120 (billing.hpp) | On yıl |
 
 ## Isıran şeyler
@@ -624,8 +565,9 @@ Billing thread'i (`main.cpp` içinde bir `std::jthread` olarak başlatılır). D
 - **Custom data tek başına hiçbir şeyi kanıtlamaz.** Paddle'ın taşıdığını tarayıcı yazar. Yeni bir abonelik `checkout_proof` ile yerleştirilir; bu yüzden panelin açtığı her checkout'ta `proof` bulunsun. Yeni bir webhook secret'ı, o anda açık olan checkout'ların proof'unu geçersiz kılar.
 - **Tahsilatı tutara göre eşleştirme.** `take_transaction`, bir Paddle transaction'ını bir tahsilatla abonelik ve subtotal'a göre, en eskiden başlayarak eşleştirir. Aynı anda iki eşit tahsilat sırayla eşleşir.
 - **`balance:` transaction id'leri** bakiyeden ödenen tahsilatları işaretler. `state` onları `fromBalance` için `transaction_id LIKE 'balance:%'` ile bulur. Bu öneki başka bir şey için kullanmayın.
-- **Paddle, `offers_mutex` tutulurken hiç çağrılmaz.** Fiyatları yalnızca `keep_offers` okur. `set_prices`, `offers_environment` ve `offers_tried` değerlerini boşaltır ve `offers_changed` değerini artırır; böylece önceden başlamış bir okuma saklanmaz.
-- **Fiyatlar iki yerde.** Env dosyası (`env_prices`) ve admin seçimi (`site_settings.prices`). `sell` listesi boş değilse admin değeri kazanır. Değiştirilen fiyatlar `old` içinde kalır, böylece mevcut abonelikler hâlâ çözülür (`price_by_id`); onları kaldırmak `store_subscription`'ın o abonelikleri atlamasına yol açar.
+- **Paddle, `offers_mutex` tutulurken hiç çağrılmaz.** Site için fiyatları yalnızca `keep_offers` okur. `sale_changed`, `offers_environment` ve `offers_tried` değerlerini boşaltır ve `offers_changed` değerini artırır; böylece önceden başlamış bir okuma saklanmaz.
+- **Eski bir fiyat defterden asla çıkarılmaz.** Bir abonelik yalnızca fiyatıyla bilinir. `old` girdileri kalır, böylece mevcut abonelikler hâlâ çözülür (`prices::price_with`) ve kimse onların fiyatını başka bir plana veremez (`prices::owner_of`).
+- **`runs` ve `sells` iki ayrı sorudur.** Ödeyenin birincisine ihtiyacı vardır (webhook, iptal, kart sayfası, tahsilatlar), satın almak isteyenin ikincisine (checkout, teklifler, ödemeleri açmak, taşımak). İkisi için tek soru olsaydı, son fiyatı almak herkesin yenilemelerini ve iptallerini durdururdu.
 - **Admin rotaları admin olmayanlara 404 döndürür**, bilerek (yolu gizlemek için).
 - **Kurallar varsayılan olarak "hiçbir şeye izin verme"dir.** `active` olmayan bir abonelikle, ödenmemiş bir şey varken (`unpaid_of`) ya da iptalden önceki son günde ücretli bir planın kuralları hesap ve oyun limitlerini 0 yapar. Hiç abonelik yoksa, eski bir tahsilat ödenmemiş olsa da, bakiyede ne varsa ona izin verirler.
 - **Limiti düşürmek borcu azaltmaz.** `overage_floors`, düşürmeden önce kullanılanı tutar. Bir hesabın `overage_limit_cents` değerini düşüren yeni bir kod önce `keep_used` çağırmalıdır.
@@ -640,7 +582,7 @@ Billing thread'i (`main.cpp` içinde bir `std::jthread` olarak başlatılır). D
 ## Nasıl değiştirilir
 
 1. **Yeni bir webhook olay türü eklemek.** `webhook` içinde `subscription.`, `transaction.completed`, `adjustment.` yanına, anonim namespace içindeki yeni bir `take_xxx(database, event["data"])` fonksiyonunu çağıran bir dal ekleyin (`webhook`'un üstüne yazın). Aynı Transaction içinde ve idempotent tutun (`ON CONFLICT` kullanın). Kayıp olaylar yeniden oynatılabilsin diye aynı türü `replay_failed` içindeki `wanted` listesine ekleyin. Olay commit'ten sonra bir takip işi gerektiriyorsa, `transaction.commit()` bloğundan sonra ekleyin.
-2. **Yeni bir ücretli plan ya da interval eklemek.** Planların kendisi `ansekai::auth` içinde yaşar (plans.hpp). Burada: planı `price_places` içindeki döngüye ve `set_trials`/`parse_prices` içindeki `choosable_plan` ve `rank` ile kontrol edilen listeye ekleyin; `settle_account` ve `rules_for` zaten `rank` ve `find_plan` üzerinden çalışır. Sonra fiyatları env'de (`ANSEKAI_PADDLE_PRICES`) veya admin panelinde ayarlayın.
+2. **Yeni bir ücretli plan ya da interval eklemek.** Admin planları Planlar sayfasında yapar ve fiyatlarını orada yazar, burada hiçbirinin adı geçmez: `settle_account` ve `rules_for`, `rank` ve `find_plan` üzerinden çalışır. Yeni bir aralık `plan_routes.cpp` içindeki `kIntervals`'a ve `prices::read_list` kontrolüne, sonra panele eklenir.
 3. **Bir limiti değiştirmek (top-up aralığı, deneme sayısı, alt sınırlar).** Dosyanın başındaki sabitleri düzenleyin (`kMinTopup`, `kMaxTopup`, `kTopupsPerHour`, `kCallsPerHour`, `kRetriesPerHour`, `kMaxChargeAttempts`, `kPausesAfter`, `kMinimumCents`, `kMaxLimitCents`). Durdurma eşikleri için `set_stops` içindeki sayıları değiştirin. Panel bu sayıları gösteriyorsa, `balance_json` `minCents`/`maxCents` verir, yani panel onu takip eder. Haftalık dönem ve geçişler için `billing_week_seconds`, `billing_usage_seconds`, `billing_check_seconds` config değerlerini kullanın (`configure` içinde okunur).
 4. **Yeni bir admin ödeme ayarı eklemek.** YENİ bir migration'a sütun ekleyin (eskisini asla düzenlemeyin), `open_plan_requests` gibi doğrulayan, `UPDATE site_settings` yapan, `site::load` çağıran ve `admin_payments` döndüren bir işleyici ekleyin; `switch_payments` içinde `environment` yedeğinden önce bir anahtar testi ekleyin ve değeri `admin_payments` içinde gösterin.
 5. **Yeni bir rota eklemek.** İşleyiciyi anonim namespace içine yazın (`auth::request_user`, `billing::enabled()`, `auth::is_json` kontrol edin, `db::thread_connection()` kullanın), sonra `add_routes` içinde `RouteMode::Blocking` ile kaydedin. Para değişiklikleri: bir Transaction içinde kullanıcı kilidini alın, commit edin, sonra `refresh_rules`.

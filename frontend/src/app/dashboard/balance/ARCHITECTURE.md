@@ -7,7 +7,7 @@ Folder: `Ansekai/frontend/src/app/dashboard/balance`. Detailed per-symbol notes:
 - `page.tsx`: server component. Guards (login, plan, billing on/off), loads data, passes props down.
 - `balance-view.tsx`: client component. Draws, takes input, calls the backend and Paddle.
 - `balance.module.css`: styles for both.
-- Outside: `@/lib/auth` (`getCurrentUser`, `getBilling`), `@/lib/billing` (types `Balance`, `Overage`, `UsageCharge`, `dayText`, `planName`, `pausedNote`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `LegalLinks`, `Notifications`. The `/api/*` calls are rewritten to the backend by `frontend/next.config.ts` (a `source: "/api/:path*"` rewrite); there is no `app/api` folder in the frontend.
+- Outside: `@/lib/auth` (`getCurrentUser`, `getBilling`), `@/lib/billing` (types `Balance`, `Overage`, `UsageCharge`, `dayText`, `pausedNote`), `@/lib/plans` (`ownPlan`, `freePlan`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `LegalLinks`, `Notifications`. The `/api/*` calls are rewritten to the backend by `frontend/next.config.ts` (a `source: "/api/:path*"` rewrite); there is no `app/api` folder in the frontend.
 
 ```
  BalancePage --Suspense--> Balance (server)

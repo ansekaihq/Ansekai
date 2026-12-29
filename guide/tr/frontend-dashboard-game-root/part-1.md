@@ -325,7 +325,7 @@ Tuzak: `ModuleLimitsEditor`, `selected`'ı değil `config.limits`'i (prop) okur,
 Başlık "Game · Ansekai".
 
 #### `async function Home({ params })`
-Oyunu yükler; yoksa `/dashboard`'a yönlendirir. Adı, bölgeyi ve `UsagePanel`'i gösterir.
+Oyunu ve kullanıcıyı yükler; oyun yoksa `/dashboard`'a yönlendirir. Adı, bölgeyi ve planın adıyla (`ownPlan(user).name`) `UsagePanel`'i gösterir.
 
 #### `export default function GameHomePage`
 `Home`'u `Suspense` içine sarar (params bir promise'tir).
@@ -361,12 +361,12 @@ Yenileme aralığı ve "Almost full" gösterilen yüzde.
 #### `function dollars(value)`, `percent(value)`, `monthName(month)`, `dayName(day)`, `count(value)`
 Biçimlendiriciler: 0 için `$0.00`, çok küçük değerler için "< $0.01"; çok küçükler için "< 0.1%", 10'un altında bir ondalık, aksi halde tabana yuvarlanmış tam sayı (böylece boşluğu olan bir plan asla %100 okunmaz); en-US UTC'de ay ve gün adları; binlik ayraçlar.
 
-#### `function UsagePanel({ gameId })`
+#### `function UsagePanel({ gameId, plan })`
 `/api/game/usage?id=` adresini hemen ve sonra her 2 saniyede bir `AbortController` ile çeker; abort hataları yok sayılır; başarısızlıklar `failed` ayarlar. İlk yanıta kadar hiçbir şey çizmez (veya bir hata metni çizer). Sonra:
 - "Now" istatistikleri: bir çubuklu CPU now (çubuk, 100 ile sınırlı loop bütçe yüzdesidir), Memory now (loop'lar artı cache), Tick rate now.
 - Fatura kartı (`unlimited` planda gizli): geçerli plan, şimdiye kadar harcanan, ay sonuna kadar tahmin, parçalar (Realtime traffic, Plugins, Loops, File downloads, Mails) ve fiyatların açıklaması. "Billing isn't connected yet" der.
 - Cloud saves kartı: Player Data, Realtime Database, Content, Files, Cache on disk ve Other games (hesabın geri kalanı) için yığılmış (stacked) bir ölçer, "Left" ile birlikte. Yüzde 80'de uyarı ve 100'de "Full, new saves are refused". Sınırsız planda ölçek kullanılan miktardır ve "No limit" der.
-Sınır durumları: `accountLimit` sıfırsa `full` sonsuz olurdu; plan adı `storage.plan`'dan büyük harfle başlatılır. `page.tsx` tarafından kullanılır.
+Sınır durumları: `accountLimit` sıfırsa `full` sonsuz olurdu; `plan` gösterilecek addır, yoksa yerinde `storage.plan` içindeki id durur. `page.tsx` tarafından kullanılır.
 
 ### `value-editor.tsx` — tek bir JSON değerini oluşturmak, düzenlemek veya silmek için modal
 

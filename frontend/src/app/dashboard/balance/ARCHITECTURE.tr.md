@@ -7,7 +7,7 @@ Klasör: `Ansekai/frontend/src/app/dashboard/balance`. Sembol sembol ayrıntı: 
 - `page.tsx`: sunucu bileşeni. Denetler (giriş, plan, faturalama açık mı), veriyi yükler, aşağıya prop olarak verir.
 - `balance-view.tsx`: istemci bileşeni. Çizer, girdi alır, backend'i ve Paddle'ı çağırır.
 - `balance.module.css`: ikisinin stilleri.
-- Dışarıda: `@/lib/auth` (`getCurrentUser`, `getBilling`), `@/lib/billing` (`Balance`, `Overage`, `UsageCharge` tipleri, `dayText`, `planName`, `pausedNote`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `LegalLinks`, `Notifications`. `/api/*` çağrıları `frontend/next.config.ts` içindeki rewrite (`source: "/api/:path*"`) ile backend'e gider. Frontend'de `app/api` klasörü yoktur.
+- Dışarıda: `@/lib/auth` (`getCurrentUser`, `getBilling`), `@/lib/billing` (`Balance`, `Overage`, `UsageCharge` tipleri, `dayText`, `pausedNote`), `@/lib/plans` (`ownPlan`, `freePlan`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `LegalLinks`, `Notifications`. `/api/*` çağrıları `frontend/next.config.ts` içindeki rewrite (`source: "/api/:path*"`) ile backend'e gider. Frontend'de `app/api` klasörü yoktur.
 
 ```
  BalancePage --Suspense--> Balance (sunucu)

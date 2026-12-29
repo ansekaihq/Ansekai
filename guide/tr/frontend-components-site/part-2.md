@@ -22,7 +22,7 @@ page.tsx (server component, static page)
  |- WorldLayers                -> when near screen: load three + one glb pack -> run(), a round of ten seconds
  |- SaveSlots                  -> static SVG cards from admin words
  |- Stories                    -> static quote list
- '- PricingPlans               -> admin words + Paddle offers, month/year toggle
+ '- PricingPlans               -> cards of the plans + Paddle offers, month/year toggle
 
 error pages / cookie notice -> useWords() -> fetch /api/site -> dictionary of the site language
 404 page                    -> useSite()  -> fetch /api/site -> dictionary and address of the docs
@@ -89,26 +89,25 @@ Asenkron bir fonksiyon. Paralel olarak three.js'i, Jolt wasm modülünü ve post
 #### `Physics3d({ label })` (dışa aktarılan)
 React bileşeni. `scene` ve `tavern` sınıflı, `role="img"` ve `aria-label={label}` (ekran okuyucular için metin) olan bir `div` çizer. `useEffect` içinde div'i `rootMargin: "400px"` ile bir `IntersectionObserver` ile izler; böylece yükleme, kart görünmeden 400 px önce başlar. İlk kesişmede gözlemciyi keser ve `loadKit()` çağırır; hazır olduğunda ve bileşen henüz kaldırılmamışsa (`gone`), `run` çağırır ve dönen temizliği `stop` içinde tutar. Hatalar sessizce yok sayılır (kart boş kalır). Temizlik `gone` değerini ayarlar, gözlemciyi keser ve `stop` çağırır. Çağıran: `app/page.tsx` içinde fizik kartları listesinde (`[c.physics.three, styles.three, Physics3d]`); burada `label` kartın metni olarak geçirilir.
 
-### `Ansekai/frontend/src/components/site/pricing-plans.tsx` — açılış sayfasının plan kartları; admin'in yazılarının üzerinde Paddle fiyatları
+### `Ansekai/frontend/src/components/site/pricing-plans.tsx` — açılış sayfasının plan kartları, Paddle fiyatlarıyla
 
-Bir istemci bileşeni. Admin kart metinlerini (ad, fiyat, not, avantajlar, eylem) yazar ve planlar bu sırayla gösterilir. Paddle teklifleri biliniyorsa, gerçek fiyat admin'in fiyatının yerini alır. Stiller: `page.module.css` (açılış sayfasıyla ortak) ve `pricing-plans.module.css` (`intervals`, `picked`, `struck`).
+Bir istemci bileşeni. Kartları hazır alır (`lib/plan-cards.ts` içindeki `cardsOf`): ad ve fiyat plandan, not, düğme ve avantajlar plandan ya da adminden gelir. Paddle teklifleri biliniyorsa planın fiyatının yerinde onların fiyatı durur. Stiller: `page.module.css` (açılış sayfasıyla ortak) ve `pricing-plans.module.css` (`intervals`, `picked`, `struck`).
 
 #### tür `Words`
-`LandingContent["pricing"]` için takma ad (alias); admin'in yazdığı fiyatlandırma yazıları (`plans`, `monthly`, `yearly`, `perMonth`, `perYear`, `popular`, `trial`, `day`, `days`, `week`, `weeks`, `month`, `months`).
+`LandingContent["pricing"]` için takma ad (alias); kartların çevresindeki fiyatlandırma yazıları (`monthly`, `yearly`, `perMonth`, `perYear`, `popular`, `trial`, `day`, `days`, `week`, `weeks`, `month`, `months`).
 
 #### tür `Props`
-`words`; `ids` = `words.plans` ile aynı sırada her kartın plan kimliği (planı olmayan bir kart için `undefined` olabilir, bu durumda admin'in fiyatı kalır); `featured` = "popüler" rozeti için boolean değerler; `offers` = Paddle teklifleri veya `null` (bu durumda admin fiyatları korunur); `yearly` = ay/yıl anahtarının gösterilip gösterilmeyeceği.
+`words`; `cards` = gösterilecek planlar, en ucuzu önce; `offers` = Paddle teklifleri veya `null` (o zaman planların fiyatları görünür); `intervals` = neyin satın alınabildiği, ödemeler kapalıyken `null`.
 
 #### `trialTime(trial, words)`
 `{ interval: "day", frequency: 7 }` gibi bir deneme süresini "7 days" gibi bir metne çevirir. Gün, hafta veya ay için tekil ya da çoğul kelimeyi `words` içinden seçer (bunların dışındaki her şey ay sayılır). Yalnızca `PricingPlans` kullanır.
 
-#### `PricingPlans({ words, ids, featured, offers, yearly })` (dışa aktarılan)
-`interval` durumunu (state) tutar (varsayılan `"month"`). `yearly` doğruysa iki düğmeli (aylık, yıllık) bir `radiogroup` gösterir. Sonra her planı bir karta eşler:
-- `offer = offers[id][interval]` ve aylık teklifi arar.
-- Teklifte deneme (trial) varsa: üstü çizili fiyat = tam fiyat, gösterilen fiyat = ücretsiz (`money(0, currency)`), not = `{time}`, `{price}` ve `{every}` yer tutucuları değiştirilmiş `words.trial`.
-- Değilse ve bir teklif varsa: gösterilen fiyat = teklif fiyatı; yıl anahtarında üstü çizili fiyat aylık fiyatın on iki katıdır (on iki ayın tutacağı tutar); not = "per month" veya "per year".
-- Teklif yoksa: admin'in `price` ve `note` değerleri olduğu gibi kullanılır.
-Her kart `Reveal` içine sarılır (kaydırma animasyonu, gecikme `index * 90` ms); ad, isteğe bağlı bir "popüler" rozeti, fiyat (üstü çizili olan için `<s>` ile), not, avantaj listesi ve eylem metni ile bir `Arrow` içeren `/login` bağlantısını gösterir. `money` (`@/lib/billing` içinden) `Intl.NumberFormat("en-US", { style: "currency" })` ile biçimlendirir ve tutar tam sayıysa ondalık göstermez (örneğin `$10`, ama `$9.99`); bu yüzden fiyatlar her zaman İngilizce biçimindedir. Çağıran: `app/page.tsx` (fiyatlandırma bölümü). Sınır durum: bir aralıkta teklifi olup diğerinde olmayan bir plan, o aralık için basitçe admin yazılarına döner.
+#### `PricingPlans({ words, cards, offers, intervals })` (dışa aktarılan)
+`wanted` durumunu (state) tutar (varsayılan `"month"`). Kartlardan biri yıllık satın alınabiliyorsa iki düğmeli (aylık, yıllık) bir `radiogroup` gösterir. Bir sırada kaç kartın durduğunu `columnsFor` söyler. Sonra her kartı eşler:
+- Bu kartın aralığını `shownInterval` verir: yıllık satılmayan bir plan ayını korur.
+- Teklifte deneme (trial) varsa: üstü çizili fiyat = tam fiyat, gösterilen fiyat = ücretsiz (`money(0, currency)`), satır = `{time}`, `{price}` ve `{every}` yer tutucuları değiştirilmiş `words.trial`.
+- Değilse `priceText`'in fiyatı; yıl anahtarında üstü çizili fiyat on iki ayın tutacağıdır; satır = "per month" veya "per year". Ücretsiz planda satır yoktur.
+Her kart `Reveal` içine sarılır (kaydırma animasyonu, gecikme `index * 90` ms); ad, öne çıkarılanda bir "popüler" rozeti, fiyat (üstü çizili olan için `<s>` ile), satır, not, avantaj listesi ve eylem metni ile bir `Arrow` içeren `/login` bağlantısını gösterir. `money` (`@/lib/billing` içinden) `Intl.NumberFormat("en-US", { style: "currency" })` ile biçimlendirir ve tutar tam sayıysa ondalık göstermez (örneğin `$10`, ama `$9.99`); bu yüzden fiyatlar her zaman İngilizce biçimindedir. Çağıran: `app/page.tsx` (fiyatlandırma bölümü).
 
 ### `Ansekai/frontend/src/components/site/rewind-shot.tsx` — bir odanın isabeti kontrol etmek için zamanı nasıl geri sardığını gösteren piksel sanat killcam
 
@@ -289,7 +288,7 @@ Renderer'ın ve döngünün sahibidir. `draw(total)` her şeyi turun saniyesinde
 - Fizik adımı, kare başına 0,1 sn ile sınırlı bir biriktirici kullanır; sınırı kaldırmayın, yoksa arka plandan dönen bir sekme birçok adımı bir anda çalıştırır.
 - Her iki animasyonlu sahne de ekran dışındayken durur ve kare istemeden önce `visible` kontrolüne dayanır. Yeni bir döngü aynı kurala uymalıdır.
 - `StartLink`, async bir sunucu bileşeni etrafında bir Suspense olarak kalmalıdır; `getCurrentUser()` çağrısını doğrudan sayfada yapmak tüm açılış sayfasını dinamik hale getirir.
-- `PricingPlans`, `ids` değerinin `words.plans` ile aynı sırada olmasına bağlıdır; `ids` değişmeden admin'in kart sırasını değiştirmek yanlış fiyatlar gösterir.
+- `PricingPlans` kendiliğinden hiçbir planı bilmez. İki ile sekiz arası kart düzgün durmalıdır, `page.module.css` içindeki ızgarayı `data-columns` ve `--columns` belirler.
 - `money`, site dili ne olursa olsun her zaman en-US olarak biçimlendirir.
 - `rewind-shot` içindeki "HEADSHOT" metni ve ping etiketi yalnızca İngilizcedir.
 - `useWords` her istemci bağlanışında (mount) çağrı yapar; onu kullanan çok sayıda bileşen çok sayıda çağrı yapar (belirsiz: `/api/site` yanıtının tarayıcı tarafından önbelleğe alınıp alınmadığı).

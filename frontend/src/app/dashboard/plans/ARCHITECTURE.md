@@ -12,9 +12,11 @@ Ansekai is a backend for multiplayer games. This folder is the "Plan" part of it
 ```
 
 - Server pages (`page.tsx` x3) read data with `getCurrentUser`, `getBilling`, `getGames`, `getPlanRequest` from `@/lib/auth`, redirect when the screen makes no sense, and pass plain props down.
-- The plans page also reads `getSite` from `@/lib/site`: when the site has addresses for the mails of games (`readyMail`), `PlanPicker` adds a line with the mails a day of a plan (`mailsADay` of `plans`).
+- They also read `getSite` from `@/lib/site`: `site.plans` are the plans that are sold, with their limits, and `ownPlan(user)` is the one of the account, also when nobody can buy it anymore. Then it stands between the others by price, with its own limits. When the site has addresses for the mails of games (`readyMail`), `PlanPicker` adds a line with the mails a day of a plan.
 - Client components talk to the backend with `fetch` on `/api/...`. `next.config.ts` rewrites `/api/:path*` to the C++ backend (routes: `backend/src/billing/billing.cpp`, `backend/src/site/plan_requests.cpp`).
-- Helpers from `@/lib/billing` (`dollarsOf`, `money`, `priceText`, `trialText`, `everyText`, `twelveMonthsText`, `pausedNote`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `@/lib/countries` (`guessCountry`), `@/lib/site-data` (`plans`, `planStats`).
+- Helpers from `@/lib/billing` (`money`, `priceText`, `trialText`, `everyText`, `twelveMonthsText`, `buyable`, `shownInterval`, `pausedNote`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `@/lib/countries` (`guessCountry`), `@/lib/plans` (`perksOf`, `statsOf`, `byPrice`, `ownPlan`).
+- While payments are on, a paid plan without a code of Paddle isn't shown, and one without a code for a year keeps its month. Upgrade or move is a question of the price, never of the place in a list.
+- `SubscriptionCard` says what the subscription really costs (`cents`, `currency`), which can be another price than the plan is sold for now. Without them it says no price.
 - Pages are linked by query string only: `?plan=&interval=` and `?plan=`.
 
 ## Main data flows
@@ -61,7 +63,7 @@ Single-threaded browser code. The only concurrency guards are `pending` (disable
 
 ## Security boundaries
 
-- Trusts: the session (`getCurrentUser`) and the backend answers. Does not trust the URL: `plan` and `interval` are matched against `plans` and `billing.intervals`.
+- Trusts: the session (`getCurrentUser`) and the backend answers. Does not trust the URL: `plan` and `interval` are matched against `site.plans` and `billing.intervals`.
 - The card never touches this code; Paddle draws the form. The plan is turned on only by the webhook, never by the browser.
 - The redirects are UX, not security. The backend must enforce games count, data size, existing subscription (hence the error codes above).
 - Apply form: email comes from the account on the server, not from the form.
@@ -73,11 +75,11 @@ Small pages. Polling is 1 request per 1.5 s for at most 60 s. Server pages do th
 
 ## Tests
 
-None in this folder. Grep found no test file under `frontend/src` for it (the only tests are `src/lib/kumi/*.test.ts`). Not covered by automatic tests (unclear: e2e elsewhere).
+None in this folder. The texts and numbers of the cards are covered by `src/lib/plans.test.ts`, the interval a card shows by `src/lib/billing.test.ts`.
 
 ## How to add / change
 
-1. New paid plan: add to `plans` and `planStats` in `@/lib/site-data` (order = price order); add the price in Paddle and the backend. No change here.
+1. New paid plan: the admin makes it on the page Plans of the admin side. No change here.
 2. New checkout error text: add a branch in `send` of `checkout-form.tsx`.
 3. New apply field: state + input in `apply-form.tsx`, JSON body in `send`, text in `errors`, backend route and `PlanRequest` in `@/lib/auth`.
 4. Change the post-payment wait: the `1500` and `60_000` values in the second `useEffect` of `checkout-form.tsx`.

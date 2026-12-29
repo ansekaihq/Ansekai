@@ -71,7 +71,7 @@ Oyuncular sayfalıdır (`perPage` backend'den gelir). Arama 250 ms, sayım 300 m
 
 ## Testler
 
-Bu klasörde test dosyası yok; tek frontend test betiği `node --test src/lib/kumi/*.test.ts` ilgisizdir. Backend rotalarını `Ansekai/backend/tests/e2e/players.py` kapsar.
+Bu klasörde test dosyası yok; frontend'de `npm test`'in çalıştırdıkları ilgisizdir. Backend rotalarını `Ansekai/backend/tests/e2e/players.py` kapsar.
 
 ## Nasıl eklenir / değiştirilir
 

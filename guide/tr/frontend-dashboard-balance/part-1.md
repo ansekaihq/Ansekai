@@ -55,7 +55,7 @@ Sayfanın kendisi. `div.page`, bir `h1` "Balance", bir giriş cümlesi ("Your pl
 
 ### `Ansekai/frontend/src/app/dashboard/balance/balance-view.tsx` — istemci görünümü: sayılar, bakiye yükleme, stops, geçmiş
 
-Bir istemci bileşeni. `useRouter`, `useEffect`, `useRef`, `useState`, `LegalLinks` bileşeni, `dayText`/`planName` yardımcıları ve `@/lib/billing` içinden `Balance`/`Overage`/`UsageCharge` tiplerini, `@/lib/site-data` içinden `PlanId` tipini, `@/lib/paddle` içinden `loadPaddle`/`onPaddleEvent` fonksiyonlarını kullanır.
+Bir istemci bileşeni. `useRouter`, `useEffect`, `useRef`, `useState`, `LegalLinks` bileşeni, `dayText` yardımcısını ve `@/lib/billing` içinden `Balance`/`Overage`/`UsageCharge` tiplerini, `@/lib/plans` içinden `freePlan`'i ve `OwnPlan` tipini, `@/lib/paddle` içinden `loadPaddle`/`onPaddleEvent` fonksiyonlarını kullanır.
 
 #### `legalNames` (sabit)
 `{ terms: "Terms of Service", privacy: "Privacy Policy", refunds: "Refund Policy" }`. `LegalLinks`'in "I have read and accept the {terms}, the {refunds} and the {privacy}." cümlesine yerleştirdiği üç bağlantının görünen adları.
@@ -67,7 +67,7 @@ Cent'i `$12.50` gibi metne çevirir. Mutlak değeri iki ondalıkla kullanır ve 
 Gelecek ayın ilk gününün (UTC) metnini `dayText` aracılığıyla döndürür. Plan kredisinin yeniden başladığı gün budur. Tarayıcı saatini (`new Date()`) kullanır, yani kullanıcının makinesini izler, ancak hesabı UTC'de yapar.
 
 #### `Props` (tip)
-`balance: Balance`, `overage: Overage`, `charges: UsageCharge[]`, `plan: PlanId`, `environment`, `clientToken`. `Balance` tipi (`lib/billing.ts` içinden) şunları içerir: `cents` (kullanım bunu aştıysa sıfırın altına inebilir), `stopRegionsCents`, `stopGameCents` (kartı olmayan bir hesabın durduğu yerler), `amounts` (hızlı seçim tutarları), `minCents`/`maxCents` (elle yazılan tutar aralığı), `topups` (`{at, cents, refundedCents}` listesi), `gifts` (`{at, cents}` listesi, yöneticinin verdikleri; eski bir sunucunun cevabında yoktur). `Overage` içinde `credit` (bu ayki plan kredisi), `used` (bunun harcanan kısmı) ve `byBalance` (çalışan abonelik yok, planın üstünü bakiye öder; eski bir sunucunun cevabında yoktur) vardır; bu sayfanın kullanmadığı başka alanlar da vardır.
+`balance: Balance`, `overage: Overage`, `charges: UsageCharge[]`, `plan: OwnPlan`, `environment`, `clientToken`. `Balance` tipi (`lib/billing.ts` içinden) şunları içerir: `cents` (kullanım bunu aştıysa sıfırın altına inebilir), `stopRegionsCents`, `stopGameCents` (kartı olmayan bir hesabın durduğu yerler), `amounts` (hızlı seçim tutarları), `minCents`/`maxCents` (elle yazılan tutar aralığı), `topups` (`{at, cents, refundedCents}` listesi), `gifts` (`{at, cents}` listesi, yöneticinin verdikleri; eski bir sunucunun cevabında yoktur). `Overage` içinde `credit` (bu ayki plan kredisi), `used` (bunun harcanan kısmı) ve `byBalance` (çalışan abonelik yok, planın üstünü bakiye öder; eski bir sunucunun cevabında yoktur) vardır; bu sayfanın kullanmadığı başka alanlar da vardır.
 
 #### `BalanceView(props)` (dışa aktarılan bileşen)
 Sayfanın tüm etkileşimli kısmı. Her render'da hesapladığı değerler:

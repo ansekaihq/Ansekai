@@ -420,13 +420,13 @@ Styles `.trigger`, `.small`, `.placeholder`, `.swatch`, `.chevron`, `.list`, `.u
 ### `Ansekai/frontend/src/components/ui/side-menu.tsx`
 
 #### `icons`
-A record from icon name to SVG path content on a 24 grid: home, sdk, auth, data, realtime, storage, cache, mail, content, plugins, loops, rooms, worlds, setup, site, docs, landing, network, users, waitlist, requests, incidents, stats, operations, observe. They use the text color.
+A record from icon name to SVG path content on a 24 grid: home, sdk, auth, data, realtime, storage, cache, mail, content, plugins, loops, rooms, worlds, setup, site, docs, landing, network, users, plans, waitlist, requests, jams, incidents, stats, operations, observe, lock. They use the text color.
 
 #### `SideMenuItem`, `SideMenuGroup`
 `SideMenuItem` is `{ href, icon, label, exact? }`. `SideMenuGroup` is `{ label?, items }`.
 
-#### `SideMenu({ label, back, groups })`
-The left menu of a game page and of the admin side. Shows a back link (with `Arrow`) and a `nav`. A group with a `label` is drawn as a titled block; a group without one has its items placed directly. Uses `usePathname` to find the open page. Used by `game-menu.tsx` and `admin-panel.tsx`.
+#### `SideMenu({ label, back, groups, action })`
+The left menu of a game page and of the admin side. Shows a back link (with `Arrow`) and a `nav`. A group with a `label` is drawn as a titled block; a group without one has its items placed directly. Uses `usePathname` to find the open page. The optional `action` (`{ icon, label, onClick }`) is a button below the pages, apart from them: the admin side has "Lock" there. Used by `game-menu.tsx` and `admin-panel.tsx`.
 
 #### `MenuLink({ item, pathname })` (private)
 Renders one link. It is current (`aria-current="page"`) when the path equals the href or starts with `href + "/"`; with `exact` only equality counts (use it for a root like the game home, which would otherwise match every sub page). `icons[item.icon]` is undefined for an unknown icon name, so the svg is just empty (no error).

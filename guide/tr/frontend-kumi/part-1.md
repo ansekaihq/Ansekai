@@ -14,7 +14,7 @@ Bu bölüm, Kumi'nin frontend içindeki "motorudur", klasörü `Ansekai/frontend
 
 Node kataloğunun kendisi (`nodes.ts`: `nodeDef`, `nodeDefs`, `defaultValues`, `luauString`, `hooks`, `NodeDef` ve `Pin` tipleri) bu bölümde yoktur. Modülün diğer bölümünde anlatılır. Buradaki her şey onu yalnızca kullanır.
 
-`compile.test.ts`, `import.test.ts` ve `layout.test.ts` test dosyaları `node --test src/lib/kumi/*.test.ts` ile çalıştırılır (`Ansekai/frontend/package.json` içindeki `test` script'i).
+`compile.test.ts`, `import.test.ts` ve `layout.test.ts` test dosyaları `node --test src/lib/kumi/*.test.ts` ile çalıştırılır (`Ansekai/frontend/package.json` içindeki `test` script'inin bir parçası).
 
 Aşağıda sık kullanılan iki kavram var. **Beyaz tel (white wire)** bir "exec" telidir: neyin neyden sonra çalışacağını söyler. **Renkli tel (colored wire)** bir değer taşır (sayı, metin, tablo...). Bir node'un **pin**'leri vardır: girişler solda, çıkışlar sağda. Beyaz pini olan node sırayla "çalışır". Yalnızca değer pinleri olan node "saf"tır (pure): sadece bir ifadedir (expression) ve onu kullanan satırın içine yazılır.
 
@@ -384,7 +384,7 @@ Aynı isteğe bağlı `LUAU_COMPILE` kontrolü. `shape(source)` yardımcısı, l
 | varsayılan node boyutu | bilinmeyen 200x80, symbol 170x76, 230 x (44 + rows*36 + fields*50) | `guessSize` |
 | `gapX` / `gapY` (import.ts) | 340 / 260 | İçe aktarıcıdaki ilk yerleştirme boşlukları |
 | `LUAU_COMPILE` ortam değişkeni | `luau-compile` yolu | Testlerin çıktıyı gerçek derleyiciyle kontrol etmesini sağlar |
-| `npm test` | `node --test src/lib/kumi/*.test.ts` | Testleri çalıştırır (`package.json` içinde) |
+| `npm test` | `node --test src/lib/*.test.ts src/lib/kumi/*.test.ts` | Testleri çalıştırır (`package.json` içinde) |
 
 ## Dikkat edilmesi gerekenler
 

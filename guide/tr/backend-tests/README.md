@@ -4,7 +4,7 @@
 
 `Ansekai/backend/tests`, backend'in test klasörüdür. Backend, `ansekai` adlı sunucu programıdır (oyun backend'i: hesaplar, oyunlar, odalar, dosyalar, faturalama ve fazlası). Bu klasörde üç çeşit test var. Her çeşit başka bir soruya cevap verir.
 
-1. **Birim testleri** (C++, `CMakeLists.txt`'in yanındaki 17 program). Birim testi tek bir fonksiyonu ya da sınıfı çağırır ve sonucu kontrol eder. Sunucu, veritabanı, ağ yoktur. Örnek: `auth_test.cpp` içindeki `passwords_verify()` bir parolayı hash'ler, doğru parolanın doğrulandığını, yanlışın doğrulanmadığını kontrol eder.
+1. **Birim testleri** (C++, `CMakeLists.txt`'in yanındaki 21 program). Birim testi tek bir fonksiyonu ya da sınıfı çağırır ve sonucu kontrol eder. Sunucu, veritabanı, ağ yoktur. Örnek: `auth_test.cpp` içindeki `passwords_verify()` bir parolayı hash'ler, doğru parolanın doğrulandığını, yanlışın doğrulanmadığını kontrol eder.
 2. **Uçtan uca testler, "e2e"** (Python, `e2e/` içinde). Çalıştırıcı `e2e/__main__.py` gerçek `ansekai` programını gerçek bir PostgreSQL veritabanıyla (ağ kullanımı için bir ScyllaDB konteyneriyle) başlatır, sahte dış servisleri (sahte Google, sahte Paddle, sahte itch.io, sahte mail sunucusu, sahte Amazon SES, sahte Discord/Telegram, sahte GitHub/mağaza/AWS) açar, sonra sunucuyla gerçek bir istemci gibi HTTP, WebSocket, TCP, UDP ve QUIC üzerinden konuşur. Küçük Node betikleri (`*.mjs`) Web SDK'yı oynar. Bir kontrol başarısız olursa çalışma `FAILED in <test>: <ad>` yazar ve 1 koduyla çıkar.
 3. **Fuzzer'lar** (libFuzzer ile C++, `fuzz/` içinde). Fuzzer, bir ayrıştırıcıya, resim okuyucusuna ya da Luau sandbox'ına rastgele bayt verir; çökme, sızıntı ya da kural ihlali olmadığını kontrol eder. Sadece clang ve `ANSEKAI_FUZZ=ON` ile derlenir.
 
@@ -28,7 +28,7 @@ Bu modülde geçen kelimeler (etrafta aramayasın diye kısaca):
 
 ```
 geliştirici / CI                     (testleri kim çağırır)
-  |  ctest                           -> 17 birim programı + "e2e" testi
+  |  ctest                           -> 21 birim programı + "e2e" testi
   |  python3 tests/e2e <program>     -> e2e çalıştırıcı (CI bunu doğrudan çalıştırır)
   |  .github/scripts/backend-ci.sh   -> modlar e2e, tsan, asan, fuzz
   v
@@ -52,7 +52,10 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 |---|---|---|
 | `CMakeLists.txt` | birim testlerini ve e2e testini CTest'e kaydeder | [part 1](part-1.md#ansekaibackendtestscmakeliststxt--birim-testlerini-ve-e2e-testini-cteste-kaydeder) |
 | `auth_test.cpp` | parolalar, token'lar, e-postalar, cookie'ler ve env dosyası için birim testleri | [part 1](part-1.md#ansekaibackendtestsauth_testcpp--parolalar-tokenlar-e-postalar-cookieler-ve-env-dosyası-için-birim-testleri) |
+| `plans_test.cpp` | bellekteki planların birim testleri: sıra, adlar, limitlerin aralıkları | [part 1](part-1.md#ansekaibackendtestsplans_testcpp-ve-plan_store_testcpp--planların-testleri) |
+| `plan_store_test.cpp` | plan tablosunun gerçek bir veritabanındaki değişiklikleri, `e2e/plans.py` çalıştırır | [part 1](part-1.md#ansekaibackendtestsplans_testcpp-ve-plan_store_testcpp--planların-testleri) |
 | `billing_test.cpp` | faturalamanın para kuralları için birim testleri | [part 1](part-1.md#ansekaibackendtestsbilling_testcpp--faturalamanın-para-kuralları-için-birim-testleri) |
+| `prices_test.cpp` | planların fiyatlarının birim testleri: defter, bir kodun kimin olduğu, env dosyasındaki liste | [part 1](part-1.md#ansekaibackendtestsprices_testcpp--planların-fiyatlarının-birim-testleri) |
 | `e2e/__main__.py` | e2e çalıştırıcı: plan, ad seçimi, ortam, sunucu başlatma ve durdurma | [part 1](part-1.md#ansekaibackendtestse2e__main__py--e2e-çalıştırıcı-plan-ad-seçimi-ortam-sunucu-başlatma-ve-durdurma) |
 | `e2e/accounts.py` | panel hesaplarının e2e testleri: kayıt, mailler, kodlar, CORS, SQL enjeksiyonu, Google, sıralama, profil | [part 1](part-1.md#ansekaibackendtestse2eaccountspy--panel-hesaplarının-e2e-testleri-kayıt-mailler-kodlar-cors-sql-enjeksiyonu-google-sıralama-profil) |
 | `e2e/alerts.py` | /api/health, uyarı kanalları (Discord, Telegram, e-posta), node bekçisi (watchdog) ve Telegram bağlama için e2e testleri | [part 1](part-1.md#ansekaibackendtestse2ealertspy--apihealth-uyarı-kanalları-discord-telegram-e-posta-node-bekçisi-watchdog-ve-telegram-bağlama-için-e2e-testleri) |
@@ -70,6 +73,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/amazon.py` | testlerin Amazon SES'i, tenant'ları ve kuyruğuyla | [part 2](part-2.md#ansekaibackendtestse2eamazonpy-testlerin-amazon-sesi) |
 | `e2e/games.py` | oyunlar, modüller, oyuncular, SDK erişimi | [part 2](part-2.md#ansekaibackendtestse2egamespy--oyunlar-modüller-oyuncular-sdk-erişimi) |
 | `e2e/jams.py` | game jam'ler: kodlar, yerler, limitler ve bitişleri, kodla kayıt, hediyeler, node'lar | [part 7](part-7.md#ansekaibackendtestse2ejamspy--game-jamler) |
+| `e2e/plans.py` | adminin planları: Planlar sayfası, Paddle kodları, checkout'lar, içe alma, main'de ve node'larda limitleri, herkes sınırsız | [part 7](part-7.md#ansekaibackendtestse2eplanspy--adminin-planları) |
 | `e2e/kumi.mjs` | panelin Kumi derleyicisine Node köprüsü | [part 2](part-2.md#ansekaibackendtestse2ekumimjs--panelin-kumi-derleyicisine-node-köprüsü) |
 | `e2e/kumi.py` | kaydedilen, yayınlanan ve çalıştırılan Kumi grafikleri | [part 2](part-2.md#ansekaibackendtestse2ekumipy--kaydedilen-yayınlanan-ve-çalıştırılan-kumi-grafikleri) |
 | `e2e/latency.py` | yavaş ağda uzak node'lardaki odalar ve node arızaları | [part 3](part-3.md#ansekaibackendtestse2elatencypy--yavaş-ağda-uzak-nodelardaki-odalar-ve-node-arızaları) |
@@ -89,6 +93,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/sdk_fps.mjs` | iki oyuncu FPS örneğini oynar | [part 5](part-5.md#ansekaibackendtestse2esdk_fpsmjs--iki-oyuncu-fps-örneğini-oynar) |
 | `e2e/sdk_room.mjs` | bir odanın içinde Web SDK, gördüğünü yazdırır | [part 5](part-5.md#ansekaibackendtestse2esdk_roommjs--bir-odanın-içinde-web-sdk-gördüğünü-yazdırır) |
 | `e2e/sdk_sync.mjs` | Web SDK'nın senkronize nesneleri | [part 5](part-5.md#ansekaibackendtestse2esdk_syncmjs--web-sdknın-senkronize-nesneleri) |
+| `e2e/admin_gate.py` | admin tarafının kapısı: açmak, kritik işlerin kodları, tablo, her tür posta | [part 5](part-5.md#ansekaibackendtestse2eadmin_gatepy--admin-tarafının-kapısı) |
 | `e2e/security.py` | ikinci faktör, hız sınırları ve yavaş istemci savunmaları | [part 5](part-5.md#ansekaibackendtestse2esecuritypy--ikinci-faktör-hız-sınırları-ve-yavaş-istemci-savunmaları) |
 | `e2e/server_code.py` | plugin, loop, fizik, düşmanca kod, plugin ayarları, deploy key ve CLI testleri | [part 6](part-6.md#ansekaibackendtestse2eserver_codepy--plugin-loop-fizik-düşmanca-kod-plugin-ayarları-deploy-key-ve-cli-testleri) |
 | `e2e/storage.py` | dosyalar (storage modülü) ve cache testleri | [part 6](part-6.md#ansekaibackendtestse2estoragepy--dosyalar-storage-modülü-ve-cache-testleri) |
@@ -113,6 +118,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `cache_test.cpp` | önbellek küçülünce ne gider | [part 8](part-8.md#ansekaibackendtestscache_testcpp--önbellek-küçülünce-ne-gider) |
 | `code_test.cpp` | zamanında biten kod, gövdeler ve adımlar | [part 8](part-8.md#ansekaibackendtestscode_testcpp--zamanında-biten-kod-gövdeler-ve-adımlar) |
 | `crashes_test.cpp` | sunucunun birlikte öldüğü kod | [part 8](part-8.md#ansekaibackendtestscrashes_testcpp--sunucunun-birlikte-öldüğü-kod) |
+| `critical_test.cpp` | kritik admin işlerinin tablosu için birim testleri: hakkında kimsenin karar vermediği bir route ve bir isteğin tırnak içindeki metinleri | [`site`, nasıl test edilir](../../../backend/src/site/ARCHITECTURE.tr.md) |
 | `docs_search_test.cpp` | dokümanlarda arama | [part 8](part-8.md#ansekaibackendtestsdocs_search_testcpp-dokümanlarda-arama) |
 | `game_mail_test.cpp` | bir oyunun mailine ne girebileceği ve bir bağlantının nereye gidebileceği | [part 8](part-8.md#ansekaibackendtestsgame_mail_testcpp-bir-maile-ne-girebilir-ve-nereye-gidebilir) |
 | `http_test.cpp` | HTTP parser, router ve response head | [part 8](part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-ve-response-head) |

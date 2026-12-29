@@ -113,7 +113,7 @@ Two browser tabs saving the same module overwrite each other (whole config is se
 
 ## Tests
 
-No test file in this folder. The only frontend test script is `node --test src/lib/kumi/*.test.ts` (`compile.test.ts`, `import.test.ts`, `layout.test.ts`), which tests the library `KumiArea` and `ScriptArea` use, not these components. Backend routes are exercised by e2e files in `Ansekai/backend/tests/e2e` such as `games.py`, `usage.py`, `metrics.py`, `realtime.py`, `storage.py`, `content.py`, `kumi.py` (unclear: which cases cover each route was not checked).
+No test file in this folder. The frontend test script (`npm test`) runs `src/lib/kumi/*.test.ts` (`compile.test.ts`, `import.test.ts`, `layout.test.ts`), which tests the library `KumiArea` and `ScriptArea` use, not these components. Backend routes are exercised by e2e files in `Ansekai/backend/tests/e2e` such as `games.py`, `usage.py`, `metrics.py`, `realtime.py`, `storage.py`, `content.py`, `kumi.py` (unclear: which cases cover each route was not checked).
 
 ## How to add / change
 

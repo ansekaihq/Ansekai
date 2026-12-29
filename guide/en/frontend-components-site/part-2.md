@@ -22,7 +22,7 @@ page.tsx (server component, static page)
  |- WorldLayers                -> when near screen: load three + one glb pack -> run(), a round of ten seconds
  |- SaveSlots                  -> static SVG cards from admin words
  |- Stories                    -> static quote list
- '- PricingPlans               -> admin words + Paddle offers, month/year toggle
+ '- PricingPlans               -> cards of the plans + Paddle offers, month/year toggle
 
 error pages / cookie notice -> useWords() -> fetch /api/site -> dictionary of the site language
 404 page                    -> useSite()  -> fetch /api/site -> dictionary and address of the docs
@@ -89,26 +89,25 @@ An async function. Loads, in parallel, three.js, the Jolt wasm module and the po
 #### `Physics3d({ label })` (exported)
 The React component. Renders a `div` with classes `scene` and `tavern`, `role="img"` and `aria-label={label}` (the text for screen readers). In `useEffect` it watches the div with an `IntersectionObserver` with `rootMargin: "400px"`, so loading starts 400 px before the card is visible. On the first intersection it disconnects and calls `loadKit()`; when ready, and if the component is not already unmounted (`gone`), it calls `run` and keeps the returned cleanup in `stop`. Errors are ignored silently (the card stays empty). The cleanup sets `gone`, disconnects and calls `stop`. Caller: `app/page.tsx` in the physics cards list (`[c.physics.three, styles.three, Physics3d]`), where `label` is passed as the card's text.
 
-### `Ansekai/frontend/src/components/site/pricing-plans.tsx` — the plan cards of the landing, with Paddle prices over the admin's words
+### `Ansekai/frontend/src/components/site/pricing-plans.tsx` — the plan cards of the landing, with Paddle prices
 
-A client component. The admin writes the card texts (name, price, note, perks, action) and the plans are shown in that order. If Paddle offers are known, the real price replaces the admin's price. Styles: `page.module.css` (shared with the landing) and `pricing-plans.module.css` (`intervals`, `picked`, `struck`).
+A client component. It gets the cards ready made (`cardsOf` in `lib/plan-cards.ts`): name and price come from the plan, the note, the button and the perks from the plan or from the admin. If Paddle offers are known, their price stands in place of the one of the plan. Styles: `page.module.css` (shared with the landing) and `pricing-plans.module.css` (`intervals`, `picked`, `struck`).
 
 #### type `Words`
-Alias of `LandingContent["pricing"]`, the admin-written pricing words (`plans`, `monthly`, `yearly`, `perMonth`, `perYear`, `popular`, `trial`, `day`, `days`, `week`, `weeks`, `month`, `months`).
+Alias of `LandingContent["pricing"]`, the pricing words around the cards (`monthly`, `yearly`, `perMonth`, `perYear`, `popular`, `trial`, `day`, `days`, `week`, `weeks`, `month`, `months`).
 
 #### type `Props`
-`words`; `ids` = the plan id of each card in the same order as `words.plans` (may be `undefined` for a card without a plan, then the admin's price stays); `featured` = booleans for the "popular" badge; `offers` = Paddle offers or `null` (then admin prices are kept); `yearly` = whether to show the month/year switch.
+`words`; `cards` = the plans to show, the cheapest first; `offers` = Paddle offers or `null` (then the prices of the plans show); `intervals` = what can be bought, `null` while payments are off.
 
 #### `trialTime(trial, words)`
 Turns a trial like `{ interval: "day", frequency: 7 }` into text such as "7 days". It chooses the singular or plural word for day, week or month (anything else counts as month) from `words`. Only used by `PricingPlans`.
 
-#### `PricingPlans({ words, ids, featured, offers, yearly })` (exported)
-Keeps `interval` state (`"month"` default). If `yearly` is true it shows a `radiogroup` of two buttons (monthly, yearly). Then it maps each plan to a card:
-- Looks up `offer = offers[id][interval]` and the monthly offer.
-- If the offer has a trial: struck price = the full price, shown price = free (`money(0, currency)`), note = `words.trial` with `{time}`, `{price}` and `{every}` replaced.
-- Else if there is an offer: shown price = the offer price; on the year switch the struck price is twelve times the monthly price (what twelve months would cost); note = "per month" or "per year".
-- No offer: the admin's `price` and `note` are used as they are.
-Each card is wrapped in `Reveal` (scroll animation, delay `index * 90` ms), shows the name, an optional "popular" badge, the price (with `<s>` for the struck one), the note, the perks list and a link to `/login` with the action text and an `Arrow`. `money` (from `@/lib/billing`) formats with `Intl.NumberFormat("en-US", { style: "currency" })` and shows no decimals when the amount is whole (for example `$10`, but `$9.99`), so prices are always English formatted. Caller: `app/page.tsx` (pricing section). Edge: a plan with an offer in one interval but not the other simply falls back to admin words for that interval.
+#### `PricingPlans({ words, cards, offers, intervals })` (exported)
+Keeps `wanted` state (`"month"` default). If one of the cards can be bought for a year it shows a `radiogroup` of two buttons (monthly, yearly). `columnsFor` says how many cards stand in a row. Then it maps each card:
+- `shownInterval` gives the interval of this card: a plan that isn't sold for a year keeps its month.
+- If the offer has a trial: struck price = the full price, shown price = free (`money(0, currency)`), line = `words.trial` with `{time}`, `{price}` and `{every}` replaced.
+- Else the price of `priceText`; on the year switch the struck price is what twelve months would cost; line = "per month" or "per year". The free plan has no line.
+Each card is wrapped in `Reveal` (scroll animation, delay `index * 90` ms), shows the name, a "popular" badge on the featured one, the price (with `<s>` for the struck one), the line, the note, the perks list and a link to `/login` with the action text and an `Arrow`. `money` (from `@/lib/billing`) formats with `Intl.NumberFormat("en-US", { style: "currency" })` and shows no decimals when the amount is whole (for example `$10`, but `$9.99`), so prices are always English formatted. Caller: `app/page.tsx` (pricing section).
 
 ### `Ansekai/frontend/src/components/site/rewind-shot.tsx` — a pixel art killcam showing how a room rewinds time to check a hit
 
@@ -289,7 +288,7 @@ Owns the renderer and the loop. `draw(total)` works everything out from the seco
 - The physics step uses an accumulator capped at 0.1 s per frame; do not remove the cap or a tab returning from the background runs many ticks at once.
 - Both animated scenes stop when off screen and rely on `visible` being checked before requesting a frame. A new loop must follow the same rule.
 - `StartLink` must stay a Suspense around an async server component; calling `getCurrentUser()` straight in the page would make the whole landing dynamic.
-- `PricingPlans` depends on `ids` having the same order as `words.plans`; changing the admin's card order without changing `ids` shows the wrong prices.
+- `PricingPlans` knows no plan by itself. Two to eight cards have to look right, `data-columns` and `--columns` set the grid in `page.module.css`.
 - `money` always formats as en-US, whatever the site language.
 - `rewind-shot` text "HEADSHOT" and the ping label are English only.
 - `useWords` fetches on every client mount; many components using it fetch many times (unclear: whether `/api/site` is cached by the browser).

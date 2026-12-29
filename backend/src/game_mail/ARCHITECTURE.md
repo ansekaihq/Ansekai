@@ -345,7 +345,7 @@ The whole picture with the other modules is in the [threat model](../../../THREA
 
 | Limit | Value | Where |
 |---|---|---|
-| Own accounts of a game | 1 Solo, 5 Studio, 100 Live and a server without limits | `auth/plans.cpp`, `kMostAccounts` |
+| Own accounts of a game | 1 Solo, 5 Studio, 100 Live and a server without limits, other plans as the admin made them | `mail_accounts` of the plan (`auth/plans.hpp`), `kMostAccounts` |
 | Ports | 465, 587, 2525 | `kPorts` |
 | Accounts that send at once | 2 of a game, 6 of a customer | `kOfGame`, `kOfOwner` |
 | Mails over one connection | 5, a slow account 1 | `kBatch` |
@@ -367,7 +367,7 @@ The whole picture with the other modules is in the [threat model](../../../THREA
 | Pictures and spaces of a mail with a code | 700 points together | `kFarthestApart` |
 | A mail | 95 KB of HTML, 400 lines | `kMaxMail`, `kMaxLines` |
 | Addresses of ours of a game | 1 | `game_mail_accounts_ready` in the migration |
-| Mails a day over addresses of ours | 0 Solo, 1000 Studio, 10000 Live and a server without limits, or an approved number | `mail_day` in `auth/plans.cpp` |
+| Mails a day over addresses of ours | 0 Solo, 1000 Studio, 10000 Live and a server without limits, other plans as the admin made them, or an approved number | `mail_day` of the plan (`auth/plans.hpp`) |
 | Tests over them | 100 a day of a developer, 5 to one tester | `kTestsADay`, `kTestsATester` |
 | Testers, invitations | 10, 10 a day. One a day to one address | `kMostTesters`, `kInvitesADay` |
 | Codes to unproven addresses | 30 a minute of a developer, 10 a day to one mailbox | `kUnprovenAMinute`, `kUnprovenAMailbox` |
@@ -392,7 +392,7 @@ The whole picture with the other modules is in the [threat model](../../../THREA
 1. **A new part of a template.** Add it to `Part::Type`, to `kinds()` in `template.cpp` with its letters, looks and first values, and a case to `Writer::cell` in `page.cpp` for the HTML and the text. Every text goes through `html_text`. Add it to the unit test and to the editor of the panel, which draws the mail with the same numbers.
 2. **A new mail with a code.** Add the purpose in `players/codes.hpp`, its words in `code_words`, the type in the CHECK of `game_mails.type` with a new migration, and a case where `take` picks the address. `code_look` says which design it has, a design of its own needs a kind in `kCodeKinds` and in the CHECK of `mail_code_designs.kind`.
 3. **A new reason to refuse a mail of code.** Return it with `refuse` in `place` before the row is written, add its sentence in `log_line`, and put the word into the docs of the SDKs.
-4. **Another limit.** The constants are at the top of `sender.cpp`, `order.cpp`, `templates.cpp`, `template.cpp`, `page.cpp`, `filling.cpp`, `picture.cpp`, `pixels.cpp`, `qr_picture.cpp`, `drawing.cpp` and `routes.cpp`, and in `qr.hpp`. The number of accounts and the mails a day of a plan are in `auth/plans.cpp`, the limits of addresses of ours in `post.cpp`, `testers.cpp` and `ready.cpp`.
+4. **Another limit.** The constants are at the top of `sender.cpp`, `order.cpp`, `templates.cpp`, `template.cpp`, `page.cpp`, `filling.cpp`, `picture.cpp`, `pixels.cpp`, `qr_picture.cpp`, `drawing.cpp` and `routes.cpp`, and in `qr.hpp`. The number of accounts and the mails a day of a plan are part of the plan the admin made (`auth/plans.hpp`), the limits of addresses of ours in `post.cpp`, `testers.cpp` and `ready.cpp`.
 5. **A new route of the mail page.** Use `caller_of` or `designer_of`, a rule with `too_often`, and `RouteMode::Blocking`. When it changes where mails go, add its path to `tell_owner`.
 6. **A new language for the lines below a mail.** A line in `kFoot` in `page.cpp`, and its name in `right_to_left` when it begins on the right.
 7. **A new column.** A new migration with the next number. A new table with a `game_id` also goes into `kTables` in `games/games.cpp`.

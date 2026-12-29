@@ -124,8 +124,8 @@ llmstxt.org fikrini izler: bir yapay zekanın sitenin ne olduğunu önce okuduğ
 Site, origin ve herkese açık teklifleri (offers) paralel alır (`getSite`, `siteOrigin`, `publicOffers(header x-ansekai-client)`; offers çağrısı backend `/api/billing/offers` adresine sorar ve her hatada null döndürür). `!listed(site)` ise 404 "Not found" metni döndürür. Aksi halde satırları oluşturur:
 - `# Ansekai`, İngilizce SEO açıklamasıyla bir alıntı satırı (`landingContent("en", site.content).seo.description`), Ansekai'nin ne olduğunu anlatan bir paragraf ve Content'in (metinler ve uzak yapılandırma) yalnızca HTTP üzerinden ETag ve 304 ile cevap verdiğini, sır içermediğini ve oyun anahtarıyla okunduğunu açıklayan bir paragraf.
 - `site.docsUrl` ayarlıysa (sondaki eğik çizgiler kaldırılır): `/llms.txt`, `/llms-full.txt` ve dokümantasyon sitesinin kökünü içeren bir "Documentation" listesi.
-- "Plans": `plans` (`lib/site-data` içinden) her girdisi için bir satır; fiyat `monthlyPrice(plan.id, offers)` ile gelir (tutar 0 ise "free", değilse tutar artı para birimi aylık) ve avantajlar (perks). Ödemeler etkinse fiyatlar Paddle fiyatlarıdır, değilse statik fiyattır.
-- Bir fiyatlandırma bağlantısı ve bir "Site" listesi: tanıtım sayfası, giriş ve her `legalPaths` girdisi için bir satır.
+- "Plans": açılış sayfasının her kartı (`cardsOf(pricing, plansOnShow(site, offers), "en")`) için bir satır; fiyat `monthlyPrice(card, offers)` ile gelir (ücretsiz plan için "free", değilse tutar artı para birimi aylık) ve avantajlar (perks). Ödemeler etkinse fiyatlar Paddle fiyatlarıdır, değilse planların fiyatlarıdır. Ardından fiyatlara bir bağlantı. Hiç plan yoksa bütün bu kısım yoktur.
+- Bir "Site" listesi: tanıtım sayfası, giriş ve her `legalPaths` girdisi için bir satır.
 - "Engines", "Comparisons" ve "Guides": `lib/pages` içindeki her sayfa için açıklamasıyla bir satır, her zaman aslının durduğu ansekai.dev adresiyle.
 Cevap: `text/plain; charset=utf-8`, `Cache-Control: public, max-age=60`. Metin her zaman İngilizcedir.
 
@@ -167,7 +167,7 @@ Site ve origin'i alır. `listed(site)` ise `sitemapParts` (`pages`, `jams`, `leg
 Addan `.xml` uzantısını çıkarır. Ad `sitemapParts` içinde değilse veya site `listed` değilse 404 metni döndürür. `pages` parçası: tek bir URL, tanıtım sayfası `/`, `weekly`, öncelik 1.0, `/share-image` adresine işaret eden bir `image:image` ile; ardından `lib/pages` içindeki her sayfa `<lastmod>` ve resimlerinin her biri için bir `image:image` ile (`worldOf`: geniş olan ve yakın olanlar), ama yalnızca origin `siteAddress` (`https://ansekai.dev`) ise: başka bir sunucuda bu sayfalar, canonical'ı oraya giden kopyalardır. `jams` parçası: ana sayfanın gösterdiği game jam'ler (`fetchShownJams`), her biri kodu olmadan `/jam/<ad>` adresinde, `daily`, öncelik 0.8, resmiyle; hiç yoksa 404 döner. Bir jam, admin onu ana sayfaya koyunca kendiliğinden girer, bitince çıkar. `legal` parçası: `legalPaths` içindeki her yol için iki URL; sade adreste site dili, `?lang=<other>` adresinde diğer dil; her biri iki dil için `xhtml:link` alternatifleri artı `x-default` taşır (sade adres); `yearly`, öncelik 0.3. Tüm URL'ler `escape()` üzerinden geçer.
 
 ### Kullanılan yardımcılar (bu parçada değil, bilgi için)
-`src/lib/sitemaps.ts` içinde `xml(body)` (XML başlığını, `application/xml` ve `max-age=60` ekler), `escape(text)` (`& < > "` karakterlerini varlıklara (entity) çevirir) ve `sitemapParts` bulunur. `src/lib/listing.ts` içinde `listed`, `publicOffers`, `monthlyPrice` bulunur.
+`src/lib/sitemaps.ts` içinde `xml(body)` (XML başlığını, `application/xml` ve `max-age=60` ekler), `escape(text)` (`& < > "` karakterlerini varlıklara (entity) çevirir) ve `sitemapParts` bulunur. `src/lib/listing.ts` içinde `listed`, `publicOffers`, `monthlyPrice`, `plansOnShow`, `src/lib/plan-cards.ts` içinde `cardsOf` bulunur.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -203,4 +203,4 @@ Addan `.xml` uzantısını çıkarır. Ad `sitemapParts` içinde değilse veya s
 3. Yeni bir site haritası parçası eklemek için: adı `lib/sitemaps.ts` içindeki `sitemapParts` listesine ekleyin ve `sitemaps/[name]/route.ts` içindeki `GET` fonksiyonuna bir dal ekleyin.
 4. Paylaşım resmini değiştirmek için: `share-image/route.tsx` içindeki `GET` fonksiyonunun JSX'ini düzenleyin; kelimeler için `lib/landing` içindeki tanıtım içeriğini değiştirin.
 5. Bir motor sayfası, karşılaştırma ya da rehber eklemek için: burada bir şey yok, klasörler gruplarının her sayfasını `lib/pages` içindeki listeden üretir. `lib` rehberinin 2. bölümüne bakın.
-6. Modellerin planlar hakkında okuduğunu değiştirmek için: `llms.txt/route.ts` içindeki `GET` fonksiyonunda metin satırlarını düzenleyin; planlar `lib/site-data` içindeki `plans` alanından gelir.
+6. Modellerin planlar hakkında okuduğunu değiştirmek için: `llms.txt/route.ts` içindeki `GET` fonksiyonunda metin satırlarını düzenleyin; planlar sunucudan, `/api/site`'tan gelir.

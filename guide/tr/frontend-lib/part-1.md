@@ -40,10 +40,10 @@ Bir sayfanın dili: `site-fetch.ts` site ayarlarını okur ve yalnızca `"en"` y
 
 ### `Ansekai/frontend/src/lib/auth.ts` — backend cevap tipleri ve sunucu tarafı veri çekiciler (fetchers)
 
-İlk satır `import "server-only"` olduğu için Next.js bu dosyayı tarayıcı koduna paketlemeyi reddeder. `next/headers` içinden `cookies` ve `headers`, `next/navigation` içinden `redirect`, `billing.ts` içinden `Billing` tipi, `site-fetch.ts` içinden `backendHeaders` ve `backendUrl`, `site-data.ts` içinden `PlanId` tipi içe aktarılır.
+İlk satır `import "server-only"` olduğu için Next.js bu dosyayı tarayıcı koduna paketlemeyi reddeder. `next/headers` içinden `cookies` ve `headers`, `next/navigation` içinden `redirect`, `billing.ts` içinden `Billing` tipi, `site-fetch.ts` içinden `backendHeaders` ve `backendUrl`, `plans.ts` içinden `OwnPlan` tipi içe aktarılır.
 
 #### `type User`
-`/api/auth/me` tarafından döndürülen, giriş yapmış hesap. Alanlar: `id`, `email`, `displayName`, `avatar` (resmin adresi ya da null), `plan` (bir `PlanId`, ya da yönetici herkes için tüm limitleri kaldırmışsa `"unlimited"`), `gameLimit` (null, limit yok demektir), `isAdmin`, `adminPath` (yalnızca yönetici alır; yönetici sayfası gizli bir yoldadır), `lockedGames` (planın oyun limitini aşan, durdurulmuş oyunlar), `lockedByPayment` (son abonelik iptal yüzünden değil, ödeme başarısız olduğu için bitti), `paymentFailed` (Paddle ödemeyi alamadı; Paddle ödeme şirketidir), `hold` (null, ya da `{status: "suspended" | "banned", until}`; `until` null ise süresiz), `hasPassword` (yalnızca `/api/auth/me` söyler; yalnızca Google ile giriş yapan hesapta yoktur).
+`/api/auth/me` tarafından döndürülen, giriş yapmış hesap. Alanlar: `id`, `email`, `displayName`, `avatar` (resmin adresi ya da null), `plan` (id, ya da yönetici herkes için tüm limitleri kaldırmışsa `"unlimited"`), `planInfo` (bir `OwnPlan`: ad, aylık fiyat, daha pahalısının satılıp satılmadığı ve limitleri; artık kimsenin satın alamadığı bir plan için de. `plans.ts` içindeki `ownPlan` ile okuyun), `gameLimit` (null, limit yok demektir), `isAdmin`, `adminPath` (yalnızca yönetici alır; yönetici sayfası gizli bir yoldadır), `lockedGames` (planın oyun limitini aşan, durdurulmuş oyunlar), `lockedByPayment` (son abonelik iptal yüzünden değil, ödeme başarısız olduğu için bitti), `paymentFailed` (Paddle ödemeyi alamadı; Paddle ödeme şirketidir), `hold` (null, ya da `{status: "suspended" | "banned", until}`; `until` null ise süresiz), `hasPassword` (yalnızca `/api/auth/me` söyler; yalnızca Google ile giriş yapan hesapta yoktur).
 
 #### `type Game`
 Oyun listesinin bir satırı: `id`, `name`, `locked` (isteğe bağlı; oyun limitinin üstünde, yani durdurulmuş ve ayarları değiştirilemez), `createdAt`, `region` (bir kez seçilir; oyun o bölgedeki bir sunucuda kalır), `down` (oyunu tutan sunucu cevap vermeyi bıraktı), `pending` (sunucusu oyunu henüz almadı; main bir süre denemeye devam eder).
@@ -106,16 +106,16 @@ Onay (consent) sayfasının gösterdiği şey: `client` (`name`, `uri`, `logo`, 
 
 ### `Ansekai/frontend/src/lib/billing.ts` — para ve abonelik tipleri ile metin yardımcıları
 
-`site-data.ts` içinden `PlanId` tipini ve `plans` değerini (isimleri ve `"$12"` gibi fiyat string'lerini içeren plan listesi) içe aktarır. Saf fonksiyonlardır, ağ yoktur. Sunucuda ve tarayıcıda kullanılabilir.
+`plans.ts` içinden `freePlan`'i ve `Plan` tipini içe aktarır. Saf fonksiyonlardır, ağ yoktur. Sunucuda ve tarayıcıda kullanılabilir.
 
 #### `type Interval`
 `"month" | "year"`.
 
 #### `type Subscription`
-Backend'in tuttuğu haliyle bir Paddle aboneliği: `id`, `status` (`"active" | "trialing" | "past_due"`), `plan`, `interval`, `periodEndsAt`, `cancelAt` (dönemin sonunu bekleyen bir iptal), `paidPlan` ve `paidUntil` (daha ucuz bir plana geçildikten sonra `paidUntil` tarihine kadar ödenmiş olan daha pahalı bir plan; ikisi de null olabilir).
+Backend'in tuttuğu haliyle bir Paddle aboneliği: `id`, `status` (`"active" | "trialing" | "past_due"`), `plan`, `planName`, `interval`, `cents` ve `currency` (gerçekte ne tuttuğu; bu, planın şimdi satıldığı fiyattan farklı olabilir, Paddle'a sorulana kadar yoktur), `periodEndsAt`, `cancelAt` (dönemin sonunu bekleyen bir iptal), `paidPlan`, `paidPlanName` ve `paidUntil` (daha ucuz bir plana geçildikten sonra `paidUntil` tarihine kadar ödenmiş olan daha pahalı bir plan; ikisi de null olabilir).
 
-#### `type Offer` ve `type Offers`
-`Offer` = Paddle'ın bir planı şu anda sattığı şey: `cents`, `currency` ve isteğe bağlı bir `trial` (`{interval: "day"|"week"|"month"|"year", frequency}`). Backend bunu Paddle'dan okur, böylece site ödeme ekranından farklı bir fiyat göstermez. `Offers` = plan -> interval -> `Offer` şeklinde kısmi bir harita.
+#### `type Offer`, `type Offers` ve `type Intervals`
+`Offer` = Paddle'ın bir planı şu anda sattığı şey: `cents`, `currency` ve isteğe bağlı bir `trial` (`{interval: "day"|"week"|"month"|"year", frequency}`). Backend bunu Paddle'dan okur, böylece site ödeme ekranından farklı bir fiyat göstermez. `Offers` = plan -> interval -> `Offer` şeklinde kısmi bir harita. `Intervals` = plan -> satın alınabildiği aralıklar şeklinde kısmi bir harita; Paddle kodu olmayan bir planınki yoktur.
 
 #### `type UsageCharge`
 Planın kredisinin üstündeki kullanım; her hafta ve iptalden önce tahsil edilir. Alanlar: `at`, `cents`, `status` (`"charged" | "waiting" | "failed" | "uncollectible" | "unsure"`), `reason` (`"week" | "cancel" | "end"`), `months` (bunun ne kadarının hangi aya ait olduğu), `refundedCents` (Paddle'daki iadeler ve itirazlı ödeme iadeleri, chargeback), `fromBalance` (karttan değil bakiyeden ödendi).
@@ -138,20 +138,20 @@ Bir birleşim (union). `{ enabled: false, note? }` — ödemeler kapalı; `note`
 #### `type Balance`
 Önceden ödenmiş para (Solo plan oyunları bunu planlarının üstündeki bölgeler için harcar). `cents` (kullanım bunu aştıysa sıfırın altında), `stopRegionsCents` (ücretsiz olanların üstündeki bölgeler, bakiye bu seviyeye düştüğünde yeni oda almaz), `stopGameCents` (oyun bu seviyede yeni hiçbir şey almaz; çalışanlar kalanla biter), `amounts` (hazır tutarlar), `minCents` ve `maxCents` (aradaki herhangi bir tutar yazılabilir), `topups` (`{at, cents, refundedCents}`), `gifts` (`{at, cents}`, yöneticinin verdiği, kimsenin ödemediği).
 
-#### `monthsInYear`
-Sabit `10`. Bir yıl on ay tutar (iki ay bedavadır).
+#### `monthsInYear` (özel)
+Sabit `10`. Bir yıl on ay tutar (iki ay bedavadır). Yalnızca Paddle fiyatının olmadığı zaman için bir tahmindir.
 
-#### `dollarsOf(plan, interval = "month")`
-Planın `price` string'ini `plans` içinden okur, rakamlar ve noktalar dışındaki her şeyi siler ve sayıya çevirir (plan bilinmiyorsa ya da metinde sayı yoksa 0). `"year"` için `monthsInYear` ile çarpar. Örnek: fiyat `"$12"` aylık 12, yıllık 120 verir. Ödeme formunda ve başvuru (apply) sayfasında kullanılır.
+#### `buyable(plan, interval, intervals)`, `shownInterval(plan, wanted, intervals)`
+Bir planın bir aralık için satın alınıp alınamayacağı: ücretsiz olan her zaman, `intervals` null iken de (ödemeler kapalı, liste fiyatlarından başkası yok) hepsi. `shownInterval` bir kartın gösterdiği aralıktır: yıllık satılmayan bir plan ayını korur, hiç satılmayan bir plan, örneğin birinde hâlâ duran ama satıştan kalkmış olan, aylık fiyatını gösterir. Onu `billing.test.ts` sınar.
 
 #### `money(amount, currency = "USD")`
 `Intl.NumberFormat("en-US", {style: "currency"})` ile biçimlendirir. Tam sayılar ondalık göstermez, diğerleri iki basamak gösterir (`minimumFractionDigits: amount % 1 === 0 ? 0 : 2`). Örnek: `money(12)` = `"$12"`, `money(12.5)` = `"$12.50"`.
 
 #### `priceText(plan, interval, offers?)`
-Paddle'ın `offers[plan][interval]` değeri varsa onun cent ve para birimini biçimlendirir. Yoksa binlik ayraçlı `"$" + dollarsOf(plan, interval)` değerine döner. Plan seçicide, abonelik kartında ve ödeme formunda kullanılır.
+Paddle'ın `offers[plan][interval]` değeri varsa onun cent ve para birimini biçimlendirir. Yoksa planın kendi fiyatı (`plan.cents`), bir yıl on ay olarak. `plan`, `id` ve `cents` taşıyan bir plandır. Açılış sayfasının kartlarında, plan seçicide ve ödeme formunda kullanılır.
 
 #### `twelveMonthsText(plan, offers?)`
-Bir yılın ay ay ne tutacağı (aylık fiyatın 12 katı); yıllık fiyatın yanında üstü çizili gösterilir. Biliniyorsa Paddle aylık teklifini kullanır, yoksa `dollarsOf(plan, "month") * 12`.
+Bir yılın ay ay ne tutacağı (aylık fiyatın 12 katı); yıllık fiyatın yanında üstü çizili gösterilir. Biliniyorsa Paddle aylık teklifini kullanır, yoksa `plan.cents`'in on iki katını.
 
 #### `trialText(trial)`
 Deneme yoksa `""` döndürür, varsa `for <frequency> <interval>` döndürür; frequency 1 değilse sonuna `s` eklenir. Örnekler: `for 14 days`, `for 1 month`. Yalnızca İngilizce.
@@ -161,9 +161,6 @@ Deneme yoksa `""` döndürür, varsa `for <frequency> <interval>` döndürür; f
 
 #### `dayText(iso)`
 Bir ISO tarihini `en-GB` ve UTC saat dilimiyle `12 December 2026` olarak biçimlendirir. Null için `""` döndürür. Abonelik kartında ve bakiye görünümünde kullanılır.
-
-#### `planName(plan)`
-`plans` içinden bir planın görünen adı; null, undefined ya da bilinmiyorsa `""`.
 
 ### `Ansekai/frontend/src/lib/color.ts`: renkler ve ne kadar okunabildikleri
 
@@ -322,7 +319,7 @@ Onay sayfasında ve "Connected apps" bölümünde hangi uygulamanın bağlandı�
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `monthsInYear` (billing.ts) | 10 | Bir yıl on ay olarak fiyatlanır. |
+| `monthsInYear` (billing.ts) | 10 | Paddle'da fiyatı yokken bir yıl on ay olarak fiyatlanır. |
 | `centsOf` üst limit | 100000 dolar | Daha büyük yazılan tutarlar null verir. |
 | `pausedNote` | "Online purchases are paused..." | Ödemeler kapalıyken varsayılan ödeme (checkout) metni. |
 | `contrast` (color.ts) | 1 ile 21 | Hiç okunmazdan beyaz üzerinde siyaha kadar. |
@@ -345,9 +342,8 @@ Onay sayfasında ve "Connected apps" bölümünde hangi uygulamanın bağlandı�
 - Veri çekiciler hata durumunda farklı davranır. `getCurrentUser`, `getBilling`, `getPlanRequest` her hatayı yutar ve güvenli bir varsayılan verir. `getGames` ve `getGame` OK olmayan cevapta fırlatır. `getRegions` OK olmayan cevapta boş değer döndürür ama ağ hatasında fırlatır. `getOAuthRequest` OK olmayan cevapta null döndürür ama ağ hatasında fırlatır. Bu yüzden arızalı bir backend "çıkış yapılmış" ya da "ödemeler kapalı" gibi görünebilir.
 - `getGame`, 503'te `redirect()` çağırır. Bu içeride bir hata fırlatır, bu yüzden onu hatayı yutan bir `try/catch` içine sarmayın.
 - `getBilling`'in hatada `{enabled: false}` döndürmesi, geçici bir backend sorununun "ödemeler duraklatıldı" metnini göstermesi demektir.
-- `Billing` bir birleşimdir (union): önce `billing.enabled` kontrol edin. `offers`, enabled olsa bile null olabilir (Paddle'a ulaşılamıyor); bu durumda yardımcılar (`priceText`, `twelveMonthsText`) `plans` içindeki site fiyatını kullanır.
-- Sitenin gösterdiği fiyatlar ödeme ekranıyla uyuşmalıdır. `dollarsOf` yerine canlı `offers` ile `priceText` tercih edin.
-- `dollarsOf`, fiyatı `site-data.ts` içindeki bir gösterim string'inden okur. Biri fiyat metninin biçimini değiştirirse (örneğin "12 USD"), temizleme kuralları yine yalnızca rakamları ve noktaları okur, ama "$1.2k" gibi bir string bunu bozar.
+- `Billing` bir birleşimdir (union): önce `billing.enabled` kontrol edin. `offers`, enabled olsa bile null olabilir (Paddle'a ulaşılamıyor); bu durumda yardımcılar (`priceText`, `twelveMonthsText`) planın kendi fiyatını kullanır.
+- Sitenin gösterdiği fiyatlar ödeme ekranıyla uyuşmalıdır: canlı `offers` ile `priceText` kullanın. Bir aboneliğin ne tuttuğu aboneliğin kendisindedir (`cents`), asla planın şimdi satıldığı fiyatta değil.
 - `color.ts` kontrol edilmiş bir renk bekler. `red` gibi bir metinde `contrast` ve `lettersOn` anlamsız sonuç verir; rengi bir kişi yazdıysa önce `isHex` sorun.
 - `contrast` ve `lettersOn` sunucuda da vardır (`filling.cpp` içinde `contrast` ve `letters_on`). İki tarafı birlikte değiştirin.
 - `i18n.ts`: `turkish`, `Dictionary` olarak tiplendiği için `english`e eklenen bir anahtarı `turkish`e eklememek (ya da tersi) derleme hatasıdır. Bu bilerek böyledir.

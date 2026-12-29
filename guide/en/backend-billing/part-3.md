@@ -1,13 +1,15 @@
-# backend-billing — part 3: money sums and the Paddle client
+# backend-billing — part 3: money sums, the Paddle client, the prices and the page Plans
 
 ## What this part is
 
 **Ansekai** is the game backend platform. Players and studios pay for **plans** (free, solo, studio, unlimited and so on). The seller of the plans is **Paddle** (Paddle Billing). Paddle keeps the cards, invoices and taxes, so Ansekai never sees a card number. Ansekai only talks to the Paddle HTTP API and receives **webhooks** (HTTP calls that Paddle sends to us when something happened).
 
-This part covers two small `.cpp` files of the billing module:
+This part covers the smaller `.cpp` files of the billing module:
 
 - `money.cpp` is pure arithmetic. It has no database, no network and no clock. It decides how much a month of use owes, which plan counts for a month, where a month starts and ends, how a prepaid balance pays old debts, and what a charge result means. Because it is pure, every rule has a unit test in `backend/tests/billing_test.cpp`.
 - `paddle.cpp` is the thin HTTP client for Paddle (it uses libcurl) and the check of the webhook signature. All the larger flows (checkout, subscriptions, weekly overage charge, webhook handler) live in `billing.cpp` (another part of this guide) and call into these two files.
+- `prices.cpp` keeps what the plans are sold for: the codes of Paddle, in `site_settings.prices`.
+- `plan_routes.cpp` has the routes of the page Plans of the admin side, which makes and sells plans, and the words of its critical actions.
 
 Words used here: **overage** is money a game spends above the credit its plan includes. It is charged to the card of the account. **Cents** are the unit of every amount, as `int64_t` integers. A **month** is a text `YYYY-MM`. **Main** is the one server that owns accounts and payments.
 
@@ -61,10 +63,10 @@ Picks the plan whose credit counts for a month. `plans` are the plan ids the acc
 
 Rules, in order:
 1. If any of the plans is the unlimited plan (`ansekai::auth::kUnlimited`, found through `find_plan`), return it at once. The unlimited plan pays for everything, so that month owes nothing.
-2. Otherwise return the plan with the largest `included_cents`. A plan id that `find_plan` does not know is skipped.
+2. Otherwise return the plan with the largest `included_cents`; of those with the same credit the one with the most `included_runs`, then the dearest, then the last by id. A plan id that `find_plan` does not know is skipped.
 3. If nothing was picked (the list is empty or no id is known), return `now`.
 
-Why: a month that began on a dearer plan must not be charged against a cheaper plan that was taken later in the month. Pure function; no side effects. Edge: on a tie of `included_cents` the first plan in the list wins (the comparison is strict "greater"). Note that `now` is returned as is, even if it is unknown; the caller runs `find_plan` on the result and must handle "not found" (the caller in `billing.cpp` does `auto plan = find_plan(...)`).
+Why: a month that began on a dearer plan must not be charged against a cheaper plan that was taken later in the month. Pure function; no side effects. Edge: the order of the list never matters, so two looks at the same month give the same bill. Note that `now` is returned as is, even if it is unknown; the caller runs `find_plan` on the result and must handle "not found" (the caller in `billing.cpp` does `auto plan = find_plan(...)`).
 
 #### `month_range(const std::string &month)` returns `std::pair<std::string, std::string>`
 
@@ -110,7 +112,7 @@ How many seconds a webhook signature time may differ from the clock of this serv
 
 #### Unnamed namespace: `struct Endpoint`, `sandbox`, `production`, `fallback`, `collect`
 
-- `struct Endpoint { std::string base_url; std::string api_key; }` is where one environment lives and its key.
+- `struct Endpoint { std::string base_url; std::string api_key; bool keys; }` is where one environment lives, its key, and whether the secret of its webhook is there too.
 - `Endpoint sandbox;` and `Endpoint production;` are global variables filled by `configure`. `std::string fallback = "sandbox";` is the default environment name.
 - `collect(char *data, size, count, void *output)` is the libcurl write callback. It appends the bytes received to the `std::string` that `output` points to and returns the number of bytes handled (returning less would make curl stop with an error).
 
@@ -123,6 +125,9 @@ Stores the endpoints. Sandbox URL is `config.paddle_api_url` or, if that is empt
 #### `environment()` returns `std::string`
 
 Which environment is in use now: `"sandbox"` or `"production"`. It reads `ansekai::site::settings()->paddle_environment` (what the admin picked in the settings). If that is empty it returns `fallback` (the env file value, `ANSEKAI_PADDLE_ENVIRONMENT`, default `sandbox`; `core/config.cpp` rejects any other value at start). It copies the string first because the settings can be reloaded while this runs (the settings pointer is a shared snapshot). Called by `call`, and by `billing.cpp` in several places (for example choosing which webhook secret and settings are active, and the status route that returns `environment`).
+
+#### `has_keys(const std::string &environment)` returns `bool`
+Has an environment its API key and the secret of its webhook. It can sell then, its prices come on top.
 
 #### `call(std::string_view method, const std::string &path, const json &body = nullptr)` returns `Answer`
 
@@ -145,7 +150,10 @@ Steps:
 Side effects: one blocking HTTP request (up to 20 s), so do not call it while holding a lock you cannot afford to hold, or on a thread that must not block. The API key is never logged. Edge cases: the key can be empty (not configured), then Paddle answers 401 or 403. A body that is not JSON leaves `body` null with the real status kept. The path is put in the URL as is; callers must percent-encode user input (billing.cpp has `percent_encode` for the customers lookup). Since the same path and verb appear in the log, never put secrets in the path.
 
 #### `silent()` returns `bool`
-Did the last call get no answer at all, less than a minute ago. The rounds of charges stop then.
+Did the last call get no answer at all, less than a minute ago. The rounds of charges and `check_overdue` stop then.
+
+#### `class Place`, `busy()`, `failed(answer)`
+A request that calls Paddle holds a thread that serves everybody, up to 20 seconds when Paddle hangs. `kPlaces` (3) of them wait at once: the checkout of an account without a customer, cancel, resume, portal, retry, top-up, and the codes an admin types. The next one finds `taken` false and answers `busy()`, 503 `paddle_busy` with `Retry-After`, before anything of the account is counted for it. `failed` is the 502 `paddle_error` with the words of `problem`.
 
 #### `problem(const Answer &answer)` returns `std::string`
 
@@ -172,11 +180,75 @@ Steps:
 
 Important: `body` must be the raw bytes as received, not parsed and re-written JSON, or the HMAC will not match. Called in `billing.cpp` in the webhook route: first with the secret of the active environment and, on failure, with the other environment's secret. If the other secret matches, the route answers with `{"ignored": <environment>}` (taken as heard so Paddle stops retrying, but it changes nothing). If neither matches, it logs the `why` text and answers 401 `invalid_signature`. `now_seconds` is passed by the caller (so tests can set the clock).
 
+### `backend/src/billing/prices.cpp` — what the plans are sold for
+
+A price of Paddle is known by its code, like `pri_01...`. `site_settings.prices` has one **book** for each environment: `{"sandbox": {"sell": [...], "old": [...], "imported": true}, "production": {...}}`. `sell` has one entry at most for a plan and an interval, `old` every one that was replaced, the newest first. An entry is `{plan, interval, id, again, cents, currency, trial, replacedAt}`: `again` is the same price without its trial, `cents`, `currency` and `trial` are what Paddle said of it, `replacedAt` when it was sold last. Releases before 1.25.0 read and write the same column and leave out what they don't know.
+
+#### `book_from(prices, environment)`, `put_book(...)`, `book_of(environment)`
+Read and write the book of an environment. `book_of` takes the settings in memory. An entry that is no price is left out.
+
+#### `runs(environment)` and `sells(environment)`
+Two questions that aren't the same. `runs`: the keys are there and there is any entry, sold or old. Then the webhook, cancels, the card page and the charges work. `sells`: a plan that is sold has a price. Only then there is a checkout, the site shows prices, and the admin can turn payments on or move them there.
+
+#### `sold(environment)`, `price_for(book, plan, interval)`, `price_with(book, code)`, `last_known(book, plan, interval)`
+The prices of plans that are sold; the entry in `sell` of a plan and an interval, also of a stopped plan; the entry with a code, sold or old, as itself or as the one without the trial; the newest entry with an amount, for the expected revenue. They give a pointer into the book, which has to live as long.
+
+#### `still_sold(book, price, now)`
+Can a new subscription begin with this price? Yes when its plan is sold or was stopped less than a day ago (`plan_store::kCheckoutFor`), and the price is in `sell` or was replaced less than a day ago. A checkout that stood open then still ends well. Later the plan isn't given: the proof of a checkout has no time in it, so this is the only thing that ends an old one.
+
+#### `owner_of(book, code, plan, interval)`
+Who has this code already, as `id` or as `again`, sold or old, when it isn't this plan and interval. A code belongs for good to the place it was first saved for. Paddle only tells the price of a subscription, so a code that moved to another plan would move everybody who pays it.
+
+#### `replace(book, plan, interval, next, now)`
+Sells a plan for another price, or for none. The one before goes to the front of `old`, the new one leaves `old` when it was there. Sets `imported`: from now on the env file has no word.
+
+#### `listed(price)`, `valid_code(code)`, `offers(prices)`
+A price of Paddle as this server reads it, nothing in it can throw. Whether a text is a code at all: letters, digits and underscores behind `pri_`, because it becomes a part of an address. Prices in the shape of the site.
+
+#### `take_over(database, environment, list)`, `read_list(...)`
+Until 1.25.0 the prices stood in the env file. At the start of a main, for each environment without `imported`: with entries in `sell` only the flag is set, the admin picked them on the page of a release before. Without entries the list of the env file goes into `sell` and `old` stays. Nothing happens for an empty list. `read_list` leaves out what can't be sold and the log names it: a line nobody looks at any more never keeps a server from starting. Paddle isn't asked here.
+
+#### `learn(database, environment, read)`
+Writes what Paddle said of prices beside them, when it is new. The row of the settings is held while it does.
+
+### `backend/src/billing/plan_routes.cpp` — the page Plans of the admin side
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/api/admin/plans` | everything the page shows |
+| GET | `/api/admin/plans/price` | one code as Paddle has it, `environment` and `id` in the query. 404 `price_not_found`, 409 `payments_not_configured`, 502 `paddle_error`, 503 `paddle_busy` |
+| POST | `/api/admin/plans/create` | critical: `{revision, plan, prices?}`. `prices` is `{sandbox: {month, year}, production: {month, year}}`, each `{id, again}` or null. A plan is sold at once unless `sold` is false |
+| POST | `/api/admin/plans/save` | critical: `{revision, id, limits?, cents?, budgets?, prices?}`, one confirmation for everything that changes. What isn't named stays. `limits`, `cents` and `budgets` only while nobody ever had the plan (409 `plan_used`). `prices` is like in `create`: an environment that isn't there stays, null takes a price away, and an interval that has a price has to be named (400 `invalid_request`) |
+| POST | `/api/admin/plans/sell`, `/api/admin/plans/delete` | critical: `{revision, id}` |
+| POST | `/api/admin/plans/change` | `{id, name, note, featured}` |
+| POST | `/api/admin/plans/stop`, `/api/admin/plans/trial` | `{id}` and `{id, on}` |
+
+Every change answers with the whole of `GET /api/admin/plans`. The checks of the plans are in [`plan_store.cpp`](../backend-auth/part-1.md), those of the prices here.
+
+#### `page()`
+Each living plan like `auth::plan_json` and `stoppedAt`, `used` (did anybody ever have it), `accounts`, `subscriptions`, `budgets`, `trial` and `prices` for both environments. Beside them `keys` (which environments can be asked), `environment` (the one that runs), `most` and `revision`.
+
+#### `revision_of(standing)`
+The state an admin decided on, as 16 letters: every plan, and which code belongs where. What Paddle says of a price is no part of it, that is learned while somebody has the page open. Each critical body carries it.
+
+#### `read_change(...)`, `carry_out(...)`, `run_change(...)`, `words_of(...)`
+A critical change is read and checked first, with Paddle asked outside of a transaction. `carry_out` then holds the settings and every plan in one transaction, compares the revision with what the database has, and does the change, or answers 409 `plans_changed` and reads everything into memory again. Without `keep` it undoes the change: that is how `words_of` knows, before a code is mailed, whether it would work. `run_change` is the route, `words_of` the function `critical::describe` gets, both go through the same reader (`create_plan`, `save_plan`, `sell_plan`, `delete_plan`).
+
+#### `read_slot(environment, book, plan, interval, typed, place)`
+One code an admin typed, against the entry there is. The same one is left alone and not asked. Another one: `price_not_sold` (400) for one Paddle doesn't have, that is archived or doesn't renew every month or year; `price_taken` (409, with `plan` and `interval`); `price_currency` (400) when it isn't in dollars; `price_not_same` (400) for a twin that has a trial or costs something else. Each answer has the `price` it is about. A price that goes away is never asked. `read_codes` does this for every code of a change, one place at Paddle for all of them.
+
+#### `month_differs(stored, plan, slots)`
+For real money the month costs what the plan says, else 409 `price_differs` with `price`, `listed` and `paddle`. It is asked once the whole change is known, so the price of a plan and its code move together in one save, whatever stood there before. A save that touches neither of them isn't held up by a price from the env file that costs something else. In the sandbox the difference is only a line in the words.
+
+#### `limits_text`, `price_text`, `save_words`, `add_notes`
+The words of the mails in English and Turkish: what a save changes, every number and every price before and after, every limit, a price with its code, its name in Paddle, amount and trial, what the plan and Paddle say when they differ, and that payments begin when it is the first price for the environment that runs, also when its plan isn't sold (`runs`).
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
 |---|---|---|
 | `kTimeoutSeconds` | 20 | Total time out of one Paddle API call |
+| `kPlaces` | 3 | Requests that wait for Paddle at once |
 | `kSignatureTolerance` | 300 s | Largest clock difference accepted for a webhook signature (both directions) |
 | Sandbox base URL | `https://sandbox-api.paddle.com` | Used unless `ANSEKAI_PADDLE_API_URL` is set |
 | Production base URL | `https://api.paddle.com` | Used unless `ANSEKAI_PADDLE_API_URL` is set |

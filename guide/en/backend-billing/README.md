@@ -11,7 +11,7 @@ In plain words, billing does these jobs:
 3. It charges **overage**: money a game spends above the credit its plan includes. Overage is charged to the card every week, up to limits the developer set.
 4. It keeps a **balance** (a top-up, money paid in advance). Solo accounts have no card, so they pay overage from the balance. So does a paid plan without a subscription, like one the admin gave.
 5. It writes the **spend rules** of every account (what it may spend above its plan) so the game servers can stop spending at the right point.
-6. It serves the admin controls: payments on/off, which Paddle prices are sold, trials, revenue.
+6. It serves the admin controls: payments on/off, the plans with their Paddle prices and trials, revenue.
 
 Words used in this guide:
 
@@ -40,7 +40,7 @@ Who calls billing (checked with grep):
 - `backend/src/site/users.cpp`: `give_plan`, `cancel_plan`, `kMaxGiftMonths`.
 - `backend/src/site/plan_requests.cpp`: `give_plan`, `kMaxGiftMonths`.
 - `backend/src/games/routes.cpp`: `subscribed`, `refresh_limits`.
-- The browser (panel and landing page) through the `/api/billing/*` and `/api/admin/payments*` routes.
+- The browser (panel and landing page) through the `/api/billing/*`, `/api/admin/payments` and `/api/admin/plans*` routes.
 - Paddle through `POST /api/billing/paddle`.
 
 What billing calls: Paddle (libcurl), the database (`db::Database`, `db::Transaction`), `auth` (plans, crypto), `usage` (month spend, standing), `games` and `loops` (limits after a plan change), `game_mail::try_again` (mails that wait), `network::homes::push_user`, and the `site` module (settings, alerts, notices, mail, terms).
@@ -56,6 +56,8 @@ What billing calls: Paddle (libcurl), the database (`db::Database`, `db::Transac
 | `backend/src/billing/money.cpp` | pure arithmetic: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome`, `counts_since` | [part 3](part-3.md#backendsrcbillingmoneycpp--the-sums-of-billing-no-database) |
 | `backend/src/billing/counted.cpp` | which use has a price: `follow`, `measure_all`, `measure_one`, `priced`, `rest` | [part 2](part-2.md) |
 | `backend/src/billing/paddle.cpp` | libcurl client for Paddle and the webhook signature check | [part 3](part-3.md#backendsrcbillingpaddlecpp--the-paddle-http-client-and-the-webhook-signature-check) |
+| `backend/include/ansekai/billing/prices.hpp`, `backend/src/billing/prices.cpp` | what the plans are sold for: the codes of Paddle, sold and old, and the import from the env file | [part 3](part-3.md#backendsrcbillingpricescpp--what-the-plans-are-sold-for) |
+| `backend/include/ansekai/billing/plan_routes.hpp`, `backend/src/billing/plan_routes.cpp` | the page Plans of the admin side and the words of its critical actions | [part 3](part-3.md#backendsrcbillingplan_routescpp--the-page-plans-of-the-admin-side) |
 | `backend/src/billing/ARCHITECTURE.md` | how the parts fit, flows, state, threads, failures, tests, recipes | [ARCHITECTURE.md](../../../backend/src/billing/ARCHITECTURE.md) |
 
 Useful sections inside each part: "Settings, constants and limits" (every number), "Things that bite" (traps) and "How to change it" (recipes) exist in parts 1, 2 and 3.

@@ -244,11 +244,7 @@ Diğer dosyalardaki aynı küçük yardımcılar. Buradaki `trimmed` her iki uç
 
 #### `askable(plan, current)`
 
-Plan istenebiliyorsa doğrudur: satın alınabilir bir plandır (`auth::choosable_plan`), `solo` değildir, hesap sınırsız planda değildir, plan mevcuttur ve mevcut plandan daha fazla dolar tutar (ya da mevcut plan bilinmiyordur). Gereksiz istekleri ya da daha ucuz bir plan istemeyi engeller.
-
-#### `plan_name(id)`
-
-Mailler için ilk harfi büyütür (`studio` olur `Studio`).
+Plan istenebiliyorsa doğrudur: satılıyordur (`auth::sellable_plan`) ve ücretlidir, hesap sınırsız planda değildir, herkes de sınırsız değildir ve plan şimdikinin üstündedir (`auth::plan_rank`; bilinmeyen biri her planın altındadır). Gereksiz istekleri ya da daha ucuz bir plan istemeyi engeller. Admin yerine ücretli ve yaşayan herhangi bir planı verebilir, satılsa da satılmasa da.
 
 #### `request_json(row, at = 0)`
 
@@ -341,7 +337,7 @@ Bu çekirdek dosyadır. Ayarların kopyasını tutar, bu sunucunun hangi istekle
 - `kAdminPathBytes = 8`: yönetici yolu için rastgele baytlar (16 onaltılık harf).
 - `kMaxDocsUrl = 300`: en uzun docs ya da heartbeat adresi.
 - `kSiteWait = 10`, `kAuthWait = 120`: flood yapan bir adresin beklediği saniyeler (giriş yolları daha uzun bekler).
-- `kAuthPaths`: kendi daha sıkı sınırı olan 9 yol öneki (login, register, forgot, reset, account email, setup, admin second factor, admin alerts test, `/oauth/`).
+- `kAuthPaths`: kendi daha sıkı sınırı olan 11 yol öneki (login, register, forgot, reset, account email, setup, admin second factor, admin unlock, admin confirm, admin alerts test, `/oauth/`).
 - `kGamePaths`: oyunlara ait 10 önek (`/api/players/`, `/api/link/`, `/api/data/`, `/api/realtime/`, `/api/plugins/call`, `/api/storage/`, `/api/socket`, `/api/rooms/`, `/api/cache/`, `/api/content`). Özel bir sitede ve node'larda açık kalırlar ve site flood sınırı yerine oyun geliştiricisinin koyduğu sınırları izlerler.
 
 #### `mutex` ve `current`
@@ -358,7 +354,7 @@ Bu çekirdek dosyadır. Ayarların kopyasını tutar, bu sunucunun hangi istekle
 
 #### `settings_json(settings, local)`
 
-Ayarların herkese açık JSON'u: `setup`, `local`, `language`, `public`, `landing`, `signIn`, `signUp`, `role`, `unlimited`, `preRegistration`, `planRequests`, `docsUrl`, `legal` (ayrıştırılmış JSON), `content` (ayrıştırılmış JSON), `hero` (`hero::shown()`, başlığın arkasındaki sahnelerin sırası ve gösterilenleri). Gizli bilgiler asla içinde yoktur.
+Ayarların herkese açık JSON'u: `setup`, `local`, `language`, `public`, `landing`, `signIn`, `signUp`, `role`, `unlimited`, `preRegistration`, `planRequests`, `docsUrl`, `legal` (ayrıştırılmış JSON), `content` (ayrıştırılmış JSON), `hero` (`hero::shown()`, başlığın arkasındaki sahnelerin sırası ve gösterilenleri), `plans` (satılan planların `auth::plans_json` hali, fiyata göre). Gizli bilgiler asla içinde yoktur.
 
 #### `regions(request)`
 
@@ -374,9 +370,11 @@ Ayarların herkese açık JSON'u: `setup`, `local`, `language`, `public`, `landi
 
 #### `admin_state(request)`
 
-`GET /api/admin/state`. Yalnızca yönetici. `settings_json` artı `adminPath`, `region`, `nodeName`, `heartbeatUrl` ve `nameLocked` (bu sunucudan başka herhangi bir üye varsa doğru, çünkü üyeler bu sunucuyu adıyla tanır).
+`GET /api/admin/state`. Yalnızca yönetici. `settings_json` artı satılmayanlar dahil yaşayan bütün planlarla `plans`, `adminPath`, `region`, `nodeName`, `heartbeatUrl` ve `nameLocked` (bu sunucudan başka herhangi bir üye varsa doğru, çünkü üyeler bu sunucuyu adıyla tanır).
 
 `admin_of` değil `admin_before_second_step` kullanır ve cevaba `secondStep` ekler: yalnız kural açıkken ve bu adminin TOTP'si yokken false. Panel o zaman ikinci adım kurulumundan başka bir şey göstermez.
+
+Bu oturumun admin tarafı kapalıyken cevap yalnız `critical::locked_state`'tir: `locked`, `needs`, gizlenmiş `email`, `language` ve `adminPath`. Açıkken `locked: false` ve `gate` vardır; `gate`, bu sunucunun şifreyi ve iki kodu hiç isteyip istemediğini söyler. `ANSEKAI_ADMIN_SECOND_STEP=false` ile false'tur: o zaman panelin kilitleyecek bir şeyi yoktur.
 
 #### `web_address(body, name, current)`
 
@@ -420,7 +418,11 @@ Sır kolonları (`network_secret`, `gossip_key`, `ticket_private`, `member_secre
 
 Oturum açmış yönetici kullanıcıyı yalnızca şu durumda döndürür: kurulum tamamlanmıştır, `admin_path` boş değildir, `X-Ansekai-Admin` header'ı `admin_path` ile aynı uzunlukta ve aynı baytlardadır (`CRYPTO_memcmp` ile karşılaştırılır, sabit zamanlı) ve `auth::request_user`, `is_admin` olan bir kullanıcı bulur. Aksi halde hiçbir şey. Bu modüldeki ve başka birçok yerdeki her yönetici route'u bunu kullanır.
 
-İkinci adım zorunlu olduğundan beri önce `admin_before_second_step` çağrılır; `second_step_required` true ise ve `auth::second_factor::required(database, admin->id)` adminin TOTP'si olmadığını söylüyorsa hiçbir şey dönmez (yani her yerde 404).
+İkinci adım zorunlu olduğundan beri önce `admin_before_second_step` çağrılır; `second_step_required` true ise ve `auth::second_factor::required(database, admin->id)` adminin TOTP'si olmadığını söylüyorsa hiçbir şey dönmez (yani her yerde 404). Sonra `auth::admin_session` bu oturumun admin tarafını açtığını söylemelidir.
+
+#### `site::admin_before_unlock(request)`
+
+Son denetimi olmayan `admin_of`: adminin her şeyi var, oturumu admin tarafını henüz açmadı. Yalnız `critical.cpp`'nin onu açan ve kilitleyen route'ları kullanır.
 
 #### `site::admin_before_second_step(request)`
 
@@ -428,7 +430,7 @@ Oturum açmış yönetici kullanıcıyı yalnızca şu durumda döndürür: kuru
 
 #### `site::set_second_step_required(required)`
 
-`second_step_required` bayrağını saklar (`std::atomic<bool>`, başlangıçta true). `main.cpp` bunu `config.admin_second_step`'ten ayarlar.
+`second_step_required` bayrağını saklar (`std::atomic<bool>`, başlangıçta true). `main.cpp` bunu `config.admin_second_step`'ten ayarlar. `site::second_step_required()` onu okur: kapalıyken kilit açma ve kritik işlerin kodları da kapalıdır.
 
 #### `site::settings()`
 
@@ -456,6 +458,32 @@ Dosyanın en önemli fonksiyonu; `router.set_gate` ile ayarlanır, ayrıca `stor
 #### `site::add_routes(router, config)`
 
 Sınırları ve herkese açık origin'i saklar, sonra `GET /api/site`, `GET /api/site/regions`, `POST /api/setup` (o ve `GET /api/site`, `config`'i referansla yakalar, yani config router'dan uzun yaşamalıdır), `GET /api/admin/state`, `POST /api/admin/settings`, `/api/admin/legal`, `/api/admin/content` route'larını kaydeder ve `hero::add_routes` çağırır (bölüm 1).
+
+### `include/ansekai/site/critical.hpp` ve `src/site/critical.cpp`: admin tarafının kapısı
+
+#### `kTable`
+`/api/admin/` altındaki her POST route'u, `Kind` değeriyle: `Plain` (açık admin tarafı yeter), `Critical`, ya da `asks(body, settings)` fonksiyonuyla `Sometimes`; sitenin ayarları kimin girebileceğini değiştirdiğinde olduğu gibi. Kritik olanın sözleri için bir fonksiyonu vardır. Planlarınki `describe` üzerinden `billing/plan_routes.cpp`'den gelir.
+
+#### `describe(path, words)`
+Şeylerini daha iyi bilen bir modül, yollarından birinin sözlerini kendi `add_routes`'unda verir. Fonksiyon veritabanını, gövdeyi ve sitenin Türkçe konuşup konuşmadığını alır. İlki işin adını söyleyen bir satır listesi döndürür, ya da işin vereceği hatayı (`std::unexpected(error_response(404, "plan_not_found"))`).
+
+#### `in_quotes(text)`
+İsteğin bir metni, sözlerin içinde: tek satır, 200 harf, tırnak içinde, kendi tırnakları ve görünmeyen işaretleri olmadan.
+
+#### `check_routes(router)`
+`main.cpp` bütün route'lar eklenince bir kez çağırır. Bir şeyi değiştiren ama tabloda olmayan, ağ thread'inde çalışan, kritik olup gövdesini akıtan ya da sözleri olmayan bir admin route'u için ve route'u olmayan bir tablo satırı için fırlatır; sunucu başlamaz.
+
+#### `guard(request)`
+Router her blocking ve akış handler'ından önce ona sorar. Admin tarafının POST'u olmayanı, sıradan olanı ve ikinci adım zorunlu değilken her şeyi bırakır. Gerisi için: açık bir admin tarafı yoksa 404, nesne olmayan bir gövdeye 400, 409 `admin_email_required`. `X-Ansekai-Confirm` yoksa sözlerle 403 `confirm_required`, ya da işin hatası. Varsa `take_ticket` karar verir. `/api/admin/settings` ve `/api/admin/setup` sitenin açılıp kapanan bütün ayarlarını birden yazar, bu yüzden bu ikisinin sözleri bir kez daha yapılır: bu arada başkası birini değiştirdiği için postadakiler değillerse cevap 409 `confirm_changed` olur ve hiçbir şey geri çevrilmez. Handler'dan sonra cevap 300'ün altındaysa her admin `admin_done` alır, log'da her durumda bir satır olur.
+
+#### `open_ticket(...)`, `take_ticket(...)`, `spent(...)`
+Bir `admin_confirms` satırı ve postası; ve dönüş yolu. `open_ticket`, adminin postalarını kendi kilidi altında sayar (`line_up`): on dakikada beş. `take_ticket` bir şey karşılaştırmadan önce tek bir ifadeyle bir deneme alır, sonra hesaba, oturuma ve epoch'a (410 `code_expired`), özete (409 `confirm_changed`), koda (401 `wrong_code`) bakar ve satırı kullanıldı diye işaretler; bunu iki istekten yalnız biri yapabilir. Artık hiçbir şey açmayan bir bilet `spent`'e gider: iş yapıldıktan sonra cevabı kaybolabilir, bu yüzden aynı hesabın ve oturumun aynı isteği, biletin ömrü boyunca 409 `confirm_done` duyar, başka her şey 410 `code_expired`.
+
+#### `unlock`, `unlock_code`, `lock`, `confirm`
+Dört route. `unlock`, giriş ikisini az önce vermediyse `second_factor::ask`'a sorar, sonra bir kod postalar; e-postası olmayan admin hemen içeridedir. `confirm` önce sözleri yapar ve postaya yer arar, böylece olmayacak bir şey uygulamanın bir kodunu harcamaz.
+
+#### `renew_code(database)`
+`ansekai --admin-code` için: en yeni açık bilete yeni bir kod, sözleri, hesabı ve zamanıyla.
 
 ### `src/site/status.cpp` — durum sayfası ve dakikalık kontrol
 
@@ -581,6 +609,12 @@ Kendi iş parçacığındaki döngü: her turda, kurulumu yapılmışsa ve rol `
 | `kMaxReason` | 300 | Askı sebebi uzunluğu |
 | `billing::kMaxGiftMonths` | 120 | En uzun hediye |
 | `kAdminHeader` | `X-Ansekai-Admin` | Gizli yönetici yolunu taşır |
+| `kConfirmHeader` | `X-Ansekai-Confirm` | Kritik bir işin `<ticket>.<code>` değeri |
+| `auth::kAdminHours` | 8 | Bir oturumun admin tarafını kaç saat açık tuttuğu |
+| `kLifeMinutes` (`critical.cpp`) | 10 | Bir biletin ve kodunun ömrü |
+| `kTries`, `kMails` (`critical.cpp`) | 5, 5 | Bir biletin aldığı yanlış kod, bir adminin on dakikada aldığı posta |
+| `kMostLetters` (`critical.cpp`) | 200 | Sözlerin içinde isteğin bir metninden |
+| `kMaxFails`, `kFailWindowMinutes` (`second_factor.cpp`) | 10, 15 | Admin tarafındaki yanlış parola ve kodlar, sonra bekler |
 
 ## Isıran şeyler
 
@@ -599,10 +633,12 @@ Kendi iş parçacığındaki döngü: her turda, kurulumu yapılmışsa ve rol `
 - `run_status` içindeki `down_for` yalnızca bellekte yaşar; yeniden başlatmadan sonra kapalı olan bir bölge saymaya yeniden 1'den başlar (açık olay satırı `NOT EXISTS` korumasından dolayı yeniden kullanılır).
 - `text_field` ve `trimmed` gibi yardımcılar birkaç dosyada (anonim namespace'lerde) kopyalanmıştır ve paylaşılmaz; birindeki bir düzeltme diğerlerine ulaşmaz. Ayrıca `operations.cpp` içindeki `trimmed`, `plan_requests.cpp` içindekinden farklıdır.
 - İkinci adımı olmayan admin, `admin_state` ve ikinci adım route'ları dışındaki her admin route'undan 404 alır. Yalnız parolayla admin girişi yapan bir test veya yerel sunucu `ANSEKAI_ADMIN_SECOND_STEP=false` ister.
+- Admin tarafını açmamış bir oturum için de aynısı: ona yalnız `admin_state`, `unlock`, `unlock/code` ve `lock` cevap verir. Ondan önce çalışması gereken yeni bir route `admin_before_unlock` kullanır ve sunucu hakkında hiçbir şey söylemez.
+- Digest, gövdenin `nlohmann`'ın yeniden yazdığı hali üzerinedir. İsteğin başka bir şeyini, örneğin bir başlığını okuyan handler, onun için hiçbir kodun durmadığını bilmelidir.
 
 ## Nasıl değiştirilir
 
-1. **Yeni bir yönetici route'u ekleme** (örneğin users içinde): doğru dosyanın anonim namespace'inde bir handler yazın; `admin_of(request)` ile başlayın ve yoksa `error_response(404, "not_found")` döndürün; JSON'u `core::parse_json(request.body)` ile ayrıştırın ve `auth::is_json(request)` kontrol edin; en alttaki `add_*_routes` fonksiyonunda `RouteMode::Blocking` ile kaydedin. JSON'u `Response{.body = ...}` içinde `.dump()` ile döndürün.
+1. **Yeni bir yönetici route'u ekleme** (örneğin users içinde): doğru dosyanın anonim namespace'inde bir handler yazın; `admin_of(request)` ile başlayın ve yoksa `error_response(404, "not_found")` döndürün; JSON'u `core::parse_json(request.body)` ile ayrıştırın ve `auth::is_json(request)` kontrol edin; en alttaki `add_*_routes` fonksiyonunda `RouteMode::Blocking` ile kaydedin. Bir POST route'unun `critical.cpp` içindeki `kTable`'da da bir satırı olmalıdır, kritikse sözleriyle birlikte; yoksa sunucu başlamaz. JSON'u `Response{.body = ...}` içinde `.dump()` ile döndürün.
 2. **Operations'a yeni bir mağaza türü ekleme**: türü `version_api` içine ekleyin (API adresini ya da yoksa `"unity"` gibi bir işareti döndürün), cevabını `store_version` içinde okuyun, `store_name` içinde bir isim verin ve `save_listing` içindeki izin verilen türlere ekleyin. Veritabanında `kind` üzerinde bir CHECK varsa yeni bir migration ekleyin (eskisini asla düzenlemeyin).
 3. **Yeni bir site ayarı ekleme**: `site_settings` sütunu için bir migration ekleyin, alanı `include/ansekai/site/site.hpp` içindeki `struct Settings`'e ekleyin, `site::load` içindeki SELECT'in sonuna ekleyin ve satırdan okuyun (sütun sırasını koruyun), ön yüz ihtiyaç duyuyorsa `settings_json` içine koyun ve `admin_settings` içinde okuyun (`docsUrl` gibi "atlanırsa mevcut korunur" kuralını kullanın). Unreleased altına bir CHANGELOG satırı ekleyin.
 4. **Oyun tarzı bir route'u özel bir sitede ya da node'larda istemcilere açma**: yol önekini `site.cpp` içindeki `kGamePaths` listesine ekleyin (ve türdeki dizi boyutunu artırın).

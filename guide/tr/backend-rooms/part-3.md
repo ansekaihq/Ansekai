@@ -304,7 +304,7 @@ Odanın nerede çalışacağını seçer: (node, region) ya da bir hata kodu dö
 #### `ansekai::rooms` içindeki public fonksiyonlar (kontrol)
 
 ##### `regions_of(database, game_id)`
-Bir oyunun oda açtığı bölgeleri döndürür: oyunun seçtiği liste (`games.room_regions`), sahibinin planının izin verdiği kadarına (`plan.max_room_regions`) kısaltılmış; hesabın bu oyun için "extra regions" hakkı varsa (o zaman hepsi). Düşürülmüş bir plan ilk bölgeleri tutar. Liste boşsa bu sunucunun bölgesi. Oyun yoksa boş döndürür. Çağıranlar: `open`, matching, route'lar. Not: `*find_plan(...)` kontrol edilmeden dereference edilir (bilinmeyen bir plan adına sahip bir kullanıcı çökmeye yol açar; bunun olup olamayacağı belirsiz).
+Bir oyunun oda açtığı bölgeleri döndürür: oyunun seçtiği liste (`games.room_regions`), sahibinin planının izin verdiği kadarına (`plan.max_room_regions`) kısaltılmış; hesabın bu oyun için "extra regions" hakkı varsa (o zaman hepsi). Düşürülmüş bir plan ilk bölgeleri tutar. Liste boşsa bu sunucunun bölgesi. Oyun yoksa boş döndürür. Çağıranlar: `open`, matching, route'lar. Planını bu sunucunun bilmediği bir hesap Solo'nun limitlerini alır (`auth::plan_or_free`).
 
 ##### `extra_regions(database, game_id)`
 Sahibin `rules_of(...).extra_regions` değeri bu oyunu içeriyorsa true (her bölgede oda açan ve bakiyeden ödeyen bir Solo oyun). Oda sınırı için `open` ve route'lar tarafından kullanılır.

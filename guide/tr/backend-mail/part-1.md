@@ -58,6 +58,8 @@ Başlık dosyası hangi maillerin var olduğunu (şablon adları) ve dört fonks
 | `kSignUpCode` | `sign_up_code` | Kayıt e-postasının gerçek olduğunu kanıtlayan kod. |
 | `kResetCode` | `reset_code` | Yeni şifre için kod. |
 | `kEmailCode` | `email_code` | Bir hesabın yeni e-postasının gerçek olduğunu kanıtlayan kod. |
+| `kAdminCode` | `admin_code` | Admin tarafını açan ya da tek bir kritik işe izin veren kod. |
+| `kAdminDone` | `admin_done` | Kritik bir iş yapıldı; her admine gönderilir. |
 | `kPasswordChanged` | `password_changed` | Kodla yeni bir şifre belirlendi. |
 | `kEmailChanged` | `email_changed` | Hesap başka bir e-postaya taşındı; eski adrese gönderilir. |
 | `kAccountExists` | `account_exists` | Zaten hesabı olan bir adrese kayıt veya e-posta taşıma isteği geldi; kod yerine bu gönderilir. |
@@ -152,6 +154,8 @@ Metnin kalbi. Parametreler: şablon adı, dil (`tr` Türkçe demektir, başka he
 - `payments_changed` üç biçimdedir; hangi değerin var olduğuna göre seçilir (bu sırayla kontrol edilir): `prices` boş değilse (değer `production` ise canlı fiyatlar, değilse sandbox), sonra `enabled` boş değilse (`on` ise ödemeler açık, değilse kapalı), sonra `environment` kullanan varsayılan biçim (`production` canlı, değilse sandbox). Üçü de `When` (`time` + " UTC") ve `Address` bilgilerini gösterir ve "bunu siz yapmadıysanız yönetici şifresini değiştirin" notunu taşır.
 - `signed_in`: saat ve adres bilgileri, şifreyi değiştirme notu.
 - `sign_in_code`, `sign_up_code`, `reset_code`, `email_code`: ortak bir blok. `minutes`, `values.value("minutes", 10)` ile gelir (varsayılan 10; dikkat: `minutes` var ama sayı değilse bu bir hata fırlatır, ki çağıran bunu başarısız bir `send_waiting` turu olarak görür, bkz. Isıran şeyler). Her birinin kendi konusu, başlığı, satırı ve notu vardır (not, kodun N dakika çalıştığını söyler). Bilgi: `Code` = `code`.
+- `admin_code`: `words` (bir liste; ilk satır kodun ne için olduğunu söyler ve konuda durur: "Ansekai admin: sg-1 sunucusunu ağdan çıkar"), bilgiler `account`, `address`, `time` ve en sonda `code`; `minutes` ve bunu sen istemediysen ne yapacağın notta.
+- `admin_done`: kod olmadan aynı sözler ve bilgiler.
 - `password_changed`: oturumların kapatıldığını, `keys` 0'dan büyükse oyunların kaç deploy anahtarının çalışmaya devam ettiğini söyler; login'e düğme.
 - `email_changed`: yeni e-postayı (`email` değeri) belirtir; eski adrese gönderilir.
 - `account_exists`: `purpose`, `auth::codes::kSignUp` değerine eşitse birinin kayıt başlattığını söyler; değilse başka bir hesabın buraya taşınmak istediğini söyler. Login'e düğme.

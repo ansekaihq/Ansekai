@@ -15,7 +15,7 @@ Terimler: Ansekai = oyun backend'i. Tsunagi = io_uring ağ motoru. Kura = nesne 
 
 - `routes.cpp` girdiyi doğrular ve ayarlayıcıları çağırır. Dışarıyı da çağırır: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `game_mail::post::release_name`, `limits::parse_policy`, `mail`.
 - `modules.cpp` token ve misafir ayarlarını `players::` fonksiyonlarına iletir.
-- `games.cpp`, `auth::find_plan` ve `usage::account_totals` kullanır.
+- `games.cpp`, `auth::plan_or_free`, `auth::plan_store::hold` ve `usage::account_totals` kullanır.
 - `limit.cpp`, `loops::stop_game` ve `players::follow_hold` kullanır.
 
 ## 2. Ana veri akışları
@@ -38,8 +38,8 @@ Plan değişikliği:
 
 ```
 POST /api/plan -> set_plan()
-  choosable_plan, planlar açık, abonelik yok, daha pahalı değil
-  change_plan: kullanıcıyı kilitle, oyun <= limit, kullanım <= depolama, UPDATE plan + account_revision+1
+  sellable_plan, planlar açık, abonelik yok, daha pahalı değil
+  change_plan: planı tut, kullanıcıyı kilitle, oyun <= limit, kullanım <= depolama, UPDATE plan + account_revision+1
   loops::apply_plan, billing::refresh_limits, homes::push_user, mail
 ```
 

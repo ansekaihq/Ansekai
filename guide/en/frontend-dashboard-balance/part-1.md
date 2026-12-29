@@ -55,7 +55,7 @@ The page itself. Renders `div.page`, an `h1` "Balance", a lead sentence ("Your p
 
 ### `Ansekai/frontend/src/app/dashboard/balance/balance-view.tsx` — client view: numbers, top-up, stops, history
 
-A client component. It uses `useRouter`, `useEffect`, `useRef`, `useState`, the `LegalLinks` component, helpers `dayText`/`planName` and types `Balance`/`Overage`/`UsageCharge` from `@/lib/billing`, `PlanId` from `@/lib/site-data`, and `loadPaddle`/`onPaddleEvent` from `@/lib/paddle`.
+A client component. It uses `useRouter`, `useEffect`, `useRef`, `useState`, the `LegalLinks` component, the helper `dayText` and types `Balance`/`Overage`/`UsageCharge` from `@/lib/billing`, `freePlan` and the type `OwnPlan` from `@/lib/plans`, and `loadPaddle`/`onPaddleEvent` from `@/lib/paddle`.
 
 #### `legalNames` (constant)
 `{ terms: "Terms of Service", privacy: "Privacy Policy", refunds: "Refund Policy" }`. The display names for the three links `LegalLinks` fills into the sentence "I have read and accept the {terms}, the {refunds} and the {privacy}."
@@ -67,7 +67,7 @@ Turns cents into text like `$12.50`. Uses the absolute value with two decimals a
 Returns the text of the first day of next month (UTC), through `dayText`. This is when the plan credit starts again. It uses the browser clock (`new Date()`), so it follows the user's machine, but calculates in UTC.
 
 #### `Props` (type)
-`balance: Balance`, `overage: Overage`, `charges: UsageCharge[]`, `plan: PlanId`, `environment`, `clientToken`. The `Balance` type (from `lib/billing.ts`) has: `cents` (can go under zero once use went past it), `stopRegionsCents`, `stopGameCents` (where an account without a card stops), `amounts` (quick-pick amounts), `minCents`/`maxCents` (typed amount range), `topups` (list of `{at, cents, refundedCents}`), `gifts` (list of `{at, cents}`, given by the admin; missing in answers of an older server). `Overage` has `credit` (the plan credit this month), `used` (spent of it) and `byBalance` (no subscription runs, the balance pays what is above the plan; missing in answers of an older server), among other fields this page does not use.
+`balance: Balance`, `overage: Overage`, `charges: UsageCharge[]`, `plan: OwnPlan`, `environment`, `clientToken`. The `Balance` type (from `lib/billing.ts`) has: `cents` (can go under zero once use went past it), `stopRegionsCents`, `stopGameCents` (where an account without a card stops), `amounts` (quick-pick amounts), `minCents`/`maxCents` (typed amount range), `topups` (list of `{at, cents, refundedCents}`), `gifts` (list of `{at, cents}`, given by the admin; missing in answers of an older server). `Overage` has `credit` (the plan credit this month), `used` (spent of it) and `byBalance` (no subscription runs, the balance pays what is above the plan; missing in answers of an older server), among other fields this page does not use.
 
 #### `BalanceView(props)` (exported component)
 The whole interactive page. Values it computes on each render:

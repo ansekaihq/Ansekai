@@ -46,7 +46,7 @@ Modül ne yapar:
 
 Onu kim çağırır:
 
-- `src/main.cpp` başlatır: `site::set_second_step_required`, `secrets::configure`, `secrets::seal_stored`, `site::load`, `alerts::configure`, `operations::configure`, `router.set_gate(site::gate)`, bütün `add_*_routes` ve dört thread (`operations::run`, `alerts::run`, `site::run_status`, `notify::run_telegram`).
+- `src/main.cpp` başlatır: `site::set_second_step_required`, `secrets::configure`, `secrets::seal_stored`, `site::load`, `alerts::configure`, `operations::configure`, `router.set_gate(site::gate)`, bütün `add_*_routes`, sonra `critical::check_routes` ve `router.set_guard(critical::guard)`, ve dört thread (`operations::run`, `alerts::run`, `site::run_status`, `notify::run_telegram`).
 - `auth/routes.cpp`: `legal`, `pre_register`, `pre_register_google`, `pre_registration_state`, `turned_away`, `close_request`, `is_local` kullanır.
 - `billing/billing.cpp`: `legal`, `notify::tell/clear/settings_of`, `alerts::raise/tell` kullanır.
 - Birçok modül `site::settings()` ve `site::load()` çağırır. `storage/routes.cpp` `site::gate` çağırır. `metrics/metrics.cpp` `is_local` kullanır. `rooms/remote_data.cpp` ve `data/leases.cpp` uyarı yükseltir.
@@ -72,6 +72,7 @@ O kimi çağırır: `auth` (kullanıcılar, parolalar, `request_user`), `billing
 | `src/site/alerts.cpp` | sunucu sorunları admin'lere, `/api/health` | [bölüm 1](part-1.md#srcsitealertscpp--sunucuların-sorunları-adminlere) |
 | `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | `site_settings` sırlarının, `network_members.secret` ve admin doğrulayıcı sırlarının AES-256-GCM ile kilitlenmesi (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`) ve ondan tek bir amaç için yapılan anahtarlar (`derived`) | [bölüm 1](part-1.md#includeansekaisitesecretshpp-ve-srcsitesecretscpp--sırlar-veritabanında-kilitli) |
 | `include/ansekai/site/aws.hpp`, `src/site/aws.cpp` | `Key`, `Call`, `signed_headers`: Signature Version 4 ile imzalanan AWS çağrıları, Cost Explorer ve Amazon SES için | [bölüm 2](part-2.md#includeansekaisiteawshpp-ve-srcsiteawscpp-aws-çağrılarının-imzası) |
+| `include/ansekai/site/critical.hpp`, `src/site/critical.cpp` | admin tarafını açmak, sözleriyle birlikte kritik işlerin tablosu ve kodları gelene kadar onları tutan guard: `describe`, `in_quotes`, `check_routes`, `guard`, `locked_state`, `add_routes`, `renew_code` | [bölüm 2](part-2.md#includeansekaisitecriticalhpp-ve-srcsitecriticalcpp-admin-tarafının-kapısı) |
 | `src/site/operations.cpp` | mağaza sürümleri, AWS maliyetleri, sunucu listesi | [bölüm 2](part-2.md#srcsiteoperationscpp--operations-sayfası-mağaza-sürümleri-aws-maliyetleri-sunucular) |
 | `src/site/plan_requests.cpp` | hesaplar yöneticiden plan ister | [bölüm 2](part-2.md#srcsiteplan_requestscpp--hesaplar-yöneticiden-plan-ister) |
 | `src/site/pre_registrations.cpp` | kayıt bekleme listesi | [bölüm 2](part-2.md#srcsitepre_registrationscpp--bekleme-listesi) |
@@ -87,6 +88,8 @@ Bu modülde CSS dosyası yoktur.
 
 - **Ayarların bellek kopyası.** `site_settings` tablosunda tek satır var. `site::load(database)` onu bir `shared_ptr<const Settings>` içine kopyalar. Okuyanlar `site::settings()` çağırır. Tabloya yazdıktan sonra mutlaka `load` çağırmalısın.
 - **Gizli admin yolu.** Admin route'ları, istek `X-Ansekai-Admin` başlığında gizli yolu taşımıyorsa ve kullanıcı admin değilse 404 döner (asla 401/403 değil). Kontrol `admin_of(request)` ile yapılır. İkinci adımı olmayan admin, TOTP kurana kadar yine 404 alır; kurulum route'ları için onu yine içeri alan tek kontrol `admin_before_second_step`'tir.
+- **Açık admin tarafı.** `admin_of` ayrıca bu oturumun admin tarafını açmış olmasını ister: parola, uygulamanın bir kodu ve postayla gelen bir kodla, 8 saatliğine. O zamana kadar neyin verileceğini söyleyen `GET /api/admin/state` dışında her yer 404'tür.
+- **Kritik işler.** `critical.cpp` içindeki tek bir tablo admin tarafının her POST route'unu içerir. Kritik olan üçünü yeniden sorar ve kodu yalnız bu isteği açar.
 - **Gate.** `site::gate` router'a bağlıdır. Hiçbir handler çalışmadan önce flood limitini, siteler arası çerez engelini, node kurallarını ve "özel site" kurallarını uygular.
 - **Local.** Bir istek ancak loopback'ten geliyorsa ve frontend kendi gizli anahtarıyla kendini kanıtladıysa "local"dir (`is_local`). Kurulum sihirbazı buna, `ANSEKAI_SETUP_TOKEN` ayarlıysa `install.sh`'ın kurulum koduna da ihtiyaç duyar.
 - **Uyarının yaşam döngüsü.** `raise` (başlar), `clear` (biter), `tell` (bir kez). Node'lar bunları main'e yollar; main admin'lere hemen, sonra 30 dakikada bir, bitince bir kez söyler.

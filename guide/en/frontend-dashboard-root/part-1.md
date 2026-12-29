@@ -127,10 +127,10 @@ The layout. Structure: a page `div`, a header with `Logo` (links to `/dashboard`
 Page title "Games · Ansekai".
 
 #### `Overview()`
-Async server component. Gets the user; if none, `redirect("/login")`. Then loads games and regions in parallel (`getGames()` throws if the backend answers non-OK, `getRegions()` returns an empty list with default "" on failure). Computes: `unlimited` (plan is "unlimited"); `plan` found in `plans` from `@/lib/site-data` (fallback: the first plan, Solo); `used` = `games.length / user.gameLimit` capped at 1 (0 when there is no limit). Renders:
+Async server component. Gets the user; if none, `redirect("/login")`. Then loads games, regions and the site in parallel (`getGames()` throws if the backend answers non-OK, `getRegions()` returns an empty list with default "" on failure). Computes: `unlimited` (plan is "unlimited"); `plan` = `ownPlan(user, site.plans)`: its name and price, also when nobody can buy it any more; `used` = `games.length / user.gameLimit` capped at 1 (0 when there is no limit). Renders:
 - Greeting: "Welcome, {displayName}" and the email.
 - `GamesPanel` with `games`, `user.gameLimit`, `regions.regions`, `regions.default`.
-- A plan card (`aside`) with the mage picture (`priority`), "Your plan", the plan name ("Unlimited" or plan.name), a price line ("Free every limit of this server is lifted" for unlimited, else price and note), usage text ("N games, no limit" or "N of L games used" with a meter `div` with `role="img"`, width `used * 100%`), and for non-unlimited users a button link to `/dashboard/plans` reading "Change plan" on the live plan or "Upgrade plan".
+- A plan card (`aside`) with the mage picture (`priority`), "Your plan", the plan name ("Unlimited" or plan.name), a price line ("Free every limit of this server is lifted" for unlimited, else price and note), usage text ("N games, no limit" or "N of L games used" with a meter `div` with `role="img"`, width `used * 100%`), and for non-unlimited users a button link to `/dashboard/plans` reading "Upgrade plan" while a dearer one is sold (`plan.dearer`), else "Change plan".
 
 #### `DashboardPage()` (default export)
 Wraps `Overview` in `<Suspense fallback={null}>`.
@@ -175,5 +175,5 @@ Styles for everything above (page, header, nav, games list, dialog, plan card). 
 1. Add a nav link: in `dashboard-nav.tsx`, add an entry to `links` (decide if it is conditional like `plans`); add its label to `dashboard` in both `english` and `turkish` in `@/lib/i18n`; make the route folder under `app/dashboard`.
 2. Add a new game-create error: add the code to `errorMessages` in `games-panel.tsx` and make the backend `/api/games` route return that code as `{ error: "code" }`.
 3. Add a banner: write another async component in `layout.tsx` like `PlanNotice`, add its words to `dashboard` in `@/lib/i18n` for each language, and place it inside the `<Suspense>` in `DashboardLayout`.
-4. Change what the plan card shows: edit `Overview` in `page.tsx`; plan names and prices come from `plans` in `@/lib/site-data`.
+4. Change what the plan card shows: edit `Overview` in `page.tsx`; the name and the price of the plan come from the server with the user (`planInfo`).
 5. Add a field to the create dialog: add state in `GamesPanel`, an input inside the form, include it in the JSON body in `submit`, and handle it in the backend route.

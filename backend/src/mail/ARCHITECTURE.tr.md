@@ -80,6 +80,7 @@ run, dakikada bir:
 - Güvendikleri: `to` adresi için çağıran (sadece `@` var mı bakar; (unclear: `send` satır sonlarını silmez)), `notice` ve `alert` metinleri için çağıran (çevrilmez), `client_address` için `request.peer` (sunucu koyar; burada yönlendirme header'ları okunmaz).
 - Kontrol ettikleri: `header_text`, `\r` ve `\n` yerine boşluk koyar, konu header ekleyemez; `escape` bütün dinamik metni HTML'e karşı korur; `greeting_name` adı en çok 32 bayt, herhangi bir alfabenin harfleri, rakam, boşluk, `-`, `'`, `_` ile sınırlar; işaretler, resimler ve metnin yönünü çeviren karakterler geçmez; STARTTLS modunda TLS zorunludur (`CURLUSESSL_ALL`, sessiz düşüş yok); `values` istisnasız ayrıştırılır.
 - Plan başvurusu maili hesabı söyler, sahibinin yazdıklarını değil. Günde daha çok mail isteğininki de öyle.
+- `admin_code` ve `admin_done`, kritik bir işin ne yaptığını söyler. Sözler `site/critical.cpp`'den hazır gelir, isteğin metinleri tek satırda tırnak içindedir; kod onların, hesabın, adresin ve zamanın altında durur.
 - `tester_invited`, burada hesabı olmayabilecek ve hiçbir şey istememiş birine gider. İçinde geliştiricinin tek bir kelimesi yoktur, oyunun adı bile, ve geliştiricinin e-postasının yalnızca bir kısmı görünür (`account`). Alt satırı neden geldiğini söyler (`Content::why`).
 - SMTP parolası `core::Config` içindedir ve sadece `smtp_username` boş değilse kullanılır.
 
@@ -89,7 +90,7 @@ run, dakikada bir:
 
 ## 8. Nasıl test edilir
 
-Bu modül için C++ birim test dosyası yok. (unclear: `backend/tests` içinde `mail.cpp`'yi doğrudan test eden bir şey yok; `backend/tests/auth_test.cpp` sadece `normalize_email` test eder.) Uçtan uca testler `backend/tests/e2e/harness.py` içindeki sahte SMTP sunucusunu kullanır (`FakeSmtp`, `mails`, `mail_to`, `mail_text`; port `SMTP_PORT`). `mail_to`, `accounts.py`, `website.py`, `alerts.py`, `billing.py`, `security.py`, `server_code.py` içinde kullanılır. `billing.py` ayrıca `notice` şablonlu `mail_outbox` satırlarını sayar. `accounts.py` içindeki `test_codes`, bir kodun bekleyen 300 maili geçtiğini ve süresi dolanın gönderilmediğini kontrol eder. Bkz. `backend/tests/ARCHITECTURE.md`.
+Bu modül için C++ birim test dosyası yok. (unclear: `backend/tests` içinde `mail.cpp`'yi doğrudan test eden bir şey yok; `backend/tests/auth_test.cpp` sadece `normalize_email` test eder.) Uçtan uca testler `backend/tests/e2e/harness.py` içindeki sahte SMTP sunucusunu kullanır (`FakeSmtp`, `mails`, `mail_to`, `mail_text`; port `SMTP_PORT`). `mail_to`, `accounts.py`, `website.py`, `alerts.py`, `billing.py`, `security.py`, `server_code.py` içinde kullanılır. `billing.py` ayrıca `notice` şablonlu `mail_outbox` satırlarını sayar. `admin_gate.py` içindeki `test_every_mail`, `templates` içindeki her türü iki dilde kuyruğa koyar ve geleni okur; `content_of` içinde dalı olmayan bir tür orada kalır. `accounts.py` içindeki `test_codes`, bir kodun bekleyen 300 maili geçtiğini ve süresi dolanın gönderilmediğini kontrol eder. Bkz. `backend/tests/ARCHITECTURE.md`.
 
 ## 9. Nasıl eklenir veya değiştirilir
 

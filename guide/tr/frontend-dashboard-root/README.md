@@ -6,7 +6,7 @@ Ansekai bir oyun backend platformudur. Oyun geliştiricisi, oyun oluşturmak ve 
 
 Bu modül panelin köküdür: `Ansekai/frontend/src/app/dashboard` klasörünün en üst düzeydeki dosyaları. Kabuğu (başlık, gezinme, uyarı bantları), `/dashboard` ana sayfasını ve oyun listesi ile "Create game" kutusunu içerir. Alt rotalar (`plans`, `balance`, `account`, `games/[gameId]`) başka modüllerdir.
 
-Proje kelimeleri: "main", hesapları ve veritabanını tutan merkezi Ansekai sunucusudur. "Node", bir bölgedeki oyun sunucusudur. "Region", adı olan bir node grubudur. "Plan", Solo, Studio veya Live'dır; her birinin limitleri vardır. "Unlimited", sunucu yöneticisinin tüm limitleri kaldırdığı moddur.
+Proje kelimeleri: "main", hesapları ve veritabanını tutan merkezi Ansekai sunucusudur. "Node", bir bölgedeki oyun sunucusudur. "Region", adı olan bir node grubudur. "Plan" bir hesaba limitlerini verir: Solo ücretsizdir, Studio ve Live gibi ücretli olanları admin yapar. "Unlimited", sunucu yöneticisinin tüm limitleri kaldırdığı moddur.
 
 ## Sistemdeki yeri
 
@@ -20,7 +20,7 @@ browser --> Next.js server (frontend)
 ```
 
 - Kim çağırır: Next.js rotaları `/dashboard` ve her `/dashboard/...` sayfası (layout hepsini sarar).
-- Ne çağırır: `@/lib/auth`, `@/lib/site`, `@/lib/i18n`, `@/lib/ping`, `@/lib/return-to`, `@/lib/initials`, `@/lib/site-data` yardımcıları ve motion bileşenleri.
+- Ne çağırır: `@/lib/auth`, `@/lib/site`, `@/lib/i18n`, `@/lib/ping`, `@/lib/return-to`, `@/lib/initials`, `@/lib/plans`, `@/lib/site-data` yardımcıları ve motion bileşenleri.
 
 ## Dosyalar
 

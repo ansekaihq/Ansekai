@@ -91,7 +91,7 @@ Plain TypeScript in the browser (and in `node --test` for tests). No threads, no
 
 ## How it is tested
 
-Run `node --test src/lib/kumi/*.test.ts` (the `test` script in `Ansekai/frontend/package.json`).
+Run `node --test src/lib/kumi/*.test.ts` (`npm test` runs it together with the other tests of the panel).
 
 - `compile.test.ts`: generated text, line map, problems, and one test that compiles every catalog node in every kind it supports.
 - `import.test.ts`: hand written Luau to graph, error lines, round trips (compile, import, compile gives the same shape), and a mail that keeps its template, its language and its parameters.

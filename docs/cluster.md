@@ -125,7 +125,7 @@ There is no mmap: a page that isn't in memory stops the thread until the disk an
 
 ## The panel and games on other nodes
 
-The panel always opens on the main. When it needs data of a game, the main checks that the developer owns the game, finds its home and forwards the request with a short **service ticket**: *user U on game G of member M, until time T*. The node checks it and never looks for developers itself, it keeps a copy of the account without its password so the checks of every module work as they do on the main. A new plan is sent to the nodes that hold games of the account.
+The panel always opens on the main. When it needs data of a game, the main checks that the developer owns the game, finds its home and forwards the request with a short **service ticket**: *user U on game G of member M, until time T*. The node checks it and never looks for developers itself, it keeps a copy of the account without its password so the checks of every module work as they do on the main. A new plan is sent to the nodes that hold games of the account. When it is a plan the admin made, its limits go along, so the node knows them before it lets the account use them.
 
 Files are the one thing the main can't carry, an upload or a download is a stream. The file browser of the panel asks the main for a ticket of 5 minutes for that one game and talks to the home itself with it. An upload brings at least 16 KB a second after its first five minutes and ends within 12 hours, a slower one gets `upload_too_slow`.
 
@@ -139,7 +139,7 @@ Usage of the whole network lives in **ScyllaDB**, every server is a client of th
 
 - **One limit for everything kept.** The cloud saves of a plan (Solo 1 GB, Studio 50 GB, Live 500 GB) hold Player Data, the Realtime Database, files and the cache on disk together, files have no room of their own. Only the size of one file has its own limit (50 MB, 1 GB, 5 GB). Saves come before the cache: when a save or a file needs room, the oldest disk keys of the cache go.
 - **No limits for anyone.** Ansekai is open source, a server of its own owner needs no prices. The setup and the Site tab of the admin side have a switch that gives every account the unlimited plan: no game limit, no wall for saves, the most loops and ticks, no plans to buy and no bill in the panel. The main decides it and sends `unlimited` as the plan of every account to the homes, a node never decides it by itself. Turned off, every account is back on the plan it had.
-- **Buying a plan.** A plan that costs more never changes with a click: the panel opens a payment page and `POST /api/plan` answers `402 payment_required`. The payment page lives only in the frontend until a payment provider is connected, nothing typed in it leaves the browser. A cheaper plan changes at once when the games fit. The admin gives any plan from the Users tab without paying.
+- **Buying a plan.** A plan that costs more never changes with a click: the panel opens a payment page and `POST /api/plan` answers `402 payment_required`. The card is typed into the window of Paddle and never reaches Ansekai. A cheaper plan changes at once when the games fit. The admin gives any plan from the Users tab without paying. Which plans there are and what they cost stands in the database of the main, the admin changes it on the page Plans.
 - **What use costs.** Above the plan an account pays for what its games do:
   - Loops: memory held over time ($0.00005 for a MB held a minute), the time the CPU really ran ($0.00002 for a CPU second) and ticks ($0.05 for a million).
   - Plugins: runs above what the plan includes ($0.20 for a million), CPU the same as loops, and memory: the most a run held, for as long as it ran, at the price of loop memory.
@@ -207,6 +207,7 @@ Match rooms will run close to the players in any region and keep nothing:
 - **Replays don't count.** Packets carry their time and are dropped after 60 seconds, a packet that comes twice is dropped at once.
 - **The admin can take a member out.** Its name is never admitted again, everyone else gets a new key of gossip and a new key for releases at once, and a member that was away asks the main for it with the secret of its join. The member that is out never gets it. Its games stay on it and can't be reached. When somebody was in that server, change the password of ScyllaDB too: it had it.
 - **The admin can forget a member** whose disk is gone. It leaves like a member taken out and the others get new keys, but its name stays free, so a fresh install joins under it again. A name that is taken never joins without the secret of its member otherwise.
+- **Being signed in as the admin isn't enough for the big changes.** Adding a server, taking one out, new keys, the way members call each other and the login of ScyllaDB ask for the password, a code of the app and a code by mail each time.
 
 ## Versions
 

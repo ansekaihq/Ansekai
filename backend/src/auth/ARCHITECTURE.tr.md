@@ -26,7 +26,8 @@ Modül "kim istek yapıyor ve ne yapabilir?" sorusuna cevap verir. Başlıklar `
                   v
              crypto.cpp  (random_token, sha256_hex, encrypt_text, decrypt_text, Argon2id, hash slotları, Ed25519, X25519, HMAC)
 
- plans.cpp: bağımsız bir tablo; billing, games, cache, loops, homes, game_mail ve routes.cpp (user_json) okur
+ plans.cpp: planlar tablosunun bellekteki hali; billing, games, cache, loops, homes, game_mail, site ve routes.cpp (user_json) okur
+ plan_store.cpp: o tabloyu veritabanında değiştirir; bir sunucunun diğerine bir plan hakkında söylediği
 ```
 
 | Parça | İşi | Neye dayanır |
@@ -37,7 +38,8 @@ Modül "kim istek yapıyor ve ne yapabilir?" sorusuna cevap verir. Başlıklar `
 | `google.cpp` | onay adresi, koddan profile | libcurl, OpenSSL |
 | `second_factor.cpp` | admin TOTP ve kurtarma kodları, ikinci adım ticket'ları | `Database`, `crypto`, `limits` (adminin denemeleri), `site` (admin, uyarılar, sırlar) |
 | `deploy_keys.cpp` | anahtar işlemleri, izin listesi, `deploy_user` | `Database`, `games`, `network::homes`, `mail` |
-| `plans.cpp` | plan limitleri, genel unlimited bayrağı | hiçbir şey |
+| `plans.cpp` | bellekteki planlar, JSON'ları ve limitlerinin aralıkları, genel unlimited bayrağı | `Database` |
+| `plan_store.cpp` | plan yapmak, değiştirmek, durdurmak ve silmek, bir plan kimde var, diğer sunucular için planlar | `Database`, `plans`, `game_mail` (temiz metin satırları) |
 | `routes.cpp` | HTTP işleyicileri, limiter, `request_user`, `refuse_held` | yukarıdakilerin hepsi, `site`, `jams`, `oauth`, `limits`, `network::homes` |
 
 Kural: alttaki parçalar (`crypto`, `accounts`, `plans`) HTTP hakkında hiçbir şey bilmez. Yalnızca `routes.cpp`, `second_factor.cpp` ve `deploy_keys.cpp` HTTP ile konuşur.
@@ -104,6 +106,7 @@ Authorization: Bearer ansekai_dk_...  ->  deploy_user
 ### 2.5 Şifre sıfırlama ve e-posta değiştirme (diğer girişleri bilerek bitirir)
 
 ```
+forgot         : her adres aynı cevabı alır, kodu yalnız bir hesap, giriş kapalıyken yalnız bir admin
 reset_password : önce şifre uzunluğu -> check_code(kReset) -> yeni özet + login_devices SİL + close_access (tek transaction)
                  -> "şifre değişti" maili -> (ikinci adım var mı ? ticket : signed_in)
 change_email_code : (yalnız Google hesapları: önce mevcut adresin kodu) -> check_code(kEmail)
@@ -111,24 +114,26 @@ change_email_code : (yalnız Google hesapları: önce mevcut adresin kodu) -> ch
                  -> homes::push_user, ESKİ adrese mail
 ```
 
-`close_access` oturumları, yoldaki kodları ve ticket'ları, programların tuttuklarını bitirir ve `users.access_epoch` değerini artırır. Bir oturum, kod ya da ticket yalnızca hesabın şimdiki numarasıyla geçerlidir; aynı anda yazılan bir tanesi hiçbir şey açmaz.
+`change_email`, ikinci adımı olan bir admine uygulamanın kodunu da sorar (`second`): admin tarafının kodları o adrese gider.
+
+`close_access` oturumları, yoldaki kodları ve ticket'ları, programların tuttuklarını bitirir ve `users.access_epoch` değerini artırır. Kalan oturum açık admin tarafını kaybeder. Bir oturum, kod ya da ticket yalnızca hesabın şimdiki numarasıyla geçerlidir; aynı anda yazılan bir tanesi hiçbir şey açmaz.
 
 ## 3. Durum ve nerede durduğu
 
 | Durum | Nerede | Not |
 |---|---|---|
-| Hesaplar | Postgres `users` (`password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision`, `access_epoch` gibi kolonlar) | Yalnızca main'de. `totp_secret` ve `totp_pending` `site::secrets` ile kilitlidir (AES-256-GCM): `admin_start` bekleyen sırrı kilitler, `check` onu `right_step`'ten önce açar. |
+| Hesaplar | Postgres `users` (`password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, `admin_fails`, `admin_fails_since`, avatar, `account_revision`, `access_epoch` gibi kolonlar) | Yalnızca main'de. `totp_secret` ve `totp_pending` `site::secrets` ile kilitlidir (AES-256-GCM): `admin_start` bekleyen sırrı kilitler, `check` onu `right_step`'ten önce açar. |
 | Google bağı | Postgres `identities` (provider `google`) | Kullanıcı satırıyla aynı transaction'da yapılır. |
-| Oturumlar | Postgres `sessions` (token özeti, 30 gün ömür) | Ham token yalnızca cookie'de. |
+| Oturumlar | Postgres `sessions` (token özeti, 30 gün ömür, `admin_until`, `admin_ready_at`) | Ham token yalnızca cookie'de. Admin tarafı bir oturum için `admin_until`'e kadar açıktır; `admin_ready_at`, parola ve ikinci adımla bir girişin onu ne zaman yaptığını söyler. `create_session`, `open_admin`, `lock_admin` ve `close_access` yazar. |
 | Bilinen tarayıcılar | Postgres `login_devices` (özet, en yeni 10, en çok 180 gün) | Yanlış şifreleri ve ikinci adım kodları yabancılarınkinden ayrı sayılır. |
 | E-posta kodları | Postgres `email_codes` (migration `072_email_codes.sql`, `079_account_email.sql`, `166_codes_and_mail_order.sql`) | Süresi dolan satırlar her gönderimde silinir. `mailed`, hangi satırların posta gönderdiğini ve kod tuttuğunu söyler. |
-| İkinci adım ticket'ları, kurtarma kodları | Postgres `second_factor_tickets`, `recovery_codes` | Yalnız özet. |
+| İkinci adım ticket'ları, kurtarma kodları | Postgres `second_factor_tickets`, `recovery_codes` | Yalnız özet. Bir biletin `with_password` alanı, ilk adımın parola olduğunu söyler; Google ya da posta kutusu üzerinden yeni bir parola değil. |
 | Deploy anahtarları | Postgres `deploy_keys` | Yalnız özet; sır bir kez gösterilir. |
 | Yanlış şifreler ve kayıtlar | Bellek: `routes.cpp` içinde `static limits::Guesses` (`guesses`) ve `static limits::Limiter` (`too_many_sign_ups`); adminin ikinci adım denemeleri `second_factor.cpp` içindeki `admin_guesses`'ta | Yeniden başlatınca kaybolur. Yabancıların ikinci adım denemeleri `users` içindedir. |
 | Hash slotları | Bellek: `crypto.cpp` içinde fonksiyon-yerel static'ler (`panel()` semaphore, `players()` `PlayerSlots`) | Süreç başına. |
 | Yer tutucu özet | Bellek: `waste_password_check` içinde fonksiyon-yerel static | İlk kullanımda yapılır. |
 | "Herkes unlimited" bayrağı | Bellek: `plans.cpp` içinde `std::atomic<bool>` | `site` ayarlardan kurar. |
-| Plan tablosu (bir oyunun kaç mail hesabı bağladığı da) | Kod: `kPlans`, `kUnlimitedPlan` | Limit değiştirmek yeni derleme ister. |
+| Planlar (limitleri, fiyatı, adları, satılıp satılmadıkları) | Postgres `plans` (migration `211_plans.sql`), `plans.cpp` içinde bellekte bütün satırların bir kopyası | Main hepsine, bir node üzerinde oyunu olan hesapların planlarına sahiptir. Biri planı aldıktan sonra limitler ve fiyat değişmez, fatura bitmiş aylar için onları okur. Sınırsız plan derlemenin parçasıdır. |
 | Cookie'ler | Tarayıcı: `ansekai_session`, `ansekai_oauth_state`, `ansekai_jam` (Google yolunda, birinin hangi jam için geldiği), `ansekai_device` | Hepsi `HttpOnly`, `SameSite`; `secure_cookies` açıksa `Secure`. |
 
 Modülün kendisi dosya kullanmaz. `email_codes` dışındaki tabloları hangi migration'ın yaptığı: (unclear: izlenmedi).
@@ -140,6 +145,7 @@ Modülün kendisi dosya kullanmaz. `email_codes` dışındaki tabloları hangi m
 - Panel havuzu bir `std::counting_semaphore`'dur. Bir `HashSlot` nesnesi, tek bir özetin ömrü boyunca slotu tutar (RAII).
 - Sayaçlar (`limits::Guesses`, `limits::Limiter`) tüm thread'lerce paylaşılır; bir `Limiter`'ın her shard'ının kendi mutex'i vardır.
 - `unlimited_for_everyone` atomik bir bayraktır; kilit yok.
+- Bellekteki planlar, kimsenin değiştirmediği bir listeye `shared_ptr`'dır ve kısa bir mutex altında kopyalanır. `load_plans` sırayla ve yalnızca bir değişikliğin commit'inden sonra okur. Değişiklikler veritabanında sıra bekler; bir planı veren satırını `FOR SHARE` ile tutar, silme `FOR UPDATE` ile alır, planın satırı her zaman hesabın satırından önce gelir.
 - Veritabanı yarışları C++ kilitleriyle değil SQL ile çözülür: `check_code`, satırı seçen aynı UPDATE içinde denemeyi sayar ve kod bir kez çalışsın diye `DELETE ... RETURNING` kullanır; `create_session` oturumu yapan ifadede hesabın satırını tutar ve `access_epoch` değerini karşılaştırır; TOTP adımı `UPDATE ... WHERE totp_last_step < $2` kullanır; kurtarma kodu `used_at IS NULL` kullanır.
 - İşleyici içindeki bloklayan çağrılar: Argon2id (CPU, 64 MiB), Postgres sorguları, mail gönderme, Google token isteği (libcurl, 10 sn zaman aşımı).
 
@@ -159,7 +165,7 @@ Modülün kendisi dosya kullanmaz. `email_codes` dışındaki tabloları hangi m
 ## 6. Güvenlik sınırları
 
 Neye güvenir:
-- Okuduğu veritabanı satırlarına (örneğin saklı plan id'si: `user_json`, `find_plan(user.plan)` sonucunu kontrol etmeden kullanır).
+- Okuduğu veritabanı satırlarına. Kimsenin bilmediği bir plan id'si solo'nun limitlerini alır (`plan_or_free`), log bunu bir kez söyler ve çalışan hiçbir şey bunun için durdurulmaz.
 - Node'da: main'in imzaladığı ticket'a (`homes::read_ticket`).
 - Google id token'ına, çünkü doğrudan Google'dan TLS ile gelir (claim'ler kontrol edilir).
 - `config` ve site ayarlarına.
@@ -179,6 +185,8 @@ Neyi kontrol eder:
 - `refuse_held`: askıya alınmış hesap panel verisini değiştiremez; kilitli oyun (planın oyun limitini aşan) silme dışında 423 verir.
 - Banned hesaplar: `session_user` boş döner, yani her yerden çıkarılırlar.
 - Adminlerin ikinci adımı olmalı: `site::admin_of` TOTP'si olmayan admin için hiçbir şey vermez (her admin route'unda 404), bu yüzden yeni admin girer, TOTP'yi `/api/admin/second-factor/*` ile kurar (bu route'lar `site::admin_before_second_step` kullanır) ve admin tarafı ancak sonra açılır. `config.admin_second_step` (varsayılan true) yalnız testlerde kapatılır.
+- Bir admin kendini `second_factor::ask` (parola ve uygulama) ve `ask_app` (yalnız uygulama, yeni bir e-posta için) ile yeniden kanıtlar: ikisi için tek deneme, bir şey karşılaştırılmadan önce alınır, `users.admin_fails` içinde 15 dakikada 10, girişin denemelerinden ayrı. Onuncusu her admine doğrudan postayla gider. Yanlış bir parola uygulamanın kodunu harcamaz; kurtarma kodu yalnız `Codes::AppOrRecovery` istenen yerde, ikinci adımı kapatırken sayılır. Neyin bunu istediği `site/critical.cpp` içindedir.
+- Kural açıkken ikinci adım route'ları, ikinci adımı olan bir admine yalnız admin tarafı açıkken cevap verir; onu kapatmak ve yeni kurtarma kodları daha önce guard'dan geçmiştir.
 - `encrypt_text` ve `decrypt_text`, metni 64 hex harflik anahtarla AES-256-GCM ile kilitler (her seferinde yeni nonce, hex cevabın başında); yanlış anahtar veya değişmiş metin hiçbir şey döndürmez. `site/secrets.cpp` bunları `site_settings` sırları, `network_members.secret` ve admin doğrulayıcı sırları (`users.totp_secret`, `users.totp_pending`) için kullanır.
 
 ## 7. Performans sınırları
@@ -198,6 +206,7 @@ Neyi kontrol eder:
 - `backend/tests/e2e/security.py`: `test_second_factor`, `test_account_steps`, `test_email_move_ends_sessions`, `test_hash_fairness`, `test_account_limits`, `test_code_race`, `test_reset_spam`, `test_known_device` (ve başka protokol testleri). `test_secrets_locked` da burada (`site_settings` ve `network_members` sırları `enc1:` ile başlar), `test_second_factor` da `totp_secret`'ın `enc1:` ile başladığını kontrol eder. E2E sunucusu `ANSEKAI_ADMIN_SECOND_STEP=false` ile çalışır; `test_second_factor` adımı elle kurar.
 - `backend/tests/e2e/server_code.py`: `test_deploy_keys`.
 - `backend/tests/e2e/oauth.py`: `test_oauth`, `test_mcp` (`request_user`'ı OAuth üzerinden kullanır).
+- `backend/tests/plans_test.cpp` (birim): derlemenin planları, bilinmeyen id'ler, planların sırası, durdurulan ve silinenler, bir limitin her aralığı, herkes sınırsız. `backend/tests/plan_store_test.cpp`: her değişiklik ve reddettiği her kelime, e2e çalışmasının veritabanında. `backend/tests/e2e/plans.py`: `test_plan_store`, `test_plans`, `test_plans_nodes`, `test_plans_older_node`.
 - `backend/tests/fuzz` içindeki hiçbir fuzzer bu modülü hedeflemez (dosya listesine bakılarak kontrol edildi).
 
 ## 9. Nasıl eklenir veya değiştirilir
@@ -205,7 +214,7 @@ Neyi kontrol eder:
 1. **Yeni kod amacı** (örneğin "hesabı sil"): `codes.hpp` içine sabit ekle (`namespace codes`); `mail` modülüne mail şablonu ekle; `codes.cpp` içindeki `template_of`'a bir dal ekle; bir rotadan `send_code` ve `check_code` çağır. Migration'larda amaç kolonunun uzunluğuna bak (unclear: kontrol edilmedi).
 2. **Deploy anahtarlarının yeni bir rotayı çağırmasına izin ver**: `deploy_keys.cpp` içindeki `kRoutes`'a `{"METHOD", "/path", "scope"}` ekle ve `std::array<Route, N>` boyutunu artır. Rota oyununu `network::homes::request_game` ile bulmalı ve `request_user` kullanmalı.
 3. **Yeni deploy anahtarı scope'u**: `kScopes`'a ekle (dizi boyutunu artır), `kRoutes` içinde kullan, paneli güncelle.
-4. **Yeni veya değişen plan**: `plans.cpp` içinde `kPlans` ve `std::array<Plan, N>` düzenle; yeni alanlar `struct Plan`'a ve tüm satırlara ile `kUnlimitedPlan`'a girer. `choosable_plan` kendiliğinden izler. Billing'in fiyata ihtiyacı olabilir (billing modülüne bak).
+4. **Planlara yeni bir limit**: yeni bir migration'da bir sütun, `struct Plan`'da bir alan ve `plans.cpp` ile `plan_store.cpp` içinde onu okuyan, denetleyen ve yazan fonksiyonlar (aralığı `check_limits` tutar). Planların kendisi kod istemez. Bir hesabın planı id'siyle durur, id'yi asla ad olarak kullanma: ad `plan_label`'dadır ve kendi başına anlamı olan tek id `solo`'dur.
 5. **Yeni hesap rotası** (örneğin dil): `change_name`'i kopyala (`is_json` kontrolü, `request_user`, `text_field` ile doğrulama, `UPDATE users`), panel isterse alanı `user_json`'a ekle, `add_routes` içinde kaydet. Kolon için YENİ bir migration ekle; eskisini asla düzenleme.
 6. **Daha güçlü şifre özeti**: `crypto.cpp` içinde `kMemoryKib` / `kIterations` değiştir. Eski özetler yine doğrulanır, çünkü parametreler her özetin içinde saklıdır.
 7. **Giriş limitini değiştir**: `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll`, `kLoginsFew`; birlikte nasıl çalıştıkları `limits::Guesses` içindedir.

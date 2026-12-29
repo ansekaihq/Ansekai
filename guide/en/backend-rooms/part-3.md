@@ -304,7 +304,7 @@ Chooses where the room runs: returns (node, region) or an error code. Tries the 
 #### Public functions of `ansekai::rooms` (control)
 
 ##### `regions_of(database, game_id)`
-Returns the regions where a game opens rooms: the list the game picked (`games.room_regions`) cut to what the owner's plan allows (`plan.max_room_regions`), unless the account has "extra regions" for this game (then all). A plan that went down keeps the first regions. If the list is empty, the region of this server. Returns empty if the game does not exist. Callers: `open`, matching, routes. Note: `*find_plan(...)` is dereferenced without a check (a user with an unknown plan name would crash; unclear if that can happen).
+Returns the regions where a game opens rooms: the list the game picked (`games.room_regions`) cut to what the owner's plan allows (`plan.max_room_regions`), unless the account has "extra regions" for this game (then all). A plan that went down keeps the first regions. If the list is empty, the region of this server. Returns empty if the game does not exist. Callers: `open`, matching, routes. An account whose plan this server doesn't know has the limits of Solo (`auth::plan_or_free`).
 
 ##### `extra_regions(database, game_id)`
 True when the owner's `rules_of(...).extra_regions` contains this game (a Solo game that opens rooms in every region and pays from the balance). Used by `open` for the room limit, and by routes.

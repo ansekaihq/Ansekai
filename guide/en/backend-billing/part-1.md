@@ -38,14 +38,18 @@ This header includes `core/config.hpp` (for `core::Config`), `db/database.hpp` (
 
 Reads the Paddle settings from the config and remembers them. It is called once from `main.cpp` before routes are added. What the `.cpp` does:
 - Calls `paddle::configure(config)` first.
-- Builds one internal `Account` for `sandbox` and one for `production`. It copies the client token, webhook secret and usage product. It trims spaces around the webhook secret. If the secret still has a space, `#` or quote inside, it prints a warning to stderr, because that is almost always a mistake in the env file. It parses the price list (`plan:interval:price_id,...`). It sets `keys` true only if there is both an API key and a webhook secret.
+- Builds one internal `Account` for `sandbox` and one for `production`. It copies the client token, webhook secret and usage product. It trims spaces around the webhook secret. If the secret still has a space, `#` or quote inside, it prints a warning to stderr, because that is almost always a mistake in the env file. The price list of the env file (`plan:interval:price_id,...`) goes into the database once, see [`prices.cpp`](part-3.md#backendsrcbillingpricescpp--what-the-plans-are-sold-for).
 - Copies the timings from config: `billing_usage_seconds`, `billing_check_seconds`, `billing_week_seconds`.
 - Side effect on the database: two `UPDATE`s that give the empty environment of old rows in `billing_customers` and `billing_subscriptions` the environment of the env file. Those rows are from before environments existed.
 It uses `db::thread_connection()`, so the database must be up. It returns nothing. If the database call throws, the exception goes up to `main`.
 
 #### `bool enabled()`
 
-Says whether payments are on. True only if the account in use has keys and at least one price (`configured(account())` in the `.cpp`) and the admin switch `payments_enabled` in the site settings is true. The header comment says "Paddle has a key, a webhook secret and the prices of the plans". The admin switch is an extra condition from the code. Called by every route in `billing.cpp`, by `subscribed`, by `cancel_plan` and by `run`.
+Says whether payments are on. True only if the environment in use has its keys and any price, sold now or before (`prices::runs`), and the admin switch `payments_enabled` in the site settings is true. Whether something can be bought is another question (`prices::sells`): who has a subscription is heard and can cancel also when nothing is sold any more. Called by every route in `billing.cpp`, by `subscribed`, by `cancel_plan` and by `run`.
+
+#### `void sale_changed()`
+
+A plan that is sold or its price changed. What Paddle said of the prices is read again. Caller: `plan_routes.cpp`.
 
 #### `bool subscribed(db::Database &database, const std::string &user_id)`
 
@@ -74,8 +78,8 @@ The result of `give_plan` and `give_balance`:
 #### `Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by, const std::string &source = "")`
 
 The admin gives an account a paid plan for some months without payment. It ends by itself. Parameters: the user id (text of a uuid), plan id, number of months (1..120), and the id of the admin who gave it (can be empty, then stored as NULL). Steps in the `.cpp`:
-1. Refuse with `Invalid` if the plan is not `auth::choosable_plan`, if its `rank` is 0 or less (the free plan), or if months are out of range.
-2. Open a `Transaction`. Lock the user row with `SELECT ... FOR NO KEY UPDATE`. No row gives `UnknownUser`.
+1. Refuse with `Invalid` if the plan is not `auth::choosable_plan`, if it costs nothing (`auth::paid_plan`), or if months are out of range. A plan that isn't sold can be given.
+2. Open a `Transaction`. Hold the plan (`plan_store::hold`, `Invalid` when it was deleted a moment ago), then lock the user row with `SELECT ... FOR NO KEY UPDATE`. No row gives `UnknownUser`.
 3. If the plan's rank is not above the account's current rank, or the account is on the unlimited plan (it has no price to compare), and there is no gift of this same plan still running, return `NotAbove`. A gift of the same plan that is running is allowed, because it just gets longer.
 4. Insert a row in `plan_gifts`. It starts when the running gift of that plan ends (or now) and lasts `months`. So a gift of the plan that runs goes on after it. Another plan runs beside it, and the better one counts.
 5. `settle_account` recomputes which plan the account should have. If it changed, the change is remembered. Commit.
@@ -121,7 +125,6 @@ Registers the HTTP routes, all `RouteMode::Blocking` (they may block on the data
 | GET | `/api/billing/spend` | `spend` |
 | POST | `/api/billing/paddle` | `webhook` |
 | GET | `/api/admin/payments` | `admin_payments` |
-| GET | `/api/admin/payments/prices` | `admin_prices` |
 | GET | `/api/admin/revenue` | `admin_revenue` |
 | POST | `/api/billing/limit` | `set_account_limit` |
 | POST | `/api/billing/game-limit` | `set_game_limit` |
@@ -148,7 +151,7 @@ What a month of use owes above its plan: the use above the credit, at most the l
 
 #### `std::string plan_of_month(const std::vector<std::string> &plans, const std::string &now)`
 
-Which plan's credit counts for a month. Picks, among the plans the account had in that month, the one with the most `included_cents` (looked up by `auth::find_plan`). So a month that began on a dearer plan is not charged against a cheaper one taken later. If one of them is the unlimited plan (`auth::kUnlimited`), that is returned at once, because it owes nothing. Unknown plan ids are ignored. If nothing usable is found, it returns `now` (the plan of today).
+Which plan's credit counts for a month. Picks, among the plans the account had in that month, the one with the most `included_cents` (looked up by `auth::find_plan`), of two with the same credit the one with more runs, then the dearer one. So a month that began on a dearer plan is not charged against a cheaper one taken later. If one of them is the unlimited plan (`auth::kUnlimited`), that is returned at once, because it owes nothing. Unknown plan ids are ignored. If nothing usable is found, it returns `now` (the plan of today).
 
 #### `std::pair<std::string, std::string> month_range(const std::string &month)`
 
@@ -218,7 +221,7 @@ Did Paddle really send this webhook? The `Paddle-Signature` header looks like `t
 | `config.billing_week_seconds` | 604800 | how often overage is charged (tests make it short) |
 | `config.paddle_environment` | env file | environment used until the admin picks one |
 | `config.paddle_api_url` | empty | empty means the real Paddle, tests set a fake |
-| `config.paddle_sandbox` / `paddle_production` | per environment | `api_key`, `webhook_secret`, `client_token`, `prices` (`plan:interval:price_id,...`), `usage_product` |
+| `config.paddle_sandbox` / `paddle_production` | per environment | `api_key`, `webhook_secret`, `client_token`, `prices` (`plan:interval:price_id,...`, read once into the database), `usage_product` |
 | `payments_enabled` (site settings) | admin switch | second condition of `enabled()` |
 | `kMinimumCents` (billing.cpp) | 100 | smaller overage waits for the next week |
 | `kMaxChargeAttempts` (billing.cpp) | 6 | tries per charge |

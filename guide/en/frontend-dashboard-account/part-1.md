@@ -32,9 +32,9 @@ Called by Next's router for the URL `/dashboard/account`. The nav (`dashboard-na
 Sets the browser tab title to "Account · Ansekai".
 
 #### `Account()` (async, private)
-Fetches the current user (`getCurrentUser` from `@/lib/auth`). If there is no user it calls `redirect("/login")`. Only then it fetches billing info and the game list in parallel (`getBilling`, `getGames`), with the address of the site (`siteOrigin`): without an account `getGames` throws. Computes a plan label: "Unlimited" when `user.plan === "unlimited"`, else the `name` of the matching entry in `plans` (from `@/lib/site-data`), else the raw plan id. Renders:
+Fetches the current user (`getCurrentUser` from `@/lib/auth`). If there is no user it calls `redirect("/login")`. Only then it fetches billing info and the game list in parallel (`getBilling`, `getGames`), with the address of the site (`siteOrigin`): without an account `getGames` throws. Computes a plan label: "Unlimited" when `user.plan === "unlimited"`, else the name of `ownPlan(user)` (from `@/lib/plans`). Renders:
 - `ProfileCard` with email, displayName, avatar.
-- `EmailCard` with email and `hasPassword={user.hasPassword !== false}` (so if the field is missing it is treated as "has a password").
+- `EmailCard` with email and `hasPassword={user.hasPassword !== false}` (so if the field is missing it is treated as "has a password"), and `admin={user.isAdmin}`.
 - `TelegramCard` (renders nothing if the server has no bot).
 - A Notifications section using the shared `Notifications` component, with `solo` true when the plan is "solo", the email, and `row` layout.
 - `ConnectedApps` with `docsAddress`, the address of the site and `/mcp/docs`.
@@ -71,15 +71,15 @@ State: `name` (input text), `saved` (last saved name), `picture` (avatar URL or 
 A two-step flow. Step 1: type the new email (and the password if the account has one) and ask for a code. Step 2: type the code mailed to the new address (and, for accounts without a password, also the code mailed to the current address). Only then is the email changed, so nobody can move an account to an address they do not own.
 
 #### `problems` (constant)
-Error code to message map: `invalid_email`, `email_taken`, `too_many_codes`, `wrong_code`, `code_expired`, `rate_limited`, `password_required`, `wrong_password`, `too_many_logins`, `current_code_required`. Unknown codes give "Couldn't do that. Try again."
+Error code to message map: `invalid_email`, `email_taken`, `too_many_codes`, `wrong_code`, `code_expired`, `rate_limited`, `password_required`, `wrong_password`, `too_many_logins`, `too_many_tries`, `current_code_required`. Unknown codes give "Couldn't do that. Try again."
 
-#### `EmailCard({ email, hasPassword })`
-State: `current` (shown email), `editing`, `typed` (new email), `password`, `ticket` (an object `{ticket, email}` for the new address), `oldTicket` (same shape for the current address, only when the server asks for it; the form sends `ticket.ticket` and `oldTicket.ticket` back), `code`, `currentCode`, `pending`, `message`.
+#### `EmailCard({ email, hasPassword, admin })`
+State: `current` (shown email), `editing`, `typed` (new email), `password`, `second` (six digits of the authenticator app), `ticket` (an object `{ticket, email}` for the new address), `oldTicket` (same shape for the current address, only when the server asks for it; the form sends `ticket.ticket` and `oldTicket.ticket` back), `code`, `currentCode`, `pending`, `message`.
 
 - `post(path, body)`: sets pending, clears the message, POSTs JSON, reads `{error, email, code, current}`. On a non-ok response sets the mapped problem message. Returns the answer on success, `null` on failure or network error (network error message: "Can't reach the server. Check your connection."). Clears pending in both paths.
 - `close()`: leaves edit mode and wipes ticket, old ticket, typed email, password and both codes.
 - View 1 (not editing): shows the current email and a "Change" button.
-- View 2 (editing, no ticket yet): form. Submit POSTs to `/api/account/email` with `{ email, password }` when `hasPassword`, else `{ email }`. If the answer has `code`, it stores it as `ticket`, stores `answer.current` as `oldTicket` (or null), and clears the password. Two button layouts: with a password the submit button is under the password field and is disabled until email and password are filled; without a password the button is next to the email field and a hint says a code goes to both the new and the current email. "Cancel" calls `close`.
+- View 2 (editing, no ticket yet): form. Submit POSTs to `/api/account/email` with `{ email, password }` when `hasPassword`, else `{ email }`. An admin (`admin`) also has a field for the code of the authenticator app, sent as `second`: the codes of the admin side go to this email. The field empties after each try, a code of the app works once. If the answer has `code`, it stores it as `ticket`, stores `answer.current` as `oldTicket` (or null), and clears the password. Two button layouts: with a password the submit button is under the password field and is disabled until email and password are filled; without a password the button is next to the email field and a hint says a code goes to both the new and the current email. "Cancel" calls `close`.
 - View 3 (ticket present): form. The codes go out as they were typed, the inputs have `autoCapitalize="characters"` and no spell check. Submit POSTs `/api/account/email/code` with `{ ticket, code }`, plus `{ currentTicket, currentCode }` when `oldTicket` exists. On an answer with `email` it sets `current`, calls `close()`, shows "Your email is changed." and `router.refresh()`. The Confirm button is disabled while pending, with an empty code, or when an old ticket exists and the current code is empty.
 - Messages use `role="alert"` for problems and `role="status"` otherwise.
 - Edge: the Confirm step's error (for example `wrong_code`) keeps the forms open so the user can retry; `code_expired` means start again via Cancel.

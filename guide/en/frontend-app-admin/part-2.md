@@ -4,9 +4,9 @@
 
 Ansekai is a game backend (a service that hosts accounts, rooms, scripts and data for games). Its website has a hidden admin area. The URL of that area starts with a secret word, the "admin path" (for example `/some-secret/docs`). In the code the folder is `frontend/src/app/[admin]`, and `[admin]` is the Next.js dynamic segment that holds this secret word.
 
-This part covers two kinds of files. First, eight client components that draw one admin tab each (or a piece of one): the docs editor, the game picker, incidents, operations (with the "stores behind" banner), plan requests, pre-registrations, revenue and mail. Second, fourteen tiny `page.tsx` files, one for each admin tab URL. Each page only checks that the caller is really the admin and then renders the shared `AdminPanel` component (it lives in `admin-panel.tsx`, in part 1) with a `tab` name. The big shell, the tab bar and the other tabs are in part 1.
+This part covers two kinds of files. First, eight client components that draw one admin tab each (or a piece of one): the docs editor, the game picker, incidents, operations (with the "stores behind" banner), plan requests, pre-registrations, revenue and mail. Second, fifteen tiny `page.tsx` files, one for each admin tab URL. Each of them only draws `AdminPage` (in `admin-page.tsx`, [part 3](part-3.md#admin-pagetsx--what-every-page-shows)) with a `tab` name: it checks that the caller is really the admin and renders the shared `AdminPanel` component (`admin-panel.tsx`, in part 1). The big shell, the tab bar and the other tabs are in part 1, the way in, the codes and the page Plans in part 3.
 
-Every component talks to the server the same way. It calls `fetch("/api/admin/...")` and always sends the header `X-Ansekai-Admin` with the admin path as its value. Without that header the server refuses. The words on screen come in through a `words` prop, which is a slice of the translation dictionary (English or Turkish) picked by the parent. CSS comes from CSS modules (a `.module.css` file whose class names are made unique per file).
+Every component talks to the server the same way. It reads with `useAdmin().get` and changes things with `useAdmin().post` ([part 3](part-3.md#admin-callstsx--every-change-of-the-admin-side)). Both add the header `X-Ansekai-Admin`, whose value is the admin path; without it the server refuses. `post` asks for the codes when the server wants them. The words on screen come in through a `words` prop, which is a slice of the translation dictionary (English or Turkish) picked by the parent. CSS comes from CSS modules (a `.module.css` file whose class names are made unique per file).
 
 ## How it works from start to finish
 
@@ -14,8 +14,8 @@ Every component talks to the server the same way. It calls `fetch("/api/admin/..
 browser opens /<admin>/<tab>
    |
    v
-[admin]/<tab>/page.tsx   (server component)
-   |  adminState(admin, cookies, client header)  -> null => notFound() (404)
+[admin]/<tab>/page.tsx -> <AdminPage tab>   (server components)
+   |  adminState(admin, cookies, client header)  -> null => notFound() (404), locked => <UnlockScreen>
    v
 <AdminPanel state tab="...">     (admin-panel.tsx, part 1)
    |  picks the component by tab:
@@ -27,15 +27,16 @@ browser opens /<admin>/<tab>
    |    tab=incidents          -> <Incidents>
    |    tab=operations         -> <Revenue> + <Operations>
    |    every tab except operations -> <StoresBehind> banner
-   |    landing editor field   -> <AdminPathContext> + <GamePicker>
+   |    tab=plans              -> <Plans> (part 3)
+   |    landing editor field   -> <GamePicker>
    v
-component useEffect -> fetch /api/admin/... with X-Ansekai-Admin
-   -> shows data; buttons POST changes, then reload
+component useEffect -> useAdmin().get("/api/admin/...")
+   -> shows data; buttons change things with useAdmin().post, then reload
 ```
 
 1. The proxy (middleware in front of Next.js) already sends strangers to the 404 page. The page asks `adminState` again as a second check. If it returns nothing, `notFound()` shows the 404.
-2. `AdminPanel` is given the `tab` name and shows the matching component. Each component loads its own data after it appears. `DocsEditor`, `Incidents`, `Operations`, `PlanRequests`, `PreRegistrations` and `AdminMail` start the load inside `window.setTimeout(..., 0)`, which delays it by one tick (this avoids React's rule against setting state synchronously inside an effect). `Revenue`, `StoresBehind` and `GamePicker` call `fetch` directly in their effect.
-3. When the admin changes something, the component POSTs JSON to a route under `/api/admin/...`. It then either reloads the list or takes the new full state from the answer.
+2. `AdminPanel` is given the `tab` name and shows the matching component. Each component loads its own data after it appears. `DocsEditor`, `Incidents`, `Operations`, `PlanRequests`, `PreRegistrations` and `AdminMail` start the load inside `window.setTimeout(..., 0)`, which delays it by one tick (this avoids React's rule against setting state synchronously inside an effect). `Revenue`, `StoresBehind` and `GamePicker` ask directly in their effect.
+3. When the admin changes something, the component POSTs JSON to a route under `/api/admin/...` with `useAdmin().post`. It hears the final answer, whether the codes were asked in between or not; when the admin closed that question the answer says `cancelled` and the component tells nothing. It then either reloads the list or takes the new full state from the answer.
 
 ## Files
 
@@ -58,16 +59,16 @@ Groups the already-ordered list into sections. A section appears where its first
 #### `ArrowIcon({ down })`
 A small SVG chevron, pointing up by default and down when `down` is true. Used by the move-up and move-down buttons.
 
-#### `DocsEditor({ adminPath, docsUrl, words, language })`
-The component. Parameters: `adminPath` (secret path for the header), `docsUrl` (address of the docs site from the site settings), `words` (texts), `language` (`"en"` or `"tr"`, only used for date format). If `docsUrl` is empty it falls back to `http://localhost:3001`; trailing slashes are removed.
+#### `DocsEditor({ docsUrl, words, language })`
+The component. Parameters: `docsUrl` (address of the docs site from the site settings), `words` (texts), `language` (`"en"` or `"tr"`, only used for date format). If `docsUrl` is empty it falls back to `http://localhost:3001`; trailing slashes are removed.
 
-State it holds: `docs` (the list, `null` until loaded), `doc` (the page being edited, `null` when only the list shows), `changed` (unsaved edits), `view`, `pending` (a request is running), `notice` (for example "saved"), `problem` (error text), `asking` (`"delete"`, `"leave"` or none; which confirm dialog is open), `draft` (the new-page form: title, slug, section, and `typed` which becomes true once the admin edits the slug by hand). `modal` is a ref to the `<dialog>` of the new-page form. `headers` is memoized so the callbacks stay stable.
+State it holds: `docs` (the list, `null` until loaded), `doc` (the page being edited, `null` when only the list shows), `changed` (unsaved edits), `view`, `pending` (a request is running), `notice` (for example "saved"), `problem` (error text), `asking` (`"delete"`, `"leave"` or none; which confirm dialog is open), `draft` (the new-page form: title, slug, section, and `typed` which becomes true once the admin edits the slug by hand). `modal` is a ref to the `<dialog>` of the new-page form.
 
 Inner functions, in source order:
 
 - `loadList`: GET `/api/admin/docs` and stores `docs`. A failed response is ignored silently.
 - `open(id)`: GET `/api/admin/doc?id=...`, stores the page in `doc` and clears `changed`, `notice` and `problem`. A failed response does nothing.
-- `post(path, body)`: POST JSON to `/api/admin/docs/<path>`. Returns `{ response, answer }`, where `answer` is the parsed JSON or `null` if the body was not JSON. Paths used: `save`, `create`, `move`, `delete`.
+- `post(path, body)`: `useAdmin().post` to `/api/admin/docs/<path>`. Paths used: `save`, `create`, `move`, `delete`; only `delete` is critical and asks for the codes. `refusalOf(answer, words, otherwise)` (module level) puts a failure into words, and gives nothing for a closed question.
 - First `useEffect`: calls `loadList` once after mount (through `setTimeout 0`).
 - Second `useEffect`: while a page is open it sets `overflow: hidden` on the `<html>` element so the page behind the editor does not scroll, and puts the old value back when the editor closes.
 - `edit(change)`: merges a partial change into `doc`, sets `changed`, clears the notice. Every field in the editor goes through it.
@@ -76,7 +77,7 @@ Inner functions, in source order:
 - Third `useEffect` (keyboard): while a page is open, Ctrl or Cmd plus S saves (and stops the browser's own save dialog); Escape goes back to the list, but if there are unsaved changes it opens the "leave" confirm first. Escape is ignored while a confirm is already open.
 - `create(event)`: submit handler of the new-page form. POSTs `create` with the trimmed title, the slug and the trimmed section. If the answer has an `id`, it closes the dialog, reloads the list and opens the new page. Otherwise it shows an error.
 - `move(id, direction)`: POSTs `move` with `"up"` or `"down"`, then reloads. The server decides what moving means (unclear: the rule at the border of a section is in the server route, not here).
-- `remove`: POSTs `delete` for the open page, closes the editor, reloads the list.
+- `remove`: POSTs `delete` for the open page. Only when that worked it closes the editor and reloads the list, else the page stays open and the reason shows.
 - `updatedOn(date)`: fills `{date}` in `words.updated` with a medium-style local date.
 - `preview`: memoized `renderMarkdown(doc.body)` (from `@/lib/markdown`), computed only when the view is not "write". It is put in the page with `dangerouslySetInnerHTML`, so safety depends on `renderMarkdown` escaping its input (unclear: read `lib/markdown` to confirm).
 
@@ -88,14 +89,11 @@ Edge cases: saving is disabled when nothing changed (`!changed`) or a request is
 
 Used inside the landing-page editor in `AdminPanel`. The admin picks real games of this server and writes only a genre text for each.
 
-#### `AdminPathContext`
-A React context holding the admin path (default `""`). `AdminPanel` wraps the landing editor in `<AdminPathContext value={state.adminPath}>` so deep fields do not need the path passed through every level.
-
 #### `Shown` and `Words` (types)
 `Shown` is `{ name, genre }`, one picked game. `Words` is `{ genre, remove, pickGame, noGames }`.
 
 #### `GamePicker({ label, value, words, onChange })`
-`value` is the list of picked games, `onChange` receives the full new list. It reads the admin path with `use(AdminPathContext)`. On mount (and when the path changes) it fetches `/api/admin/games` and keeps `{ id, name }` of every game. A failed response or a network error gives an empty list; an `alive` flag stops it from setting state after unmount. `left` is the list of games not yet picked, compared by name. It draws each picked game with a genre input and a remove button (the `×`), a "no games" hint when the server has none, and a `Select` that adds `{ name, genre: "" }` to the list. The select hides when every game is already picked. Note that picked games are matched by name, not by id, so two games with the same name cannot both be picked and a renamed game would stay in the list under its old name.
+`value` is the list of picked games, `onChange` receives the full new list. On mount it reads `/api/admin/games` with `useAdmin().get` and keeps `{ id, name }` of every game. A failed response or a network error gives an empty list; an `alive` flag stops it from setting state after unmount. `left` is the list of games not yet picked, compared by name. It draws each picked game with a genre input and a remove button (the `×`), a "no games" hint when the server has none, and a `Select` that adds `{ name, genre: "" }` to the list. The select hides when every game is already picked. Note that picked games are matched by name, not by id, so two games with the same name cannot both be picked and a renamed game would stay in the list under its old name.
 
 ### `Ansekai/frontend/src/app/[admin]/incidents.tsx` — outages, maintenance and notices for the public status
 
@@ -128,7 +126,7 @@ Turns a saved incident into a draft for editing (times converted with `localValu
 #### `causeText(words, incident)` (exported)
 The text the server's own incidents show when they have no title: the `regionDown` text with `{region}` filled in, the `stopped` text, or `""` if there is no cause. It is used inside this file only (as the title placeholder and as the list title fallback).
 
-#### `Incidents({ adminPath, words, language })`
+#### `Incidents({ words, language })`
 State: `incidents` (null until loaded), `unexplained`, `draft`, `busy`, `problem`.
 
 - `load`: GET `/api/admin/incidents`. Throws on a bad status. Stores `incidents` and `unexplained` (default empty). The first effect calls it and shows `words.errors.load` if it fails.
@@ -154,13 +152,13 @@ Callers: `AdminPanel` on `tab === "incidents"`.
 #### `kinds`, `emptyListing()`, `emptyServer()`
 `kinds` is the list of the four store kinds. The two functions give blank forms (new server defaults: cost "0", currency "USD").
 
-#### `load(adminPath)`
+#### `load(admin)`
 GET `/api/admin/operations` and returns the parsed `Overview`, or `null` if the status is not OK. Used by both components below.
 
-#### `StoresBehind({ words, adminPath })` (exported)
+#### `StoresBehind({ words })` (exported)
 A banner that `AdminPanel` shows on every admin tab except `operations`. It loads the overview and keeps only the `behind` count. If the count is 0 (or loading fails) it draws nothing. Otherwise it draws a note with a link to `/<adminPath>/operations` and the text `words.behindBanner` with `{count}` filled in. Failures are swallowed (count 0).
 
-#### `Operations({ adminPath, words, language })` (exported)
+#### `Operations({ words, language })` (exported)
 State: `overview`, `listing` (form), `server` (form), `busy`, `problem` (`{ part: "stores" | "servers", text }` so the error shows near the right form).
 
 - `refresh`: loads the overview, throws if it fails; the first effect shows `words.errors.load` on failure.
@@ -185,20 +183,17 @@ An account can ask for a higher plan with a form (as an individual or a company)
 #### `Words`, `Status`, `Request`, `Answer` (types)
 `Status` is `"pending" | "approved" | "rejected"`. `Request` has `id`, `userId`, `email`, `currentPlan`, `kind` (`"individual"` or `"company"`), `name`, `company`, `plan` (the plan asked for), `purpose`, `message`, `status`, `createdAt`, `decidedAt`. `Answer` is `{ requests, counts, more }` (`counts` per status, `more` says another page exists).
 
-#### `choices`
-The plan options for the gift dropdown: every plan from `plans` (in `@/lib/site-data`) except `"solo"` (the free base plan), as `{ value, label }`.
-
-#### `PlanRequests({ adminPath, words, language, open })`
+#### `PlanRequests({ words, language, open })`
 `open` says whether the request form is currently on for users (`AdminPanel` passes `state.planRequests ?? false`); when false a note `words.off` shows on top (the admin can still handle old requests). It also reuses CSS from `pre-registrations.module.css` (as `pre`) and `dashboard/games/[gameId]/game.module.css` (as `game`).
 
 State: `status` (tab), `answer`, `page`, `busy` (id of the request being decided), `problem`, `gift` (`{ id, plan, months }` while the gift form is open on one request).
 
 - `load(wanted, upTo)`: fetches pages `0..upTo` one after another from `/api/admin/plan-requests?status=&page=`, joins them, and stores the last answer's `counts` and `more` with the joined list. Loading all pages again is on purpose: after a decision the list shrinks, so every page is refreshed. Throws on a bad status.
 - Effect: reloads whenever `status` or `page` changes, showing `words.loadFailed` on error.
-- `decide(request, decision)`: POST `/api/admin/plan-requests/decide`. For approve with an open gift form it sends `{ id, decision, plan, months }`; otherwise `{ id, decision }`. On success the gift form closes; on failure it stays open and shows `words.errors[error]` or `words.failed`. Then it reloads either way.
-- `when`, `planName(id)` (the plan's name, or the raw id if unknown), `counts`.
+- `decide(request, decision)`: POST `/api/admin/plan-requests/decide`. For approve with an open gift form it sends `{ id, decision, plan, months }`; otherwise `{ id, decision }`. On success the gift form closes; on failure it stays open and shows `words.errors[error]` or `words.failed`. Then it reloads either way; only when the admin closed the question for the codes nothing happens.
+- `when`, `counts`. The names of plans come from `planName(usePlans(), id)` of `@/lib/plans` (the raw id if unknown), the plans to give from `useGivable()`: every paid plan that isn't deleted, sold or not. Approving is critical and asks for the codes, rejecting isn't.
 
-Screen: a segmented switch Pending / Approved / Rejected with counts, an error line, three skeleton rows while loading, the "none" text, and a list. Each item shows an avatar letter (colored by `toneOf` from `@/lib/format`), the title (company name or person name), email, asked or decided date, a Company/Individual tag, "current plan -> asked plan" (with an `Arrow`), the purpose and the optional message. For a pending request, Approve opens the gift form (plan select, months number clamped to 1..120, Give, Cancel) with plan defaulting to what was asked and months to 1; Reject decides at once (no confirm). A "more" button raises `page`.
+Screen: a segmented switch Pending / Approved / Rejected with counts, an error line, three skeleton rows while loading, the "none" text, and a list. Each item shows an avatar letter (colored by `toneOf` from `@/lib/format`), the title (company name or person name), email, asked or decided date, a Company/Individual tag, "current plan -> asked plan" (with an `Arrow`), the purpose and the optional message. For a pending request, Approve opens the gift form (plan select, months number clamped to 1..120, Give, Cancel) with plan defaulting to what was asked (or, when that one is gone, to the next above the plan of the account) and months to 1; Reject decides at once (no confirm). A "more" button raises `page`.
 
 Callers: `AdminPanel` on `tab === "plan-requests"`.
 
@@ -209,7 +204,7 @@ When pre-registration is on, new accounts wait for the admin. This tab lists tho
 #### `Words`, `Status`, `Request`, `Answer`
 `Request` has `id`, `email`, `displayName`, `method` (`"email"` or `"google"`), `status`, `createdAt`, `decidedAt`. `Answer` is the same shape as in plan requests.
 
-#### `PreRegistrations({ adminPath, words, language, open })`
+#### `PreRegistrations({ words, language, open })`
 Same pattern as `PlanRequests`: `open` false shows `words.off`; paged `load` (all pages `0..upTo` from `/api/admin/pre-registrations`); a status switch with counts; skeleton, empty text, list, "more" button.
 
 - `decide(request, decision)`: POST `/api/admin/pre-registrations/decide` with `{ id, decision }`; shows `words.errors[error]` on failure (or English "Couldn't do that. Try again."), "Can't reach the server..." on a network error; reloads in both cases.
@@ -224,8 +219,8 @@ Paddle is the payment provider. This card shows income and the prepaid balance. 
 #### Types
 `Kind` is `"plan" | "overage" | "balance" | "other"` (what a payment was for). `Sum` is `{ currency, payments, grossCents, feeCents, earningsCents, refundedCents }`. `Revenue` has `environment` (`"sandbox"` or `"production"`), `since`, `total` and `month` (lists of `Sum` per kind), `expected` (`renewalsCents`, `usageCents`) and `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`, `giftCents`). The last one is what was given without a payment, it has a line of its own once there is any. `kinds` is the fixed order of kinds.
 
-#### `Revenue({ adminPath, words, language })`
-Fetches `/api/admin/revenue` once. If it fails or is still loading it draws nothing (no error text). The `fetch` has no `.catch`, so a network error becomes an unhandled promise rejection and the card stays hidden. Inner helpers:
+#### `Revenue({ words, language })`
+Fetches `/api/admin/revenue` once. If it fails or is still loading it draws nothing (no error text). Inner helpers:
 
 - `money(cents, currency)`: cents divided by 100 and formatted; an empty currency becomes USD.
 - `table(period)`: builds the lines (one per kind per currency). The big "net" number counts only USD lines (or lines with no currency): `earningsCents - refundedCents`. Other currencies show in the table but not in the big number. If there are no lines it shows the `none` text; otherwise a table of Gross, Refunded, Net per line with the payment count.
@@ -257,7 +252,7 @@ The page is one answer, `GET /api/admin/mail?page=`. Every change POSTs to `/api
 #### `askEvery`, `liftCommand(region, tenant)`
 `askEvery` is 2 seconds between two looks while a check runs. `liftCommand` is the text of an `aws` command that lets a tenant send again after Amazon stopped it. The key of the server has no right to do that, so the page only shows the command.
 
-#### `AdminMail({ adminPath, words, language })`
+#### `AdminMail({ words, language })`
 State: `view`, `senders` (the pages so far joined), `page`, `busy`, `problem`, `said` (a good message), `asked`, `mailbox` (the field at the bottom).
 
 - `load(upTo)`: fetches one page. The first one replaces the senders, later ones are added, each developer once.
@@ -275,7 +270,7 @@ Screen, from top to bottom:
 6. "Who sends" (`SenderRow`) with "Show more".
 7. "Open a mailbox again": an address that came back or called a mail spam gets mails again. Somebody who wants no more invitations stays without them.
 
-#### `planName(id)`, `RequestRow(...)` (private)
+#### `RequestRow(...)` (private)
 One question: how many a day, who, on which plan, since when and what for. The number stands in a field and can be another one before "Give it". "Turn down" acts at once. The developer gets a mail either way.
 
 #### `SenderRow(...)` (private)
@@ -285,11 +280,9 @@ Caller: `AdminPanel` on `tab === "mail"`.
 
 ### Thin tab pages (`page.tsx`)
 
-All are server components with the same shape, in this order: metadata `title: "Admin · Ansekai"` with `robots: { index: false, follow: false }` (search engines must not index it); an inner async `Admin` function that reads `params.admin`, calls `adminState(admin, cookieString, x-ansekai-client header)` from `@/lib/site-fetch` and calls `notFound()` if it returns nothing; and a default export `AdminPage` that wraps `Admin` in `<Suspense fallback={null}>`. The `PageProps<"/[admin]/...">` type is Next.js generated route typing. The `x-ansekai-client` header carries the client's real address set by the proxy (unclear: how it is used is inside `adminState`).
+All are server components with the same shape: metadata `title: "Admin · Ansekai"` with `robots: { index: false, follow: false }` (search engines must not index it), and a default export `Page` that draws `<AdminPage params={params} tab="..." />` inside `<Suspense fallback={null}>`. The `PageProps<"/[admin]/...">` type is Next.js generated route typing. Everything else, who may see the page and what it shows, is decided in one place, [`AdminPage`](part-3.md#admin-pagetsx--what-every-page-shows).
 
-Every one of these pages also checks `state.secondStep`. When it is `false` (the admin has no second step yet) each tab page calls `redirect(`/${admin}`)` from `next/navigation`, and the root `page.tsx` returns `<SecondStepGate adminPath language />` instead of the panel. `network/page.tsx` does the same check on its `adminState` answer.
-
-| File | Tab passed to `AdminPanel` |
+| File | Tab passed to `AdminPage` |
 |---|---|
 | `[admin]/page.tsx` | `site` |
 | `[admin]/docs/page.tsx` | `docs` |
@@ -301,12 +294,13 @@ Every one of these pages also checks `state.secondStep`. When it is `false` (the
 | `[admin]/observe/page.tsx` | `observe` |
 | `[admin]/operations/page.tsx` | `operations` |
 | `[admin]/plan-requests/page.tsx` | `plan-requests` |
+| `[admin]/plans/page.tsx` | `plans` |
 | `[admin]/pre-registrations/page.tsx` | `pre-registrations` |
 | `[admin]/setup/page.tsx` | `setup` |
 | `[admin]/stats/page.tsx` | `stats` |
 | `[admin]/users/page.tsx` | `users` |
 
-The one difference is `network/page.tsx`: it also calls `adminNetwork(admin, cookie, client)` in parallel with `adminState` (`Promise.all`), calls `notFound()` if either is empty, and passes `network` to `AdminPanel` as a prop. The root `page.tsx` imports `../admin-panel` as `./admin-panel`; the others import `../admin-panel`.
+The root `page.tsx` imports `./admin-page`; the others import `../admin-page`.
 
 ### CSS modules (in this folder, used by the files above)
 
@@ -333,7 +327,7 @@ The one difference is `network/page.tsx`: it also calls `adminNetwork(admin, coo
 | server name / provider / region / address / panel URL / AWS region / notes max | 100 / 60 / 60 / 200 / 500 / 30 / 2000 | Input `maxLength` |
 | currency length | 3, upper-cased | Server currency input |
 | gift months | 1 to 120, default 1 | Clamped in the plan-request gift form |
-| `choices` | all plans except `solo` | Plans that can be gifted |
+| Plans to give | every living plan except `solo` (`useGivable()`) | Plans that can be gifted |
 | skeleton rows | 3 | Placeholders while requests load |
 | `kinds` (stores) | npm, godot_assetlib, godot_store, unity | Store kinds |
 | incident kinds | outage, maintenance, notice | Incident kinds |
@@ -344,10 +338,10 @@ The one difference is `network/page.tsx`: it also calls `adminNetwork(admin, coo
 
 ## Things that bite
 
-- Every fetch needs `X-Ansekai-Admin`. Forgetting it gives an error answer. Use the same header in any new call.
+- Every request goes through `useAdmin()`. A `fetch` of its own can't open a locked side again and can't ask for the codes, and `npm test` finds it.
 - The paged lists (`PlanRequests`, `PreRegistrations`) reload every page from 0 up to the current one on each change. With many pages this is many requests.
 - Hidden/automatic incidents: the server-opened incidents lock kind, region and times. Do not allow editing these or the server may overwrite them (unclear: server behavior).
-- Delete and remove buttons (incidents, listings, servers, plan-request reject, pre-registration reject) act at once with no confirm. Only docs delete and leave use `ConfirmDialog`, and on the page Mail turning off, a stop and taking a name away. That last one can't be undone.
+- Delete and remove buttons (incidents, listings, servers, plan-request reject, pre-registration reject) act at once with no confirm. Only docs delete and leave use `ConfirmDialog`, and on the page Mail turning off, a stop and taking a name away. That last one can't be undone. What the server holds for critical asks for the codes after its dialog.
 - A change on the page Mail brings the first page of the senders back. Whoever adds a list there has to put it into the answer of every route, `admin_page` in `post_routes.cpp` writes it.
 - Several error fallbacks are hard-coded English. The other texts come from the dictionary, so add both languages when adding a text.
 - `Revenue` returns `null` on any failure, so the card silently disappears.
@@ -356,11 +350,11 @@ The one difference is `network/page.tsx`: it also calls `adminNetwork(admin, coo
 - The editor in `DocsEditor` sets `overflow: hidden` on the `<html>` element and restores it in the effect cleanup. Do not remove the cleanup or the page will stay unscrollable.
 - `dangerouslySetInnerHTML` is used for the markdown preview; keep `renderMarkdown` safe.
 - Money values for revenue are cents; for servers and AWS costs they are plain amounts. Do not mix them.
-- Each `page.tsx` must keep `notFound()` for a missing state; it is the second wall after the proxy.
+- `AdminPage` must keep `notFound()` for a missing state; it is the second wall after the proxy. A page that draws something without it has none.
 
 ## How to change it
 
-1. Add a new admin tab with its own component: write `[admin]/<name>/page.tsx` by copying `docs/page.tsx` and changing `tab="docs"` to your tab name; create `<name>.tsx` with a client component that loads from `/api/admin/<name>` using `X-Ansekai-Admin`; add the words under `Dictionary["admin"]` (in `@/lib/i18n`, both languages); and render it in `admin-panel.tsx` as `{tab === "<name>" && <Component ... />}`, also adding the tab to the tab list there (part 1). The server route under `/api/admin` must exist too.
+1. Add a new admin tab with its own component: write `[admin]/<name>/page.tsx` by copying `docs/page.tsx` and changing `tab="docs"` to your tab name; create `<name>.tsx` with a client component that loads `/api/admin/<name>` with `useAdmin().get` and changes things with `useAdmin().post`; add the words under `Dictionary["admin"]` (in `@/lib/i18n`, both languages); and render it in `admin-panel.tsx` as `{tab === "<name>" && <Component ... />}`, also adding the tab to the tab list there (part 1). Add the tab to `adminPages` in `src/proxy.ts`. The server route under `/api/admin` must exist too, and one that changes something has to stand in the table of `backend/src/site/critical.cpp`, or the server doesn't start.
 2. Add a new kind of incident: extend `Kind` and the list `["outage", "maintenance", "notice"]` in `incidents.tsx`, add the label in `words.kinds`, add a style for `data-kind` in `incidents.module.css`, and change the server's allowed kinds.
 3. Add a new store kind in operations: add it to `Kind` and `kinds` in `operations.tsx`, add `words.kinds[...]` and `words.urlExamples[...]` texts, and teach the server checker about it.
 4. Add a field to a server entry: extend `Server`, `ServerDraft` and `emptyServer` in `operations.tsx`, add an input in the servers form, show it in the list item, and update the server route.

@@ -186,7 +186,7 @@ Hesap sayfası rotaları.
 - `load(database)`: ayarları veritabanından okur; başlangıçta ve her değişiklikten sonra çalışır (`alerts::admin_set` bunu çağırır). Gövdesi `site.cpp` içinde.
 - `settings()`: bellekteki kopyanın bir `shared_ptr<const Settings>` değerini döndürür. Ucuzdur, her iş parçacığından güvenlidir.
 - `is_local(request)`: istek bu makineden mi geldi; frontend istemci adresini yalnızca kendisinin koyabildiği bir başlığa (header) yazar. `auth/routes.cpp` ve `metrics/metrics.cpp` tarafından kullanılır.
-- `admin_of(request)`: istek admin yolunu biliyorsa ve admin ise admin kullanıcıyı döndürür; bu bölümdeki her admin rotası bununla başlar ve boş geldiğinde 404 `not_found` cevaplar (gizli yol gizli kalsın diye 404). İkinci adım zorunlu olduğundan beri TOTP'si olmayan admin için de hiçbir şey döndürmez (`admin_before_second_step` döndürür).
+- `admin_of(request)`: istek admin yolunu biliyorsa ve admin ise admin kullanıcıyı döndürür; bu bölümdeki her admin rotası bununla başlar ve boş geldiğinde 404 `not_found` cevaplar (gizli yol gizli kalsın diye 404). TOTP'si olmayan admin ve admin tarafını henüz açmamış bir oturum için de hiçbir şey döndürmez (`admin_before_second_step` ve `admin_before_unlock` döndürür).
 - `admin_before_second_step(request)`: ikinci adımı olsun olmasın aynı admin. Yalnız ikinci adımı kuran route'lar ve `/api/admin/state` (panele bunu istemesini söyler) kullanır.
 - `set_second_step_required(required)`: ikinci adım kuralını açar veya kapatır. `main.cpp` bunu `config.admin_second_step` ile çağırır (varsayılan açık); e2e testleri kapatır.
 - `gate(request)`: bu sunucunun göstermediği bir isteği cevaplar; boş demek devam et demektir. `router.set_gate` ile kaydedilir; `storage/routes.cpp` içinde de çağrılır.

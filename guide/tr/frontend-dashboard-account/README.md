@@ -7,7 +7,7 @@ Sayfa bir sunucu bileşenidir (server component): kullanıcıyı sunucuda yükle
 
 ## Sistemde nerede durur
 - Kim çağırır: Next'in yönlendiricisi, `/dashboard/account` adresi için. Buraya `dashboard/dashboard-nav.tsx`, `dashboard/layout.tsx` (avatar bağlantısı) ve `components/billing/spend-limit.tsx` bağlantı verir.
-- Ne çağırır: `@/lib/auth` içinden `getCurrentUser`, `getBilling`, `getGames`; `@/lib/site` içinden `siteOrigin`; ortak `Notifications` ve `SpendLimit` bileşenleri; `@/lib/site-data` içinden `plans`; `@/lib/initials` içinden `initials`; `@/components/ui/app-mark` içinden `AppMark`; ve backend rotaları `/api/account/*` ile `/api/oauth/apps*`.
+- Ne çağırır: `@/lib/auth` içinden `getCurrentUser`, `getBilling`, `getGames`; `@/lib/site` içinden `siteOrigin`; ortak `Notifications` ve `SpendLimit` bileşenleri; `@/lib/plans` içinden `ownPlan` ve `freePlan`; `@/lib/initials` içinden `initials`; `@/components/ui/app-mark` içinden `AppMark`; ve backend rotaları `/api/account/*` ile `/api/oauth/apps*`.
 
 ## Dosyalar
 | Dosya | Ne içerir | Nerede okunur |

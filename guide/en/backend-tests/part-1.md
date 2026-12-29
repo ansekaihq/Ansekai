@@ -1,11 +1,11 @@
-# backend-tests — part 1: CMake wiring, the two C++ unit tests, the e2e runner, accounts, alerts, billing and the link clients
+# backend-tests — part 1: CMake wiring, the C++ unit tests of accounts, plans, prices and billing, the e2e runner, accounts, alerts, billing and the link clients
 
 ## What this part is
 
-Ansekai is the game backend (the server program, called `ansekai`). Tsunagi is its io_uring network engine, Kura is its object store, Kumi is its visual/Luau scripting. "main" is the first server of a fleet, a "node" is any other server that joins the main, a "module" is a switchable feature of a game (for example the `auth` module), a "link" is a game client connection that speaks the "Self protocol" (the sealed packet format Ansekai uses over TCP and UDP). This part of the guide covers the first eight files of the test folder `Ansekai/backend/tests`:
+Ansekai is the game backend (the server program, called `ansekai`). Tsunagi is its io_uring network engine, Kura is its object store, Kumi is its visual/Luau scripting. "main" is the first server of a fleet, a "node" is any other server that joins the main, a "module" is a switchable feature of a game (for example the `auth` module), a "link" is a game client connection that speaks the "Self protocol" (the sealed packet format Ansekai uses over TCP and UDP). This part of the guide covers eleven files of the test folder `Ansekai/backend/tests`:
 
 - `CMakeLists.txt`: tells CMake which tests exist.
-- `auth_test.cpp` and `billing_test.cpp`: two small C++ unit tests (no server, no database).
+- `auth_test.cpp`, `plans_test.cpp`, `billing_test.cpp` and `prices_test.cpp`: small C++ unit tests (no server, no database), and `plan_store_test.cpp`, which works on the database of the e2e run.
 - `e2e/__main__.py`: the runner of the end-to-end ("e2e") suite. It starts the real server and runs the Python tests in order.
 - `e2e/accounts.py`, `e2e/alerts.py`, `e2e/billing.py`: e2e suites for panel accounts, health and alerts, and money.
 - `e2e/clients.py`: small test clients (sealed TCP/UDP links, a WebSocket client, an ML-KEM helper). They are not tests, they are tools that other suites use.
@@ -16,8 +16,8 @@ A "unit test" checks one function. An "e2e test" starts the real `ansekai` binar
 
 ```
 ctest
- |- http_test, auth_test, limits_test, tokens_test, realtime_test,
- |  rooms_test, billing_test, thread_pool_test, link_test, shares_test, cache_test,
+ |- http_test, auth_test, critical_test, limits_test, tokens_test, realtime_test,
+ |  rooms_test, billing_test, prices_test, plans_test, plan_store_test, thread_pool_test, link_test, shares_test, cache_test,
  |  members_test, code_test, game_mail_test, mail_pictures_test, docs_search_test, crashes_test   (each is one C++ executable, plain main())
  '- e2e  =  python3 tests/e2e <path to ansekai binary> [names...]
         |
@@ -41,7 +41,7 @@ Every e2e test function talks to the server through helpers in `harness.py` (not
 One small file. It defines a CMake function and uses it for each unit test, then adds the e2e test.
 
 #### `ansekai_add_test(name source)` (CMake function)
-Makes an executable from `source`, links it with `ansekai_core` (the library that holds the server code), compiles it with `-Wall -Wextra`, and registers it with `add_test` so `ctest` runs it. Called for: `http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test`, and `crashes_test` when the build has no sanitizer. Only `auth_test` and `billing_test` are in this part.
+Makes an executable from `source`, links it with `ansekai_core` (the library that holds the server code), compiles it with `-Wall -Wextra`, and registers it with `add_test` so `ctest` runs it. Called for: `http_test`, `auth_test`, `critical_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `prices_test`, `plans_test`, `plan_store_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test`, and `crashes_test` when the build has no sanitizer. `auth_test`, `billing_test`, `prices_test`, `plans_test` and `plan_store_test` are in this part.
 
 #### The `e2e` test registration
 Finds the Python 3 interpreter (`find_package(Python3 ... REQUIRED)`; configure fails without it) and registers a test called `e2e` that runs `python3 <tests dir>/e2e $<TARGET_FILE:ansekai>`. Python runs a folder by running its `__main__.py`, which is why the folder path alone works. The generator expression passes the built `ansekai` binary path as the first argument. Timeout is 900 seconds (`TIMEOUT 900`). A comment says it needs a local PostgreSQL that trusts the `postgres` user (no password).
@@ -80,6 +80,12 @@ Tests `ansekai::auth::encrypt_text` and `decrypt_text`, the AES-256-GCM part und
 #### `main()`
 Calls the eight tests in order and prints `ok`. Any failure aborts the process, so ctest sees a crash.
 
+### `Ansekai/backend/tests/plans_test.cpp` and `plan_store_test.cpp` — tests of the plans
+
+`plans_test` needs no database: the three plans of the build, ids nobody knows, names, the order of plans, stopped and deleted ones (with `set_plans`), the least and the most of every limit and one step further, and that everyone unlimited changes the limits and not the table.
+
+`plan_store_test` takes the address of a database that has every migration, without one it says so and ends well. `test_plan_store` of `e2e/plans.py` runs it on the database of the run. Every change with every word it refuses with, everything that keeps a plan from being deleted, a delete while somebody gives the plan and the other way round, six new plans at once with room for one, a change inside a transaction that is undone, and what a server takes from another one.
+
 ### `Ansekai/backend/tests/billing_test.cpp` — unit tests for the money rules of billing
 
 Tests the pure arithmetic in `ansekai/billing/money.hpp` (no database, no Paddle). Paddle is the payment provider. "Credit" is the usage in cents that a plan includes. "Overage" is use above that credit, charged to the subscriber later. Same `ANSEKAI_CHECK` macro as above. Functions under test: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome` and the enum `Outcome`.
@@ -93,6 +99,9 @@ Arguments of `owed_for_month` are used cents, included (credit) cents, limit cen
 #### `plans_of_months()`
 `plan_of_month(plans the account had in the month, plan now)` picks the plan whose credit counts. Proves: a month that began on `live` and moved to `solo` keeps `live`; `solo` then `studio` gives `studio`; one plan in the list wins over "now"; `unlimited` beats `solo`; an empty history gives the plan of now; and a name that is not a real plan (`nonsense`) is ignored so the plan of now is used. (Rule: the plan with the most credit wins.)
 
+#### `plans_with_the_same_credit()`
+Puts three more plans into memory with `set_plans`. Proves: a paid plan with the credit of Solo isn't billed as Solo, of two with the same credit the one with more runs counts and then the dearer one, always whatever order they come in, and a deleted plan still counts.
+
 #### `ranges()`
 `month_range("2026-12")` gives the pair `("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")`: December rolls over into the next year. February 2026 gives March 1st as the end. The pair is start inclusive, end exclusive, as UTC timestamps that PostgreSQL reads.
 
@@ -104,6 +113,10 @@ Arguments of `owed_for_month` are used cents, included (credit) cents, limit cen
 
 #### `main()`
 Runs the five tests, prints `billing tests passed`, returns 0.
+
+### `Ansekai/backend/tests/prices_test.cpp` — unit tests of the prices of the plans
+
+The book of an environment is read and written, also one of a release before the amounts and one with odd entries. A price of Paddle is read, whatever is missing in it. `replace` remembers what was sold, `owner_of` finds whose a code is, `still_sold` counts a day from the stop of a plan and from the change of a price. `read_list` takes the good lines of an env file and names every other.
 
 ### `Ansekai/backend/tests/e2e/__main__.py` — the e2e runner: plan, name picking, environment, server start and stop
 
@@ -236,17 +249,20 @@ Paddle is the payment provider (merchant of record). In Ansekai a developer acco
 - `WEBHOOK_SECRET = "pdl_ntfset_test_secret"`: the secret the server verifies webhooks with.
 - `PRICES`: map (plan, interval) to a price id: `pri_studio_month`, `pri_studio_year`, `pri_live_month`, `pri_live_year`.
 - `AMOUNTS`: cents Paddle sells those for as strings: 4900, 49000, 29900, 299000. Comment: Studio by the month comes with two free weeks.
-- `OTHER_PRICES`: extra prices the admin can pick from: a twin of Studio month without a trial (`pri_studio_month_again`), a cheaper Studio (`pri_studio_month_new`, 3900) and its twin (`pri_studio_month_new_again`), an archived one, and one that does not renew (interval `None`). Tuple shape (amount, interval, status).
+- `OTHER_PRICES`: extra prices the admin can type, `plans.py` adds its own: a twin of Studio month without a trial (`pri_studio_month_again`), a cheaper Studio (`pri_studio_month_new`, 3900) and its twin (`pri_studio_month_new_again`), an archived one, and one that does not renew (interval `None`). Tuple shape (amount, interval, status), and as a fourth part fields of the price that aren't the usual ones.
 - `USAGE_PRODUCT = "pro_usage"`: the product id charges of use go under.
-- `paddle`: the in-memory state of the fake: `customers`, `transactions`, `subscriptions`, `patches`, `charges`, `portals`, `notifications`, `replays`, `calls` (ordered list like `("charge", sub_id)`), `charge_answer` (`"ok"`, `"refused"`, `"lost"` or `"broken"`), `charged` (transactions Paddle "made"), `refusing` (ids of subscriptions whose card refuses to end a trial).
+- `paddle`: the in-memory state of the fake: `customers`, `transactions`, `subscriptions`, `patches`, `charges`, `portals`, `notifications`, `replays`, `calls` (ordered list like `("charge", sub_id)`), `charge_answer` (`"ok"`, `"refused"`, `"lost"` or `"broken"`), `charged` (transactions Paddle "made"), `refusing` (ids of subscriptions whose card refuses to end a trial), `looked_up` (codes the admin side asked about), `no_products` (the key may read prices alone).
 - `KEYS`: the two bearer keys the fake accepts (sandbox and production test keys).
 - `ids`: an `itertools.count(1)` for making ids.
 
 #### `paddle_price(price)`
-Builds the JSON of a Paddle price object for the fake: amount and interval from `OTHER_PRICES` or from `AMOUNTS` (interval `year` if the id contains `year`), a 14-day day trial only for `pri_studio_month` and `pri_studio_month_new`, a billing cycle (none when not renewing), and product name `Studio` or `Live`.
+Builds the JSON of a Paddle price object for the fake: amount and interval from `OTHER_PRICES` or from `AMOUNTS` (interval `year` if the id contains `year`), a 14-day day trial only for `pri_studio_month` and `pri_studio_month_new`, a billing cycle (none when not renewing), and product name `Studio` or `Live`. A code with `_live` behind it is the one of production, for the same amount. Subscriptions carry the whole price like those of Paddle do.
+
+#### `class PlansPage`
+The page Plans of the admin side: `get`, `plan`, `post`, which puts the revision of now into the body unless there is one, and `sell_for(plan, month, year, environment)` for codes like `pri_a` or `pri_a:pri_without_its_trial`.
 
 #### `environment()`
-Server environment for payments: sandbox mode, API URL to the fake, API key, webhook secret, client token, `ANSEKAI_PADDLE_PRICES` (a comma list `plan:interval:price`, with a fourth part, the price without a trial, for `pri_studio_month`), usage product, a full second set of `ANSEKAI_PADDLE_PRODUCTION_*` values (the admin can switch to production on the admin side), and speed-ups: `ANSEKAI_BILLING_USAGE_EVERY=2`, `ANSEKAI_BILLING_CHECK_EVERY=2`, `ANSEKAI_BILLING_WEEK=3`, `ANSEKAI_SPEND_CHECK_EVERY=1`.
+Server environment for payments: sandbox mode, API URL to the fake, API key, webhook secret, client token, `ANSEKAI_PADDLE_PRICES` (a comma list `plan:interval:price`, with a fourth part, the price without a trial, for `pri_studio_month`; the first start takes the list into the database), usage product, a full second set of `ANSEKAI_PADDLE_PRODUCTION_*` values (the admin can switch to production on the admin side), and speed-ups: `ANSEKAI_BILLING_USAGE_EVERY=2`, `ANSEKAI_BILLING_CHECK_EVERY=2`, `ANSEKAI_BILLING_WEEK=3`, `ANSEKAI_SPEND_CHECK_EVERY=1`.
 
 #### `stamp(moment=None)`
 Formats a time as an ISO UTC string with microseconds and `Z`, like Paddle does.
@@ -347,7 +363,7 @@ What was used above the plan is paid, and only a checkout of this server gives a
 - Limit of calls: 25 checkouts in a row give at least five 429.
 
 #### `test_trials(admin, path)`
-Admin switch for trials. `GET /api/admin/payments` shows `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` (read from Paddle) and live has `trial: None`. Only paid plans and booleans are accepted (400 for `solo` or `"no"`); a developer gets 404. Turning Studio trials off: the landing offer shows no trial, a first checkout gives `trial` false and the price `pri_studio_month_again`, and a trialing subscription that starts anyway gets activated at once. `finally` turns it on again; the offer has a trial again.
+The page Plans shows the trial of Studio as Paddle has it, Live has none. `/api/admin/plans/trial` takes only paid plans and booleans, a developer gets 404, and `trials` on the route of the payments is refused. Turning Studio's trial off: the landing offer shows no trial, a first checkout gives `trial` false and the price `pri_studio_month_again`, and a trialing subscription that starts anyway gets activated at once. A trial that ran before it was turned off stays one, after another event and after the hourly look at the subscriptions without a price, which asks about a paid one and not about it. `finally` turns it on again; the offer has a trial again.
 
 #### `test_payment_orders(admin, path)`
 Events and clicks in any order. A refund before the payment it is of leaves only the rest on the balance. Twelve times the end of a subscription and a gift of the admin at the same moment: the gift counts every time. Sixteen times a payment and its refund at the same moment, for a top-up and for a charge on the card: no refund is lost. Two subscriptions of one account: `GET /api/billing` shows the better one and the other, a cancel ends both, taking it back keeps the one that was shown or the one the request names. A trial that is canceled is never charged, the first subscription keeps its trial, a later trial is activated.
@@ -356,7 +372,7 @@ Events and clicks in any order. A refund before the payment it is of leaves only
 Payments off, on, off and on again, three times in a moment too. An account that used 80 dollars while they were off starts with nothing owed and its whole credit, its top-up stays, and only use after that is paid; the curve of the month and its samples count the same. One that owed ten dollars before the pause owes exactly those after it, and is charged once. The admin ends a plan right after payments came back: what was owed before is charged with it. A month of Solo is never charged to the card of a later plan. While they are off the people of a game jam can't be given balance. Waits for `billing_spans.started_at`.
 
 #### `test_paddle_hangs(admin, path)`
-The Paddle of the tests takes calls and says nothing (`paddle["answering"]` cleared, `paddle["holding"]` is the path it holds). Forty requests for the public prices answer within four seconds without prices, an account is served meanwhile, and the prices come back with Paddle. Then ten top-ups at once: three wait, seven get 503 `paddle_busy` at once, and everybody else is served.
+The Paddle of the tests takes calls and says nothing (`paddle["answering"]` cleared, `paddle["holding"]` is the path it holds). Forty requests for the public prices answer within four seconds with what is kept beside the prices, and without prices when nothing is, an account is served meanwhile, and the prices come back with Paddle. Then ten top-ups at once: three wait, seven get 503 `paddle_busy` at once, and everybody else is served.
 
 #### `test_payments_of_many(admin, path)`
 1500 accounts with use: turning payments off and on answers within seconds, the server answers everybody while the accounts are measured, and what they used until then has no price. Then they are deleted at different moments while the server writes the rules of each of them, and it goes on.
@@ -374,11 +390,7 @@ Needs ScyllaDB. A server that ran loops is forgotten, the one that joins under i
 Needs ScyllaDB. The main starts with a row that 1.19.0 counted twice while gossip hears nothing of the server: nothing changes until its build is known, then what came twice is gone. A server on a build of now that tells less than was seen keeps what was counted.
 
 #### `test_prices(admin, path)`
-Admin picks the prices that are sold. Inner helpers `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
-- At first the env file sells (`fromEnv` true) and `places` includes the env Studio month with its "again" twin. `available` lists only active, renewing prices (the archived one and the non-renewing one are not offered). Only the admin (404 otherwise) and only the two environments (`elsewhere` gives 400).
-- Validation on save: archived or non-renewing or a year price as month gives `price_not_sold`; a "without trial" price that has another amount, or that still has a trial, gives `price_not_same`; a `solo` place, a duplicate place, or an empty list gives 400. The offer is still 4900.
-- A subscription is made on the old price. The admin picks the cheaper Studio (3900); the landing shows 3900 at once and a checkout sells `pri_studio_month_new`. An old subscription that goes `past_due` is still accepted and keeps Studio (old prices still count).
-- `finally` calls `sell(None)` which goes back to the env file (`fromEnv` true, 4900), and `site_settings.prices->sandbox->old` still holds the picked price as "old".
+Another code for Studio and back again, with `PlansPage`. The first start took the codes of the env file with what Paddle takes for them. The way of before (`sell` on `/api/admin/payments`) gets 400 and moves nothing. An archived, a non-renewing and an unknown code give `price_not_sold`, a twin with another amount or a trial `price_not_same`. Then a cheaper Studio (3900): the landing shows it at once, a checkout sells `pri_studio_month_new`, the admin gets a mail. A subscription on the old code that goes `past_due` is still accepted, keeps Studio, and its page shows the 4900 it pays. `finally` saves the first code again, which may come back to its own plan.
 
 ### `Ansekai/backend/tests/e2e/clients.py` — test clients: sealed TCP and UDP links, WebSocket client, ML-KEM helper, limit helpers
 

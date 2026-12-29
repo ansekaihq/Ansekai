@@ -95,7 +95,7 @@ Everything runs on the browser main thread. There are no locks. Concurrency is o
 
 ## How it is tested
 
-No test file covers this folder. The only tests in `frontend` are `src/lib/kumi/layout.test.ts`, `import.test.ts` and `compile.test.ts`, which are about Kumi in `src/lib`, not about these widgets. Checks are visual: run the frontend and look at the landing page (including reduced motion and a narrow phone width). Typing and lint run through `tsc` and `eslint` of the frontend.
+No test file covers this folder. What `npm test` runs is about `src/lib` (Kumi, and the texts and the interval of the plans that `pricing-plans` shows), not about these widgets. Checks are visual: run the frontend and look at the landing page (including reduced motion and a narrow phone width). Typing and lint run through `tsc` and `eslint` of the frontend.
 
 ## How to add / change
 
@@ -108,5 +108,5 @@ No test file covers this folder. The only tests in `frontend` are `src/lib/kumi/
 - New Kumi picture detail: edit `cards` and `wires` in `kumi-preview.tsx`; keep tour points and `data-kumi-step` CSS rules in sync.
 - New error-page way: push a `Way` into the `ways` of the page; a new icon goes in `Icon` and `paths` of `lost-page.tsx`.
 - New stat: `Labels` and `Numbers` in `stat-strip.tsx`, a row in `StatStrip`, the backend `/api/site/numbers` route and the landing content.
-- Pricing order: `ids` must keep the same order as `words.plans`.
+- Pricing: `pricing-plans` gets ready cards, the cheapest first. `columnsFor` in `lib/plans` says how many stand in a row, for two to eight of them.
 - Add a CHANGELOG.md line under Unreleased for every feature.

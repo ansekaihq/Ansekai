@@ -2,11 +2,11 @@
 
 ## What this part is
 
-This part covers eight files in `Ansekai/backend/tests/e2e/`. They are end-to-end (e2e) tests. "End to end" means the test does not call functions inside the server. It starts talking to a real, running Ansekai server over HTTP, WebSocket, TCP, UDP, QUIC and WebTransport, like a real game client or a real admin would. If the server answers wrong, the test fails.
+This part covers nine files in `Ansekai/backend/tests/e2e/`. They are end-to-end (e2e) tests. "End to end" means the test does not call functions inside the server. It starts talking to a real, running Ansekai server over HTTP, WebSocket, TCP, UDP, QUIC and WebTransport, like a real game client or a real admin would. If the server answers wrong, the test fails.
 
 Some words you need. **Ansekai** is the game backend (the server product). **main** is the central server that holds accounts and the panel; a **node** is an extra server in some region that runs rooms and game traffic. **Tsunagi** is the io_uring network engine under the server. **Realtime** (also "Realtime Database") is a module that stores small values at paths like `config/version` and pushes changes to listeners. A **room** is one running match of a game; it is made from a **template** (Luau code plus settings) and runs with a tick rate. **Luau** is the scripting language (a Lua dialect) used for room and plugin code. **Kumi** is the visual graph scripting that compiles to Luau. A **plugin** is server-side Luau code a game can call by name (RPC). A **module** is one feature of a game backend (auth, data, realtime, storage, rooms...). A **link** is the TCP or UDP connection of a client that is not HTTP or WebSocket. A **sync** (AnsekaiSync) is the opt-in physics-object sync: a client spawns an object and moves it, and the room accepts or corrects it. The **Web SDK** is the JavaScript client library in `SDKs/web`.
 
-The files are of two kinds. Python files (`realtime.py`, `rooms.py`, `security.py`) hold test functions named `test_*`. The runner `__main__.py` lists them as `Step(...)` entries and runs them in order. The `.mjs` files (`sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`) are small Node scripts that use the built Web SDK (`SDKs/web/dist/index.js`). A Python test starts one of them with `subprocess.run`, hands it the URL and game key, and checks its exit code and its last output line (`ok`, or a JSON).
+The files are of two kinds. Python files (`realtime.py`, `rooms.py`, `admin_gate.py`, `security.py`) hold test functions named `test_*`. The runner `__main__.py` lists them as `Step(...)` entries and runs them in order. The `.mjs` files (`sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`) are small Node scripts that use the built Web SDK (`SDKs/web/dist/index.js`). A Python test starts one of them with `subprocess.run`, hands it the URL and game key, and checks its exit code and its last output line (`ok`, or a JSON).
 
 ## How it works from start to finish
 
@@ -167,6 +167,17 @@ Run by `sync.test_web_sync` (in `sync.py`) as `node sdk_sync.mjs <url> <game key
 Local helpers: `pause(ms)`; `until(check, what, ms = 8000)`; `walk(to, speed, ms)` (moves the hero along x using `syncMove` at about 30 steps per second; it stops when a correction arrives and then takes the corrected position).
 Part one (the wall): Alice and Bob join the wall room. Alice spawns a `Hero` (data name Alice, `maxSpeed 6`). Bob must hear `syncSpawned` with prefab and data. A fair walk to x=4 at 4.5 m/s is drawn for Bob by `syncSample(hero, renderTime(0))` within 0.05 and with no corrections. Then Alice walks toward 7 at 6 m/s: the wall must put the hero back, `syncCorrected` arrives and its x is under 4.5. `syncDespawn` makes Bob hear `syncDespawned`; moving a despawned hero returns falsy.
 Part two (the ball): Alice joins the ball room; the ball arrives with `authority === "server"`. Alice spawns a runner at x=-3 and runs into the ball: a `syncAuthority` event gives the ball to Alice (`owner === me.id`) and `syncMove(ball, ...)` then works. For 400 ms the held ball must not be despawned for her. When she runs away, a second authority event has `owner === null` and moving the ball fails (server has it back). Leaves and prints `ok`.
+
+### `Ansekai/backend/tests/e2e/admin_gate.py` — the gate of the admin side
+
+The shared server of the tests runs with `ANSEKAI_ADMIN_SECOND_STEP=false`, so each test starts one of its own (`gated_server`) that asks for everything, sets it up and turns the second step on. `Admin` holds one session and goes through the steps like the panel: `unlock`, `ask` (a ticket and the code of its mail), `do` (all the way), `sign_in` (another session). A code of the app works once in half a minute, so `app()` sets `totp_last_step` back; `forget_mails` empties `admin_confirms`, five mails in ten minutes are too few for a test.
+
+- `test_admin_unlock`: what a closed side tells, each of the three missing or wrong, ten minutes after a sign in, eight hours over, locking, another session, Google, a new email and a new password in between, a sign out.
+- `test_admin_confirm`: a critical action without, with a wrong, a used, an expired code, the code of another change, session or admin, eight at once, the same request once more after it ran, six tries, six mails, a switch of the settings another admin moves after the mail, what every admin hears.
+- `test_admin_guesses`: ten wrong ones, the mail to every admin, and that the sign in stays open. Then signing in is closed: a forgotten password gives every address the same answer, only the admin gets a mail, and the new password ends its old session.
+- `test_admin_lost_things`: an admin without an email, `ansekai --admin-code`, and a lost phone.
+- `test_admin_table`: reads `kTable` from `critical.cpp`. `walk_bodies` has a body for each critical route; a route without one fails the test. Each waits for its code and names its thing, in both languages.
+- `test_every_mail`: every kind of mail in both languages.
 
 ### `Ansekai/backend/tests/e2e/security.py` — second factor, rate limits and slow-client defences
 

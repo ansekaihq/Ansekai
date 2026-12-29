@@ -194,11 +194,13 @@ Sunucu yaşadıkça çalışan bir iş parçacığını saklar ve ona bir refera
 #### `watch_deaths(config)` (anonim namespace)
 Son günlerin ölümlerini `<depolama yolu>.crashes` dosyasından okur (`core::crashes::watch`). Her yeni ölüm için bir satır yazar ve adminlere söyler, her ölümü bir kez, o oyunun kodunun şimdi dinlenip dinlenmediğiyle birlikte.
 
-#### `usage()`, `migrate_only(folder)`
-`usage`, programı çağırmanın iki yolunu yazar ve 2 verir. `migrate_only`, `ansekai --migrate [folder]` komutudur: ayarları yükler, bağlanır ve klasörde (verilmezse kaynak ağacının migration'larında) `db::migrate` çalıştırır; sabrı `ANSEKAI_MIGRATE_SECONDS` ya da 30 dakikadır (`kMigrateStep`). Her migration çalıştıysa 0, yoksa 1 verir; hiçbir port ve depo açmaz. Bir sürüm devralmadan önce `deploy/scripts/migrate.sh` çağırır.
+#### `usage()`, `migrate_only(folder)`, `admin_code()`
+`usage`, programı çağırmanın üç yolunu yazar ve 2 verir. `migrate_only`, `ansekai --migrate [folder]` komutudur: ayarları yükler, bağlanır ve klasörde (verilmezse kaynak ağacının migration'larında) `db::migrate` çalıştırır; sabrı `ANSEKAI_MIGRATE_SECONDS` ya da 30 dakikadır (`kMigrateStep`). Her migration çalıştıysa 0, yoksa 1 verir; hiçbir port ve depo açmaz. Bir sürüm devralmadan önce `deploy/scripts/migrate.sh` çağırır.
 
 #### `int main(int argc, char **argv)`
-`--migrate` dışında bir argüman `usage` ile biter: bu build'in bilmediği bir seçenek, çalışan sunucunun yanında ikinci bir sunucu başlatmamalıdır.
+`admin_code`, `ansekai --admin-code` komutudur: `/etc/ansekai/ansekai.env` dosyasını okur (root ve sunucu okuyabilir), admin tarafının en yeni açık bileti için yeni bir kod üretir (`site::critical::renew_code`), onu sözleri ve kimin istediğiyle birlikte yazar. Bekleyen bir şey yoksa 1 verir. Gelmeyen postalar içindir.
+
+`--migrate` ve `--admin-code` dışında bir argüman `usage` ile biter: bu build'in bilmediği bir seçenek, çalışan sunucunun yanında ikinci bir sunucu başlatmamalıdır.
 
 İlk port açılmadan önce başlangıç bir `std::exception` fırlatırsa `EXIT_FAILURE` döndürür (`startup failed: ...` yazar). Ondan sonraki bir hata `the server ends: ...` yazar ve `std::_Exit(EXIT_FAILURE)` ile çıkar, böylece systemd sunucuyu hemen yeniden başlatır: o ana kadar çalışmaya başlayan iş parçacıkları hiç bitmez. Normal hayatta asla dönmez: `server.run()` bloklar ve durma yolu `std::_Exit(EXIT_SUCCESS)` ile biter.
 

@@ -26,7 +26,8 @@ The module answers "who is asking, and what may they do?". Headers are in `backe
                   v
              crypto.cpp  (random_token, sha256_hex, encrypt_text, decrypt_text, Argon2id, hash slots, Ed25519, X25519, HMAC)
 
- plans.cpp: a stand-alone table; read by billing, games, cache, loops, homes, game_mail and routes.cpp (user_json)
+ plans.cpp: the table of plans in memory; read by billing, games, cache, loops, homes, game_mail, site and routes.cpp (user_json)
+ plan_store.cpp: changes that table in the database; what one server tells another about a plan
 ```
 
 | Part | Job | Depends on |
@@ -37,7 +38,8 @@ The module answers "who is asking, and what may they do?". Headers are in `backe
 | `google.cpp` | consent URL, code to profile | libcurl, OpenSSL |
 | `second_factor.cpp` | admin TOTP and recovery codes, second-step tickets | `Database`, `crypto`, `limits` (tries of the admin), `site` (admin, alerts, secrets) |
 | `deploy_keys.cpp` | key CRUD, allow-list, `deploy_user` | `Database`, `games`, `network::homes`, `mail` |
-| `plans.cpp` | plan limits, global unlimited flag | nothing |
+| `plans.cpp` | the plans in memory, their JSON and the ranges of their limits, global unlimited flag | `Database` |
+| `plan_store.cpp` | make, change, stop and delete plans, who has one, plans for other servers | `Database`, `plans`, `game_mail` (clean lines of text) |
 | `routes.cpp` | HTTP handlers, limiter, `request_user`, `refuse_held` | all of the above, `site`, `jams`, `oauth`, `limits`, `network::homes` |
 
 Rule: the lower parts (`crypto`, `accounts`, `plans`) know nothing about HTTP. Only `routes.cpp`, `second_factor.cpp` and `deploy_keys.cpp` talk HTTP.
@@ -104,6 +106,7 @@ Authorization: Bearer ansekai_dk_...  ->  deploy_user
 ### 2.5 Reset password and change e-mail (they end other logins on purpose)
 
 ```
+forgot         : every address gets the same answer, only an account a code, while signing in is closed only an admin
 reset_password : password length first -> check_code(kReset) -> new hash + DELETE login_devices + close_access (one transaction)
                  -> "password changed" mail -> (second step ? ticket : signed_in)
 change_email_code : (Google-only accounts: current-address code first) -> check_code(kEmail)
@@ -111,24 +114,26 @@ change_email_code : (Google-only accounts: current-address code first) -> check_
                  -> homes::push_user, mail to the OLD address
 ```
 
-`close_access` ends the sessions, the codes and tickets on their way and what programs hold, and raises `users.access_epoch`. A session, a code or a ticket is only good with the number the account has now, so one that is written at the same moment opens nothing.
+`change_email` asks an admin with a second step for the code of the app too (`second`): the codes of the admin side go to that address.
+
+`close_access` ends the sessions, the codes and tickets on their way and what programs hold, and raises `users.access_epoch`. The session that stays loses the open admin side. A session, a code or a ticket is only good with the number the account has now, so one that is written at the same moment opens nothing.
 
 ## 3. State and where it lives
 
 | State | Where | Notes |
 |---|---|---|
-| Accounts | Postgres `users` (columns include `password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision`, `access_epoch`) | Only on main. `totp_secret` and `totp_pending` are locked with `site::secrets` (AES-256-GCM): `admin_start` seals the pending secret, `check` opens it before `right_step`. |
+| Accounts | Postgres `users` (columns include `password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, `admin_fails`, `admin_fails_since`, avatar, `account_revision`, `access_epoch`) | Only on main. `totp_secret` and `totp_pending` are locked with `site::secrets` (AES-256-GCM): `admin_start` seals the pending secret, `check` opens it before `right_step`. |
 | Google link | Postgres `identities` (provider `google`) | Made in one transaction with the user row. |
-| Sessions | Postgres `sessions` (token hash, expiry 30 days) | Raw token only in the cookie. |
+| Sessions | Postgres `sessions` (token hash, expiry 30 days, `admin_until`, `admin_ready_at`) | Raw token only in the cookie. The admin side is open for a session until `admin_until`; `admin_ready_at` says when a sign in with the password and the second step made it. `create_session`, `open_admin`, `lock_admin` and `close_access` write them. |
 | Known browsers | Postgres `login_devices` (hash, newest 10, max 180 days) | Their wrong passwords and second-step codes count apart from those of strangers. |
 | E-mail codes | Postgres `email_codes` (migrations `072_email_codes.sql`, `079_account_email.sql`, `166_codes_and_mail_order.sql`) | Rows that ran out are deleted on every send. `mailed` tells which rows sent a mail and hold a code. |
-| Second-step tickets, recovery codes | Postgres `second_factor_tickets`, `recovery_codes` | Hash only. |
+| Second-step tickets, recovery codes | Postgres `second_factor_tickets`, `recovery_codes` | Hash only. `with_password` of a ticket says that the first step was the password, not Google and not a new password over the inbox. |
 | Deploy keys | Postgres `deploy_keys` | Hash only; the secret is shown once. |
 | Wrong passwords and sign ups | Memory: a `static limits::Guesses` (`guesses`) and a `static limits::Limiter` (`too_many_sign_ups`) in `routes.cpp`; the second-step tries of the admin in `admin_guesses` of `second_factor.cpp` | Lost on restart. The second-step tries of strangers are in `users`. |
 | Hash slots | Memory: function-local statics in `crypto.cpp` (`panel()` semaphore, `players()` `PlayerSlots`) | Per process. |
 | Placeholder hash | Memory: a function-local static in `waste_password_check` | Made on first use. |
 | "Everyone unlimited" flag | Memory: `std::atomic<bool>` in `plans.cpp` | Set by `site` from settings. |
-| Plan table (also how many mail accounts a game connects) | Code: `kPlans`, `kUnlimitedPlan` | Changing a limit needs a new build. |
+| Plans (their limits, price, names, whether they are sold) | Postgres `plans` (migration `211_plans.sql`), a copy of all rows in memory in `plans.cpp` | The main has all of them, a node those of the accounts with a game on it. Limits and price stay once somebody had the plan, the bill reads them for months that are over. The unlimited plan is part of the build. |
 | Cookies | Browser: `ansekai_session`, `ansekai_oauth_state`, `ansekai_jam` (the jam somebody came for, on the way over Google), `ansekai_device` | All `HttpOnly`, `SameSite`; `Secure` when `secure_cookies`. |
 
 No files are used by the module itself. Which migration made each table other than `email_codes`: (unclear: not traced).
@@ -140,6 +145,7 @@ No files are used by the module itself. Which migration made each table other th
 - The panel pool is a `std::counting_semaphore`. A `HashSlot` object holds a slot for the life of one hash (RAII).
 - The counters (`limits::Guesses`, `limits::Limiter`) are shared by all threads; every shard of a `Limiter` has its own mutex.
 - `unlimited_for_everyone` is an atomic flag; no lock.
+- The plans in memory are a `shared_ptr` to a list nobody changes, copied under a short mutex. `load_plans` reads one at a time and only after the commit of a change. Changes wait in line in the database, whoever gives a plan holds its row `FOR SHARE` and a delete takes it `FOR UPDATE`, the row of the plan always before the row of the account.
 - Database races are solved in SQL, not with C++ locks: `check_code` counts the attempt in the same UPDATE that selects the row, and uses `DELETE ... RETURNING` so a code works once; `create_session` holds the row of the account and compares `access_epoch` in the statement that makes the session; `take_try` counts a second-step code of a stranger in one UPDATE before it is compared; the TOTP step uses `UPDATE ... WHERE totp_last_step < $2`; a recovery code uses `used_at IS NULL`.
 - Blocking calls inside a handler: Argon2id (CPU, 64 MiB), Postgres queries, mail send, the Google token request (libcurl, 10 s timeout).
 
@@ -159,7 +165,7 @@ No files are used by the module itself. Which migration made each table other th
 ## 6. Security boundaries
 
 What it trusts:
-- The database rows it reads (for example a stored plan id: `user_json` dereferences `find_plan(user.plan)` without a check).
+- The database rows it reads. A plan id nobody knows has the limits of solo (`plan_or_free`) and says so once in the log, and nothing that runs is stopped for it.
 - On a node: the signed ticket from main (`homes::read_ticket`).
 - The Google id token, because it comes directly from Google over TLS (the claims are checked).
 - `config` and site settings.
@@ -179,6 +185,8 @@ What it checks:
 - `refuse_held`: a suspended account cannot change panel data; a locked game (over the plan's game limit) answers 423 except for delete.
 - Banned accounts: `session_user` returns nothing, so they are signed out everywhere.
 - Admins must have a second step: `site::admin_of` returns nothing for an admin without TOTP (404 on every admin route), so a new admin signs in, sets TOTP up through `/api/admin/second-factor/*` (these routes use `site::admin_before_second_step`) and only then gets the admin side. `config.admin_second_step` (default true) is switched off only by the tests.
+- An admin proves itself again with `second_factor::ask` (password and app) and `ask_app` (app alone, for a new email): one try for both, taken before anything is compared, 10 in 15 minutes in `users.admin_fails`, apart from the tries of the sign in. The tenth goes to every admin straight by mail. A wrong password uses no code of the app up, a recovery code counts only where `Codes::AppOrRecovery` is asked for, to turn the second step off. What needs it is in `site/critical.cpp`.
+- With the rule on, the second-factor routes answer an admin that has a second step only while its admin side is open, and turning it off or making new recovery codes went through the guard before.
 - `encrypt_text` and `decrypt_text` lock text with AES-256-GCM under a key of 64 hex letters (a fresh nonce each time, in front of the hex answer); a wrong key or a changed text gives nothing back. `site/secrets.cpp` uses them for the secrets of `site_settings`, `network_members.secret` and the admin authenticator secrets (`users.totp_secret`, `users.totp_pending`).
 
 ## 7. Performance limits
@@ -198,6 +206,7 @@ What it checks:
 - `backend/tests/e2e/security.py`: `test_second_factor`, `test_account_steps`, `test_email_move_ends_sessions`, `test_hash_fairness`, `test_account_limits`, `test_code_race`, `test_reset_spam`, `test_known_device` (and other protocol tests). `test_secrets_locked` is there too (the secrets of `site_settings` and `network_members` start with `enc1:`), and `test_second_factor` checks that `totp_secret` starts with `enc1:`. The e2e server runs with `ANSEKAI_ADMIN_SECOND_STEP=false`; `test_second_factor` sets the step up by hand.
 - `backend/tests/e2e/server_code.py`: `test_deploy_keys`.
 - `backend/tests/e2e/oauth.py`: `test_oauth`, `test_mcp` (use `request_user` through OAuth).
+- `backend/tests/plans_test.cpp` (unit): the plans of the build, unknown ids, the order of plans, stopped and deleted ones, every range of a limit, everyone unlimited. `backend/tests/plan_store_test.cpp`: every change with every word it refuses with, on the database of the e2e run. `backend/tests/e2e/plans.py`: `test_plan_store`, `test_plans`, `test_plans_nodes`, `test_plans_older_node`.
 - No fuzzer in `backend/tests/fuzz` targets this module (checked by the file list).
 
 ## 9. How to add or change
@@ -205,7 +214,7 @@ What it checks:
 1. **New code purpose** (for example "delete account"): add a constant in `codes.hpp` (`namespace codes`); add a mail template in the `mail` module; add a branch in `template_of` in `codes.cpp`; call `send_code` and `check_code` from a route. Check the length of the purpose column in the migrations (unclear: not checked).
 2. **Let deploy keys call a new route**: add `{"METHOD", "/path", "scope"}` to `kRoutes` in `deploy_keys.cpp` and bump `std::array<Route, N>`. The route must find its game through `network::homes::request_game`, and must use `request_user`.
 3. **New deploy key scope**: add it to `kScopes` (bump the array size), use it in `kRoutes`, update the panel.
-4. **New or changed plan**: edit `kPlans` and `std::array<Plan, N>` in `plans.cpp`; new fields go into `struct Plan` and into all rows and `kUnlimitedPlan`. `choosable_plan` follows automatically. Billing may need a price (see the billing module).
+4. **New limit of a plan**: a column in a new migration, a field in `struct Plan`, and the functions of `plans.cpp` and `plan_store.cpp` that read, check and write it (`check_limits` holds its range). Plans themselves need no code. An account has a plan by its id, so never use the id as a name: `plan_label` has it, and `solo` is the only id with a meaning of its own.
 5. **New account route** (for example a locale): copy `change_name` (check `is_json`, `request_user`, validate with `text_field`, `UPDATE users`), add the field to `user_json` if the panel needs it, register in `add_routes`. Add a NEW migration for the column; never edit an old one.
 6. **Stronger password hashing**: change `kMemoryKib` / `kIterations` in `crypto.cpp`. Old hashes still verify, because the parameters are stored in each hash.
 7. **Change the sign-in limit**: `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll`, `kLoginsFew`; how they work together is in `limits::Guesses`.

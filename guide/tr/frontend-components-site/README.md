@@ -18,7 +18,7 @@ components/legal/cookie-notice.tsx -> useWords
 ```
 
 - Onu çağıranlar: `src/app/page.tsx` (`MissingPage`, `LostPage` ve kancalar dışındaki tüm widget'lar), `src/app/not-found.tsx` (`MissingPage`), `src/app/error.tsx`, `src/app/global-error.tsx` (`LostPage`, `useWords`) ve `src/components/legal/cookie-notice.tsx` (`useWords`).
-- Onun çağırdıkları: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useSite`), `src/lib/use-regions.ts` içindeki `useRegions` (ServerBrowser, NetworkStatus), `src/lib/auth` içindeki `getCurrentUser` (StartLink), `src/lib/hero.ts` (başlığın arkasındaki sahneler), `src/lib/site-data.ts` (kod örnekleri), `src/lib/billing` (fiyatlar), `src/lib/i18n` (sözlükler) ve `public/` altındaki modeller ve resimler.
+- Onun çağırdıkları: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useSite`), `src/lib/use-regions.ts` içindeki `useRegions` (ServerBrowser, NetworkStatus), `src/lib/auth` içindeki `getCurrentUser` (StartLink), `src/lib/hero.ts` (başlığın arkasındaki sahneler), `src/lib/site-data.ts` (kod örnekleri), `src/lib/billing` ve `src/lib/plans.ts` (fiyatlar ve planlar), `src/lib/i18n` (sözlükler) ve `public/` altındaki modeller ve resimler.
 
 ## Dosyalar
 
@@ -39,7 +39,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `network-status.tsx` | `/api/site/status` ile ping çubukları ve günlük uptime şeridi | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitenetwork-statustsx--canlı-ping-çubukları-ve-günlük-çalışma-süresi-uptime-şeridi) |
 | `physics-2d.tsx` | Canvas üzerinde Box2D (wasm) fiziğiyle yağmurlu sokak | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitephysics-2dtsx--box2d-ile-simüle-edilmiş-yağmurlu-gece-sokağı) |
 | `physics-3d.tsx` | Jolt (wasm) fiziğiyle 3D meyhane, sandığa düşen para ve mücevher | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitephysics-3dtsx--madeni-paraların-ve-mücevherlerin-gerçek-jolt-fiziğiyle-bir-sandığın-içine-düştüğü-3d-korsan-meyhanesi) |
-| `pricing-plans.tsx` | Paddle fiyatlı plan kartları ve ay/yıl anahtarı | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitepricing-planstsx--açılış-sayfasının-plan-kartları-adminin-yazılarının-üzerinde-paddle-fiyatları) |
+| `pricing-plans.tsx` | Paddle fiyatlı plan kartları ve ay/yıl anahtarı | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitepricing-planstsx--açılış-sayfasının-plan-kartları-paddle-fiyatlarıyla) |
 | `rewind-shot.tsx` | Oda geri sarmasını anlatan piksel sanat killcam | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiterewind-shottsx--bir-odanın-isabeti-kontrol-etmek-için-zamanı-nasıl-geri-sardığını-gösteren-piksel-sanat-killcam) |
 | `save-slots.tsx` | Dosya deposunu gösteren kayıt yuvası kartları | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitesave-slotstsx--depoda-tutulan-dosyaları-kayıt-yuvaları-olarak-gösteren-oyun-yükleme-ekranı) |
 | `server-browser.tsx` | Tarayıcıda ölçülen pinglerle bölge listesi | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteserver-browsertsx--ziyaretçinin-tarayıcısından-ölçülen-pinglerle-çok-oyunculu-menü-tarzı-bölge-listesi) |

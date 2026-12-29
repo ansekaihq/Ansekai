@@ -484,7 +484,7 @@ Kullanılan ScyllaDB tabloları: `signed_usage` ve ondan önceki üyeler için `
 - `month_spend` okurken flush kilidini tutar; içeride flush etmeye çalışan bir şey çağırmayın.
 - `Meter::flush`, sayıları geri koyduktan sonra yeniden fırlatır; çağıran exception'ı ele almalıdır. Kullanım asla düşürülmez.
 - Silinmiş oyunlar bilerek her ay hesabında kalır.
-- `account_limit` ve `game_usage`, `find_plan(...)` sonucunu kontrol etmeden dereference eder. Hatalı bir plan id'si tanımsız davranıştır (undefined behavior).
+- `account_limit` ve `game_usage`, limitleri `auth::plan_or_free`'den alır: kimsenin bilmediği bir plan id'si solo sayılır.
 - `AccountBytes` varsayılan değerlere sahip değildir; `{0, 0}` kullanın.
 - `blocked` ve `stopped` her kontrolde yeniden kurulur. Durdurulan loop'ları sistem yeniden başlatmaz.
 - Aşım postalarını yalnızca main gönderir (`tell_once` bir node'da erken döner). `overage_notices` sayesinde posta hesap/oyun/ay başına bir kezdir.

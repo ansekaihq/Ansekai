@@ -194,11 +194,13 @@ Keeps a thread that runs as long as the server and gives a reference to it. The 
 #### `watch_deaths(config)` (anonymous namespace)
 Reads the deaths of the last days from the file `<storage path>.crashes` (`core::crashes::watch`). Prints a line for each new death and tells the admins, each death once, and whether the code of that game rests now.
 
-#### `usage()`, `migrate_only(folder)`
-`usage` prints the two ways to call the program and gives 2. `migrate_only` is `ansekai --migrate [folder]`: loads the settings, connects and runs `db::migrate` on the folder (the migrations of the source tree without one), with `ANSEKAI_MIGRATE_SECONDS` or 30 minutes (`kMigrateStep`) of patience. It gives 0 when every migration ran, else 1, and opens no port and no store. `deploy/scripts/migrate.sh` calls it before a release takes over.
+#### `usage()`, `migrate_only(folder)`, `admin_code()`
+`usage` prints the three ways to call the program and gives 2. `migrate_only` is `ansekai --migrate [folder]`: loads the settings, connects and runs `db::migrate` on the folder (the migrations of the source tree without one), with `ANSEKAI_MIGRATE_SECONDS` or 30 minutes (`kMigrateStep`) of patience. It gives 0 when every migration ran, else 1, and opens no port and no store. `deploy/scripts/migrate.sh` calls it before a release takes over.
 
 #### `int main(int argc, char **argv)`
-An argument other than `--migrate` ends in `usage`: an option this build doesn't know must not start a server beside the one that runs.
+`admin_code` is `ansekai --admin-code`: it reads `/etc/ansekai/ansekai.env` (root and the server may), makes a new code for the newest ticket of the admin side that is open (`site::critical::renew_code`), and prints it with its words and who asked. It gives 1 when nothing waits. It is for mails that don't arrive.
+
+An argument other than `--migrate` and `--admin-code` ends in `usage`: an option this build doesn't know must not start a server beside the one that runs.
 
 Returns `EXIT_FAILURE` if startup throws a `std::exception` before the first port opens (prints `startup failed: ...`). An error after that prints `the server ends: ...` and leaves with `std::_Exit(EXIT_FAILURE)`, so systemd starts the server again at once: the threads that run by then never end. In normal life it never returns: `server.run()` blocks, and the stop path ends with `std::_Exit(EXIT_SUCCESS)`.
 

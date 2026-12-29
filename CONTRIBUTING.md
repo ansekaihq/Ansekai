@@ -34,7 +34,7 @@ C++ follows the Google C++ Style Guide with the names of the project: `PascalCas
 
 ## How to add a feature
 
-Put server code in the module under `backend/src/<module>` (header in `backend/include/ansekai/<module>`), a schema change is a new file in `backend/migrations` (never edit one that exists, use the next number), a panel page goes under `frontend/src/app`. Add an end to end test in `backend/tests/e2e` for anything a player or a developer sees, a unit test next to it for pure logic. Update the docs page in the Docs repo and the SDKs if the wire changes.
+Put server code in the module under `backend/src/<module>` (header in `backend/include/ansekai/<module>`), a schema change is a new file in `backend/migrations` (never edit one that exists, use the next number), a panel page goes under `frontend/src/app`. Add an end to end test in `backend/tests/e2e` for anything a player or a developer sees, a unit test next to it for pure logic. A POST route of the admin side also needs a line in the table of `backend/src/site/critical.cpp`, with words when it is critical, and the panel calls it with `useAdmin()`: the server doesn't start without the one, `npm test` fails without the other. Update the docs page in the Docs repo and the SDKs if the wire changes.
 
 ## Commit messages
 

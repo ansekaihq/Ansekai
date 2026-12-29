@@ -192,6 +192,39 @@ Every field of a gift is checked. Then gifts for everybody, for those with a gam
 #### `test_jam_nodes(admin, path)`
 A game made for a jam on another server has the limits there from its first moment, and its settings know the jams. A move to another jam, changing places and taking the owner out reach the server at once, with the locks. It ends the limits by itself when the main is away, and the loops above the plan stop.
 
+### `Ansekai/backend/tests/e2e/plans.py` — plans of the admin
+
+`new_plan` writes a plan into the database, a copy of Studio with some numbers changed, and the main starts again to read it.
+
+#### `test_plan_store(admin, path)`
+Runs `plan_store_test`, which stands beside the server in the build, on the database of the run. Skipped when it isn't built.
+
+`own_plans` gives a test the page Plans and takes away everything the test made. `look_again` makes the server read plans and prices again after a change by SQL.
+
+#### `test_plan_page(admin, path)`
+What `GET /api/admin/plans` shows, every route closed for everybody else, and each word a new plan, its words, its limits and its price are refused with. One save takes limits, price and codes, and what isn't named stays. A critical change on an older revision, without one, and after a change by SQL gets 409 `plans_changed` and does nothing. Six changes at once on the same revision: one is done. Limits change until somebody had the plan. Stopping and deleting, with who has it.
+
+#### `test_plan_prices(admin, path)`
+A code as Paddle has it. A plan made with its codes, none when one of them is wrong. Only a code that is new is asked, one that goes isn't, also while Paddle hangs. Each reason against a code. A code never moves to another plan or interval, also not from a deleted plan. For real money the month costs what the plan says, and the price of the plan moves together with its code in one save, there and back. An environment without keys.
+
+#### `test_plan_checkouts(admin, path)`
+A checkout that stood open ends well for a day after its plan was stopped or its price replaced, and not later. The expected revenue counts what each subscription pays. One moved to a price no plan has keeps its plan, a new one on such a price gives nothing, the admin hears of both once. With no price left the webhook, a cancel and the card page go on, and payments can't be turned on or moved there.
+
+#### `test_plan_import(admin, path)`
+Starts the main with each state a server can have: no prices, went back to the env file once, has its own, took them all away, an env file with lines that can't be sold, everyone unlimited, nothing in the env file.
+
+#### `test_plan_gate()`
+A server with the second step on. The words of each critical change down to the codes, in English and Turkish. What Paddle or the server refuses is known before a code goes out. A right code does nothing when the plans changed since. One mail for each change, also when the price, a limit and the codes of both environments change in one save.
+
+#### `test_plans(admin, path)`
+The three plans as `/api/site` and `/api/admin/state` give them, then one more that is sold and one that isn't. An account can't take either by itself, neither can one with a dearer plan. The admin gives them, and every limit holds: games, loops, ticks, rooms, cloud saves, cache, own mail accounts, also when mails go out. The name stands in the mails and in `planInfo`, which has the limits too, also those of a plan nobody can buy. A request takes only what is sold. An id that is in no table counts as Solo and stops nothing. With everyone unlimited the admin still sees the plans as they are.
+
+#### `test_plans_nodes(admin, path)`
+A game on another server: the plan is there with the account, with the same numbers, and its limits hold. Another plan and everyone unlimited reach it too. With a ticket the test signs like the main it sends plans with numbers a server can't hold: 409, and the account stays as it was.
+
+#### `test_plans_older_node(admin, path)`
+Needs `E2E_OLDER_NODE`, the server of a release before the table of plans. A plan it doesn't know is Live there, nothing is stopped, and the account counts as not delivered.
+
 ### `Ansekai/backend/tests/e2e/website.py` — the site: setup, admin side, docs, status, pre-registration, numbers
 
 Several tests share a login: `test_setup` returns `(admin cookie, admin path)` and the runner hands them to the other tests ("needs admin"). The "admin path" is a hidden 16 hex character string that the admin must send in the `X-Ansekai-Admin` header; without it the admin routes answer 404 (they look like they do not exist). Headers `X-Ansekai-Client` (the visitor's IP told by the frontend) and `X-Ansekai-Frontend` (a secret proving the request came through the frontend) are faked by tests to act as a stranger from the internet.

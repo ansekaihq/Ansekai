@@ -51,7 +51,7 @@ Bölüm 1 [part-1.md](part-1.md), bölüm 2 [part-2.md](part-2.md). Başlıklar�
 | Dosya | Ne tutar | Nerede |
 |---|---|---|
 | `auth.ts` | Backend cevap tipleri (`User`, `Game`, `GameDetail`, modül ayar tipleri) ve sadece sunucuda çalışan veri çekiciler (`getCurrentUser`, `getGames`, `getGame`, ...) | [part-1](part-1.md#ansekaifrontendsrclibauthts--backend-cevap-tipleri-ve-sunucu-tarafı-veri-çekiciler-fetchers) |
-| `billing.ts` | Abonelik, teklif, bakiye tipleri; para ve tarih metin yardımcıları | [part-1](part-1.md#ansekaifrontendsrclibbillingts--para-ve-abonelik-tipleri-ile-metin-yardımcıları) |
+| `billing.ts` | Abonelik, teklif, bakiye tipleri; para ve tarih metin yardımcıları; bir kartın gösterdiği aralığı `billing.test.ts` sınar | [part-1](part-1.md#ansekaifrontendsrclibbillingts--para-ve-abonelik-tipleri-ile-metin-yardımcıları) |
 | `costs.ts` | Costs sayfasının tipleri, renkleriyle hizmetler ve metinleri: para, aylar, miktarlar ve fiyatlar | [Costs](../frontend-dashboard-costs/part-1.md#ansekaifrontendsrclibcoststs) |
 | `color.ts` | `isHex`, `fromHsv`, `toHsv`, `contrast`, `lettersOn`: renk seçicinin ve e-posta düzenleyicisinin kullandığı haliyle renkler | [part-1](part-1.md#ansekaifrontendsrclibcolorts-renkler-ve-ne-kadar-okunabildikleri) |
 | `countries.ts` | `countryCodes` (izin verilen alıcı ülkeleri) ve `guessCountry` | [part-1](part-1.md#ansekaifrontendsrclibcountriests--alıcı-ülkeleri) |
@@ -63,15 +63,18 @@ Bölüm 1 [part-1.md](part-1.md), bölüm 2 [part-2.md](part-2.md). Başlıklar�
 | `jams.ts`, `jam-scenes.ts` | Game jam'lerin tipleri ve metinleri, resimleri | [frontend-jams](../frontend-jams/part-1.md#libjamsts) |
 | `landing.ts` | Açılış sayfasının her kelimesi, iki dil, ve yönetici düzenlemelerinin birleştirilmesi | [part-2](part-2.md#frontendsrcliblandingts--açılış-sayfasının-her-kelimesi-ingilizce-ve-türkçe-ve-birleştirme-mantığı) |
 | `legal.ts` | Şartlar, gizlilik ve iade metni, iki dil, `legalVersion`, `legalText` | [part-2](part-2.md#frontendsrcliblegalts--kullanım-şartları-gizlilik-politikası-ve-iade-politikası-ingilizce-ve-türkçe) |
-| `listing.ts` | `publicOffers`, `listed`, `monthlyPrice` | [part-2](part-2.md#frontendsrcliblistingts--paddleın-ne-sattığı-ve-arama-motorlarının-siteyi-listeleyip-listeleyemeyeceği) |
+| `listing.ts` | `publicOffers`, `listed`, `monthlyPrice`, `plansOnShow` | [part-2](part-2.md#frontendsrcliblistingts--paddleın-ne-sattığı-ve-arama-motorlarının-siteyi-listeleyip-listeleyemeyeceği) |
 | `markdown.ts` | `renderMarkdown` ve `renderInline`: Markdown'dan güvenli HTML'e | [part-2](part-2.md#frontendsrclibmarkdownts--docs-markdownını-güvenli-htmle-çevirir) |
 | `metrics.ts` | Grafik tipleri ve sayı biçimlendiricileri | [part-2](part-2.md#frontendsrclibmetricsts--grafikler-için-tipler-ve-sayı-biçimlendiriciler) |
 | `modules.ts` | Oyun modülleri menüsü ve modül ayarlarının seçenek listeleri | [part-2](part-2.md#frontendsrclibmodulests--modül-ayarlarının-seçenek-listeleri) |
 | `pages/` | Motor sayfaları, karşılaştırmalar ve rehberler: liste, içerikleri, tipleri ve her birinin yeri (resimler ve renkler) | [part-2](part-2.md#frontendsrclibpages-motor-sayfaları-karşılaştırmalar-ve-rehberler) |
 | `paddle.ts` | `loadPaddle`, `onPaddleEvent`, ödeme tipleri | [part-2](part-2.md#frontendsrclibpaddlets--paddlejsi-yükler-ve-olaylarını-paylaşır) |
 | `ping.ts` | `timePing`, `speedOf` | [part-2](part-2.md#frontendsrclibpingts--bu-tarayıcıdan-bir-sunucuya-ping-ölçer) |
+| `plan-cards.ts` | `cardsOf`, `editableWords`: açılış sayfasındaki plan kartları ve adminin onlardaki sözleri | [part-2](part-2.md#frontendsrclibplan-cardsts--açılış-sayfasının-kartları) |
+| `plans.ts` | `Plan`, `OwnPlan`, `perksOf`, `statsOf`, `ownPlan` ve sayıların metinleri; `plans.test.ts` onu sınar | [part-2](part-2.md#frontendsrclibplansts--planlar-ve-limitlerinden-yazılan-metinleri) |
+| `app-code.ts` | Authenticator uygulamasının bu sekmede en son kullanılan kodunu hatırlar | [admin tarafının kapısı](../frontend-app-admin/part-3.md#libapp-codets--uygulamanın-kullanılmış-bir-kodu) |
 | `return-to.ts` | `safeReturn`, `invitation`, `keptReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--bir-oturum-açmanın-devam-ettiği-yer) |
-| `site-data.ts` | `siteDescription`, `pictureAlt`, demo resimler, grafik sayıları, `plans`, `planStats`, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--resimler-grafik-sayıları-plan-tablosu-kod-örnekleri) |
+| `site-data.ts` | `siteDescription`, `pictureAlt`, demo resimler, grafik sayıları, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--resimler-grafik-sayıları-kod-örnekleri) |
 | `site-fetch.ts` | `Site`, `fetchSite`, `adminState`, `adminNetwork`, `backendHeaders`, `fallbackSite` | [part-2](part-2.md#frontendsrclibsite-fetchts--backende-site-ve-yönetici-durumunu-sorar) |
 | `site.ts` | Sayfa tarafı `getSite`, `siteOrigin`, `originOf` | [part-2](part-2.md#frontendsrclibsitets--fetchsiteın-sayfa-tarafı-sürümü) |
 | `sitemaps.ts` | Elle yazılmış site haritası XML yardımcıları | [part-2](part-2.md#frontendsrclibsitemapsts--elle-yazılmış-site-haritaları) |
@@ -89,7 +92,7 @@ Her bölüm dosyası ayrıca üç bölümle biter: "Ayarlar, sabitler ve limitle
 - **Çekiciler farklı şekillerde hata verir.** Bazıları hatayı yutup güvenli bir varsayılan döner, bazıları fırlatır. Bölüm 1'deki "Dikkat edilmesi gerekenler"e bak.
 - **İki dil, iki kopya.** `i18n.ts` tip denetimlidir (eksik anahtar derleme hatasıdır). `landing.ts` ve `legal.ts` elle eşit tutulan iki ayrı kopyadır.
 - **Açılış metni birleştirme.** Yönetici sadece değişeni kaydeder (`changedFrom`); sayfa onu varsayılanların üstüne koyar (`merge`, `landingContent`).
-- **Plan sayıları birçok yerde durur** (`landing.ts`, `site-data.ts`, `legal.ts`, backend) ve birbirini güncellemez.
+- **Planlar sunucudan gelir.** Admin onları orada yapar. `plans.ts` metinlerini limitlerden yazar, böylece hiçbir metin başka bir sayı söylemez. Yalnızca arama motorları için olan sayfalar fiyatları sabit metin olarak anar.
 - **Güvenli Markdown.** `markdown.ts` ham HTML'i kaçırır (escape) ve link ile resim adreslerini izin listesine bağlar.
 - **Dönüş adresi.** Girişten sonra yalnızca üç hedefe izin vardır (`safeReturn`): `/connect?request=<uuid>`, `?code=` olan ya da olmayan `/jam/<ad>` ve `?jam=` ile `&code=` olan ya da olmayan `/dashboard/jams`.
 

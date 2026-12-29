@@ -11,7 +11,7 @@ Basitçe, billing şu işleri yapar:
 3. **Aşım (overage)** tahsil eder. Aşım, bir oyunun planın içerdiği kredinin üstünde harcadığı paradır. Her hafta, geliştiricinin koyduğu limitlere kadar karttan çekilir.
 4. **Bakiye** tutar (top-up: önceden yatırılan para). Solo hesapların kartı yoktur, aşımı bakiyeden öderler. Aboneliği olmayan ücretli bir plan da öyle, örneğin adminin verdiği.
 5. Her hesabın **harcama kurallarını** (spend rules) yazar. Yani planın üstünde ne kadar harcayabileceğini. Oyun sunucuları harcamayı doğru yerde durdurabilsin diye.
-6. Admin kontrollerini sunar: ödemeleri açma/kapama, hangi Paddle fiyatlarının satıldığı, deneme süreleri, gelir.
+6. Admin kontrollerini sunar: ödemeleri açma/kapama, Paddle fiyatları ve denemeleriyle planlar, gelir.
 
 Bu kılavuzda geçen kelimeler:
 
@@ -40,7 +40,7 @@ Billing'i kim çağırıyor (grep ile kontrol edildi):
 - `backend/src/site/users.cpp`: `give_plan`, `cancel_plan`, `kMaxGiftMonths`.
 - `backend/src/site/plan_requests.cpp`: `give_plan`, `kMaxGiftMonths`.
 - `backend/src/games/routes.cpp`: `subscribed`, `refresh_limits`.
-- Tarayıcı (panel ve açılış sayfası), `/api/billing/*` ve `/api/admin/payments*` rotaları üzerinden.
+- Tarayıcı (panel ve açılış sayfası), `/api/billing/*`, `/api/admin/payments` ve `/api/admin/plans*` rotaları üzerinden.
 - Paddle, `POST /api/billing/paddle` üzerinden.
 
 Billing neyi çağırıyor: Paddle (libcurl), veritabanı (`db::Database`, `db::Transaction`), `auth` (planlar, kripto), `usage` (aylık harcama, durum), `games` ve `loops` (plan değişince limitler), `game_mail::try_again` (bekleyen mailler), `network::homes::push_user` ve `site` modülü (ayarlar, alarmlar, bildirimler, mail, şartlar).
@@ -56,6 +56,8 @@ Billing neyi çağırıyor: Paddle (libcurl), veritabanı (`db::Database`, `db::
 | `backend/src/billing/money.cpp` | saf aritmetik: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome`, `counts_since` | [bölüm 3](part-3.md#backendsrcbillingmoneycpp--billing-hesapları-veritabanı-yok) |
 | `backend/src/billing/counted.cpp` | hangi kullanımın fiyatı var: `follow`, `measure_all`, `measure_one`, `priced`, `rest` | [bölüm 2](part-2.md) |
 | `backend/src/billing/paddle.cpp` | Paddle için libcurl istemcisi ve webhook imza kontrolü | [bölüm 3](part-3.md#backendsrcbillingpaddlecpp--paddle-http-istemcisi-ve-webhook-imza-kontrolü) |
+| `backend/include/ansekai/billing/prices.hpp`, `backend/src/billing/prices.cpp` | planların ne karşılığında satıldığı: Paddle kodları, satılan ve eski, ve env dosyasından alınması | [bölüm 3](part-3.md#backendsrcbillingpricescpp--planların-ne-karşılığında-satıldığı) |
+| `backend/include/ansekai/billing/plan_routes.hpp`, `backend/src/billing/plan_routes.cpp` | admin tarafının Planlar sayfası ve kritik işlerinin sözleri | [bölüm 3](part-3.md#backendsrcbillingplan_routescpp--admin-tarafının-planlar-sayfası) |
 | `backend/src/billing/ARCHITECTURE.tr.md` | parçalar nasıl birleşir, akışlar, durum, thread'ler, hatalar, testler, tarifler | [ARCHITECTURE.tr.md](../../../backend/src/billing/ARCHITECTURE.tr.md) |
 
 Her bölümde ayrıca "Ayarlar, sabitler ve limitler" (bütün sayılar), "Isıran şeyler" (tuzaklar) ve "Nasıl değiştirilir" (tarifler) başlıkları vardır.

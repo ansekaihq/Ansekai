@@ -8,7 +8,7 @@ Scope: `page.tsx`, `layout.tsx`, `robots.ts`, `not-found.tsx`, `error.tsx` in `A
 - `page.tsx` is the landing. `LandingPage` -> `Suspense` -> `SiteLanding` -> `StructuredData` + `Landing`. `generateMetadata` fills the `<head>`.
 - `robots.ts` answers `/robots.txt`.
 - `not-found.tsx` and `error.tsx` both render `LostPage` (from `components/site/lost-page`) with a list of "ways out".
-- Helpers they use: `getSite`, `siteOrigin` (`src/lib/site.ts`), `landingContent` (`src/lib/landing.ts`), `publicOffers`, `listed`, `monthlyPrice` (`src/lib/listing.ts`), `heroScenes`, `heroStyle`, `heroPick` (`src/lib/hero.ts`), `plans`, `crew`, `pictureAlt` (`src/lib/site-data`).
+- Helpers they use: `getSite`, `siteOrigin` (`src/lib/site.ts`), `landingContent` (`src/lib/landing.ts`), `publicOffers`, `listed`, `monthlyPrice`, `plansOnShow` (`src/lib/listing.ts`), `cardsOf` (`src/lib/plan-cards.ts`), `heroScenes`, `heroStyle`, `heroPick` (`src/lib/hero.ts`), `crew`, `pictureAlt` (`src/lib/site-data`).
 
 ## Main data flows
 
@@ -99,7 +99,7 @@ None in this code. Server components are async functions that await in parallel 
 
 ## How it is tested
 
-No test files cover this module (the only tests in `frontend` are `src/lib/kumi/layout.test.ts`, `import.test.ts`, `compile.test.ts`, which are about Kumi). (unclear: any browser e2e run elsewhere.)
+No test files cover this module (`npm test` runs the tests of `src/lib`, with a look through the admin side for requests past its helper, and the tests of Kumi). (unclear: any browser e2e run elsewhere.)
 
 ## How to add / change
 
@@ -109,5 +109,5 @@ No test files cover this module (the only tests in `frontend` are `src/lib/kumi/
 - Placeholder of pictures: `globals.css` and the script `pictures` in `layout.tsx`.
 - Crawler rules: edit the `disallow` list in `robots.ts`.
 - Fonts or phone bar color: `display`, `body`, `viewport` in `layout.tsx`.
-- A plan in search prices: add its id to `sellable` in `StructuredData` (must be a `PlanId`).
+- Plans and their prices, on the page, in the data for search engines and in `llms.txt`: all three show the cards of `cardsOf(plansOnShow(...))`, so a plan the admin sells is in all of them. Without a card the section, `offers` and the part of `llms.txt` stay away.
 - Change the "listed" rule: change `generateMetadata`, `robots` and `listed` together.

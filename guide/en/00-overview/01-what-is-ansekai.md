@@ -60,7 +60,7 @@ The README lists it in one sentence. Here it is split into pieces (each piece is
 | Cache | Fast temporary storage, in memory and on disk | `backend/src/cache` |
 | Mail | Codes for a forgotten password or a new email, and mails the developer designs, sent to players from the developer's own mail address or from one Ansekai gives the game | `backend/src/game_mail` |
 | Content | Texts in many languages and remote config (settings you can change without a new game version) | `backend/src/content` |
-| Billing, plans, usage | Plans like Solo, Studio and Live, counting what a game uses, prices | `backend/src/billing`, `usage`, `limits` |
+| Billing, plans, usage | Plans the admin makes, like Studio and Live beside the free Solo, counting what a game uses, prices | `backend/src/billing`, `usage`, `limits` |
 | Many servers | One installation can be a network of servers in many regions | `backend/src/network`, [docs/cluster.md](../../../docs/cluster.md) |
 | AI assistants | A remote MCP endpoint at `/mcp` so AI assistants can use the panel; OAuth 2.1 behind it. The docs alone at `/mcp/docs`, for everybody | `backend/src/mcp`, `backend/src/oauth` |
 

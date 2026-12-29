@@ -52,8 +52,8 @@ Loads the user, the billing info and the site in parallel (`Promise.all`).
 - No user: redirects to `/login`.
 - `user.plan === "unlimited"`: redirects to `/dashboard`, because there is nothing to buy on a server that lifted every limit.
 - `subscription` is `billing.subscription` when billing is enabled, otherwise `null`.
-- `yearly` is true when billing is enabled and at least one plan lists `"year"` among its intervals (Paddle sells years for it).
-- Renders `SubscriptionCard` only when billing is enabled, then `PlanPicker` with `current=user.plan`, the subscription, `yearly`, `offers` (or `null` when billing is off), and `mails`, which is true when the site has addresses for the mails of games.
+- `own` is `ownPlan(user, site.plans)`: the plan of the account with its name, price and limits, also when nobody can buy it any more.
+- Renders `SubscriptionCard` only when billing is enabled, then `PlanPicker` with the plans that are sold (`site.plans`), `own`, the subscription, `intervals` and `offers` (both `null` when billing is off), and `mails`, which is true when the site has addresses for the mails of games.
 Side effects: three backend reads. Edge case: if the backend call fails inside `getBilling` the behavior depends on that function (unclear: not read here).
 
 #### `PlansPage()` (default export)
@@ -64,26 +64,28 @@ The page itself. Draws the heading "Choose your plan", a short lead line, and wr
 `"use client"` because it keeps the chosen billing interval in state.
 
 #### `PlanPickerProps` (type)
-- `current`: the plan id of the account.
+- `plans`: the plans that are sold.
+- `own`: the plan of the account (`OwnPlan`). It has a box also when it isn't sold any more, with a line that says so.
 - `subscription`: the running subscription or `null`.
-- `yearly`: whether to show the Monthly/Yearly switch.
-- `offers`: the real prices and trials from Paddle, or `null`.
-- `mails`: games can write from an address of ours, so the box of a plan also says how many mails a day it has (`mailsADay`).
+- `intervals`, `offers`: what Paddle sells, and its real prices and trials, or `null`.
+- `mails`: games can write from an address of ours, so the box of a plan also says how many mails a day it has.
 
 #### `PlanPicker(props)`
-Starts with `interval` = the subscription's interval, or `"month"`. `currentIndex` is the position of the current plan in the `plans` list (from `@/lib/site-data`), so "later in the list" means "more expensive".
+Starts with `wanted` = the subscription's interval, or `"month"`. `shown` are the plans with a box, by price: those that are sold and the own one. While payments are on a paid plan without a code of Paddle stays away, it would lead nowhere. `columnsFor` sets how many stand in a row. The switch for months and years is there when one of them can be bought for a year.
 
 Per plan it works out:
-- `free`: the plan is `solo`.
-- `active`: it is the current plan and (it is free, or there is no subscription, or the subscription interval equals the shown interval). So with a yearly subscription, the monthly view does not mark that plan as yours.
+- `free`: the plan is `freePlan` (`solo`).
+- `interval`: `shownInterval`, a plan that isn't sold for a year keeps its month, and an own plan nobody can buy any more shows its price a month. Whoever pays for the plan sees the interval that is picked.
+- `active`: it is the current plan and (it is free, or there is no subscription for it, or the subscription interval equals the shown interval). So with a yearly subscription, the monthly view does not mark that plan as yours.
 - `trial`: empty for the free plan or when a subscription already exists (a trial is for a first subscription). Otherwise `trialText(offers[plan][interval].trial)`.
-- `label`: "Your plan", or "Upgrade to X" for plans after the current one, or "Move to X" for plans before it.
+- `label`: "Your plan", or "Upgrade to X" for a dearer plan, or "Move to X" for a cheaper one.
+- The perks: `perksOf(plan, "en", mails)`, for the own plan from its own limits.
 
-Price drawing: with a trial, the real price is struck through and zero is shown (`money(0, currency)`); with a yearly view and no trial, the "twelve months" price is struck through and the yearly price shown. The note line says "<trial>, then <price> <every>" or just the every-text; the free plan shows its own `plan.price` and `plan.note`.
+Price drawing: whoever pays for a plan sees what the subscription really costs (`subscription.cents`), the plan can be sold for another price by now. A plan somebody was given can be another one than the subscription pays for (`paid` is null then), it shows its own price. With a trial, the real price is struck through and zero is shown (`money(0, currency)`); with a yearly view and no trial, the "twelve months" price is struck through and the yearly price shown. The line below says "<trial>, then <price> <every>" or just the every-text, the note of the plan stands under it.
 
 Button: if the plan is active, or any subscription exists, a non-clickable span is shown ("Your plan" or "After your subscription ends"). Otherwise a `Link` goes to `/dashboard/plans/checkout?plan=<id>&interval=<interval>`; the free plan sends no interval. The footer text explains Paddle, taxes, and that use above the plan is charged every week, once it is more than a dollar. When a subscription exists it adds the sentence about cancelling first.
 
-Edge cases: `interval` state can show "Yearly" even if only some plans sell years; the checkout page then rejects a plan that has no such interval and redirects back.
+Edge case: with "Yearly" picked, a plan that is only sold by the month shows its month and leads there.
 
 ### `Ansekai/frontend/src/app/dashboard/plans/subscription-card.tsx` — the subscription box (client component)
 
@@ -96,7 +98,7 @@ Maps the charge reason: `week` "Weekly", `cancel` "Before the cancel", `end` "Be
 #### `monthText(month)` (private)
 Turns "2026-12" into "December 2026" (en-GB, UTC) by building a date from `${month}-01T00:00:00Z`. Used to list the months a charge covers.
 
-#### `SubscriptionCard({ subscription, others, charges, offers })`
+#### `SubscriptionCard({ subscription, others, charges, plans })`
 Shows what the account pays, when it renews or ends, and buttons to open Paddle's portal (card and invoices), cancel, or resume. A "usage charge" is money charged for use above what the plan includes (see the footer of the picker).
 
 State: `pending` (which request runs: portal, cancel, resume or none), `problem` (error text), `confirming` (the user pressed "Cancel subscription" once).
@@ -106,7 +108,8 @@ Sends `POST /api/billing/<portal|cancel|resume>` with body `{}`. On a non-OK ans
 
 Rendering:
 - Returns `null` if there is no subscription and no charges.
-- Title: plan name (`paidPlan` if set, else `plan`) plus yearly/monthly.
+- Title: plan name (`paidPlanName` if set, else `planName`) plus yearly/monthly. For a server that doesn't say the names yet they come from `plans`.
+- The price is what the subscription really costs (`cents`, `currency`), never what the plan is sold for now. Before Paddle was asked about it nobody knows, then the sentence goes without a price.
 - The sentence under it has four cases in order: `cancelAt` set (ends on that day, then Solo); `paidPlan` set (the dearer plan is paid until `paidUntil`, then the cheaper plan at its price); status `trialing` (free trial until period end, then price); otherwise price and renew date.
 - Buttons: "Card and invoices" always; if `cancelAt` is set, "Keep <plan>" (resume); else if `confirming`, a red "Yes, cancel"; else "Cancel subscription". All are disabled while any request runs.
 - When confirming, a small note explains the plan stays until the period ends and that unpaid use above the plan is charged now when it is over $1 (text only; the rule itself lives in the backend).
@@ -124,9 +127,9 @@ One CSS module for the page, the picker and the subscription card: page layout, 
 Title "Checkout · Ansekai".
 
 #### `Checkout({ searchParams })` (private)
-Reads user, billing and the query (`plan`, `interval`) together. No user: `/login`. Finds the wanted `plan` and the user's `current` plan in `plans`. `interval` is `"year"` only if the query says so, else `"month"`. `subscribed` means billing is enabled and a subscription exists.
+Reads user, billing, the site and the query (`plan`, `interval`) together. No user: `/login`. Finds the wanted `plan` among those that are sold (`site.plans`), the own one is `ownPlan(user, sold)`. `interval` is `"year"` only if the query says so, else `"month"`. `subscribed` means billing is enabled and a subscription exists.
 
-It redirects (to `/dashboard` for the unlimited plan, else `/dashboard/plans`) when any of these is true: unknown plan, unknown current plan, the plan equals the current one, a subscription runs, or billing is enabled, the plan is not Solo and Paddle does not sell that interval for it (`billing.intervals[plan.id]` lacks it). Otherwise it loads the games and the plan request, and renders `CheckoutForm` with `gameCount = games.length`.
+It redirects (to `/dashboard` for the unlimited plan, else `/dashboard/plans`) when any of these is true: the plan isn't sold, the plan equals the current one, a subscription runs, or it can't be bought for that interval (`buyable`). Otherwise it loads the games and the plan request, and renders `CheckoutForm` with `gameCount = games.length` and `askedFor`, the name of the plan in that request.
 
 Why: so nobody lands on a payment page that cannot work, even by typing the URL by hand. Note this check does not stop a downgrade when billing is disabled; the backend must enforce limits too (see `too_many_games` below).
 
@@ -135,11 +138,8 @@ Wraps `Checkout` in `Suspense`; passes `searchParams` (a promise in Next 15+) ca
 
 ### `Ansekai/frontend/src/app/dashboard/plans/checkout/checkout-form.tsx` — the payment page (client component)
 
-#### `Plan` (type)
-One element of the `plans` array from `@/lib/site-data`.
-
 #### `CheckoutFormProps` (type)
-`plan` (wanted), `interval`, `current`, `gameCount`, `billing`, `asking` (`open`: is the apply form open; `request`: the latest plan request of the account).
+`plan` (wanted), `interval`, `current` (the own plan with its limits), `gameCount`, `billing`, `asking` (`open`: is the apply form open; `request`: the latest plan request of the account), `askedFor`.
 
 #### `frame` (constant)
 `"paddle-checkout"`. The CSS class of the div where Paddle.js draws its inline checkout. It is used as `frameTarget` in `Checkout.open`.
@@ -173,7 +173,7 @@ Handler of the terms checkbox. Stores the state; when ticked, and not already op
 ##### `confirm()` (inner)
 For the free plan: `POST /api/plan` with `{ plan }`; on success goes to `/dashboard` and refreshes.
 
-Rendering: `price`, `before`, `after` (`planStats` rows of current and wanted plan), `needsCheckout = !free`, `trial` text, `title` ("Upgrade to X" or "Move to X") and `lead` (three variants: nothing to pay; free trial then price; price today then every period).
+Rendering: `price`, `before`, `after` (`statsOf` rows of current and wanted plan, written from their limits), `needsCheckout = !free`, `trial` text, `title` ("Upgrade to X" or "Move to X") and `lead` (three variants: nothing to pay; free trial then price; price today then every period).
 
 Left column, in this order of branches: (1) paid plan and a pending plan request: notice that it is being reviewed; (2) paid plan and billing disabled: the admin note (`billing.note` or `pausedNote`, with `{plan}` replaced) and, if the apply form is open and it is an upgrade, an "Apply for X" link; (3) paid plan with billing on: the terms box, "Getting the payment ready...", the empty Paddle frame div (hidden until `opened` and not `paid`), problem alert, and the Paddle note; when `paid`, "Payment received. Turning on X..." replaces the box; (4) free plan: explanation and a "Move to X" button. Below that, when billing is on, the form is open, it is an upgrade and no request is pending, a link "Can't pay online? Apply for X instead".
 
@@ -188,7 +188,7 @@ Page, back link, two-column layout, main card, lead, form, terms box (`.accept`)
 Title "Apply for a plan · Ansekai".
 
 #### `Apply({ searchParams })` (private)
-Loads user, plan request state and the query. No user: `/login`. Redirects to `/dashboard/plans` if the form is closed (`asking.open` false) or the plan is `unlimited`. `choices` are plans that are not solo and cost more than the user's plan (`dollarsOf`); if none, redirect. The default `plan` is the one in the query if it is among the choices, else the first choice. Renders `ApplyForm` with only `id` and `name` of each choice.
+Loads user, plan request state, the site and the query. No user: `/login`. Redirects to `/dashboard/plans` if the form is closed (`asking.open` false) or the plan is `unlimited`. `choices` are the plans that are sold, not free and dearer than the one of the user, the cheapest first; if none, redirect. The default `plan` is the one in the query if it is among the choices, else the first choice. Renders `ApplyForm` with only `id` and `name` of each choice.
 
 #### `ApplyPage()` (default export)
 Suspense wrapper, like the others.
@@ -207,8 +207,8 @@ Maps backend error codes to text: `invalid_name`, `invalid_plan`, `invalid_text`
 ##### `send(event)` (inner)
 Prevents the default submit, `POST /api/plan-requests` with `{ kind, name, company, plan, purpose, message }`. On OK with `request` it stores it in `sent`; else shows the mapped error. Network failure: "Can't reach the server. Check your connection.". The email is not sent: it comes from the account on the server.
 
-##### `planName(id)` (inner)
-Name of a choice, or the id itself if not found.
+##### `nameOf(id)` (inner)
+Name of a choice. A request can still name a plan that isn't sold any more, then the text goes without a name.
 
 Rendering: back link, title, lead; a status notice once `sent`; a segmented control Individual/Company; name (max 120 chars, required); company name only for companies (required then); read-only email; a `Select` for the plan; purpose (max 500, required); optional message (max 2000, textarea); error alert; submit button ("Send the request" or "Update the request"). Edge case: company text stays in state when the user switches back to Individual, and is still sent (unclear: whether the backend ignores it).
 
@@ -230,7 +230,7 @@ Four classes: `.card` (the form card), `.form` (vertical layout), `.row` (two fi
 | message max | 2000 | Apply form |
 | `chargeWords`, `reasonWords` | see above | Texts for usage charges |
 | `pausedNote` (lib/billing) | "Online purchases are paused..." | Default text when billing is off |
-| `monthsInYear` (lib/billing) | 10 | Yearly price = monthly x 10 in `dollarsOf` (so two months free) |
+| `monthsInYear` (lib/billing) | 10 | A year while Paddle has no price for it: ten times the month, so two months free |
 
 ## Things that bite
 
@@ -241,12 +241,13 @@ Four classes: `.card` (the form card), `.form` (vertical layout), `.row` (two fi
 - `guessed` is empty on the server render and filled on the client. Do not read the language directly during render, or hydration will mismatch.
 - The apply form reuses `checkout.module.css`; renaming a class there breaks it.
 - `searchParams` is a promise; it is awaited inside `Promise.all`.
-- Prices come from Paddle (`offers`); the site list price (`plan.price`) is only the fallback and the free plan's text.
+- Prices come from Paddle (`offers`), the price of the plan is only the fallback. What a subscription costs is in the subscription.
+- The own plan may not be among `site.plans`: it isn't sold any more, or the admin gave it. Never look it up there, take `ownPlan`.
 - Keep texts free of text arrows; the project uses the `Arrow` icon component instead.
 
 ## How to change it
 
-1. Add a new paid plan: add it to `plans` and `planStats` in `@/lib/site-data` (order matters: later means dearer, it drives "Upgrade" and `dollarsOf`). The picker, checkout and apply form pick it up with no change here. Paddle and the backend need the price too.
+1. Add a new paid plan: nothing to do here. The admin makes it on the page Plans of the admin side ([frontend-app-admin, part 3](../frontend-app-admin/part-3.md#planstsx--the-page-plans)), and the picker, the checkout and the apply form have it at once.
 2. Add a new backend error message in the checkout: add a branch in `send` in `checkout/checkout-form.tsx` (the chain of `answer.error` checks).
 3. Add a new apply field: add state and an input in `apply/apply-form.tsx`, add it to the JSON body in `send`, add an error text in `errors`, style with `apply.module.css`, and update the backend route and `PlanRequest` in `@/lib/auth`.
 4. Change the post-payment wait: edit the `1500` and `60_000` values in the second `useEffect` of `checkout-form.tsx`.

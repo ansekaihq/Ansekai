@@ -58,6 +58,8 @@ A list of `inline constexpr const char *` names. The string is stored in the `te
 | `kSignUpCode` | `sign_up_code` | Code proving the sign-up email is real. |
 | `kResetCode` | `reset_code` | Code for a new password. |
 | `kEmailCode` | `email_code` | Code proving a new email of an account is real. |
+| `kAdminCode` | `admin_code` | The code that opens the admin side or lets one critical action through. |
+| `kAdminDone` | `admin_done` | A critical action was done; sent to every admin. |
 | `kPasswordChanged` | `password_changed` | A new password was set with a code. |
 | `kEmailChanged` | `email_changed` | Account moved to another email; sent to the old address. |
 | `kAccountExists` | `account_exists` | Sign up or email move toward an address that already has an account, sent instead of a code. |
@@ -152,6 +154,8 @@ The heart of the text. Parameters: template name, language (`tr` means Turkish, 
 - `payments_changed` has three shapes, picked by which value is present (checked in this order): `prices` non-empty (value `production` = live prices, else sandbox), then `enabled` non-empty (`on` = payments on, else off), then the default shape using `environment` (`production` = live, else sandbox). All three show facts `When` (`time` + " UTC") and `Address`, and a note "if this wasn't you, change the admin password".
 - `signed_in`: facts time and address, note to change password.
 - `sign_in_code`, `sign_up_code`, `reset_code`, `email_code`: one shared block. `minutes` comes from `values.value("minutes", 10)` (default 10; note this throws if `minutes` exists but is not a number, which the caller would see as a failed `send_waiting` round, see Things that bite). Each has its own subject, title, line and note (the note says the code works N minutes). Fact: `Code` = `code`.
+- `admin_code`: `words` (a list, the first line names what the code is for and stands in the subject: "Ansekai admin: remove the server sg-1"), facts `account`, `address`, `time` and last `code`; note with `minutes` and what to do when it wasn't you.
+- `admin_done`: the same words and facts without a code.
 - `password_changed`: says sessions were closed, and with `keys` above 0 how many deploy keys of the games go on working; button to login.
 - `email_changed`: names the new email (`email` value); sent to the old address.
 - `account_exists`: if `purpose` equals `auth::codes::kSignUp` says someone began a sign up; otherwise says another account asked to move here. Button to login.

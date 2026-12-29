@@ -57,11 +57,11 @@ Bir oyunun ayarlarındaki **Game jam** sekmesi, sadece süren bir jam'de olan i�
 ## Plan sayfasındaki jam'ler
 
 #### `PlanJams({ custom, current })`
-`user.custom` varken üç planın altında duran küçük şeritler, her jam için kendi adıyla bir tane: planın üstünde ne verdiği, bitişi ve hangi oyun için olduğu. O oyuna götürür, oyun yoksa oyunlar sayfasına. Panelin ana sayfası planın yerinde jam'in adını ya da kaç tane olduğunu gösterir.
+`user.custom` varken planların altında duran küçük şeritler, her jam için kendi adıyla bir tane: planın üstünde ne verdiği, bitişi ve hangi oyun için olduğu. O oyuna götürür, oyun yoksa oyunlar sayfasına. Panelin ana sayfası planın yerinde jam'in adını ya da kaç tane olduğunu gösterir.
 
 ## Admin'in sayfası
 
-#### `Jams({ adminPath, words, language })`
+#### `Jams({ words, language })`
 Süren ve biten jam'lerin listesi ve `JamDetails` ile açılan biri.
 
 #### `JamEditor({ jam, free, ask, words, onSaved, onClose })`
@@ -76,8 +76,8 @@ Listenin yanındaki **Hediye ver** ve satırdaki **Hediye** düğmelerinin açt�
 #### `useJamGifts(jam, ask)`, `JamGifts`, `jam-gifts.tsx` içinde
 Jam'in hediyeleri kendi kartında durur, hiç yoksa kart da yoktur: ne, kime, ne kadarı dağıtıldı, kaç kişi aldı ve kaçı atlandı. Biri dağıtılırken liste 3 saniyede bir yeniden okunur. Başlamamış olanın iptal düğmesi vardır.
 
-#### `jamServer(adminPath, words, language)`, `jam-tools.ts` içinde
-`ask(path, send)` döndürür. Bir `Blob` resim olarak, diğer her şey JSON olarak gider.
+#### `jamServer(admin, words, language)`, `jam-tools.ts` içinde
+`ask(path, send)` döndürür. `admin`, `useAdmin()`'dir ([admin tarafının kapısı](../frontend-app-admin/part-3.md#admin-callstsx--admin-tarafındaki-her-değişiklik)): `send` yoksa okur, bir `Blob` resim olarak, diğer her şey JSON olarak gider. Kaydetmek, silmek ve hediye kodları sorar; admin o soruyu kapatırsa cevabın metni boştur.
 
 ## lib/jams.ts
 

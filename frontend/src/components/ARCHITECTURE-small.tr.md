@@ -108,7 +108,7 @@ Tek tarayıcı iş parçacığı, kilit yok. Zamanlayıcılar (iris ve çerez bi
 
 ## Testler
 
-Bu bileşenleri kapsayan test dosyası yok. Frontend `npm test` yalnızca `src/lib/kumi/*.test.ts` çalıştırır. `SpendLimit` arkasındaki billing rotaları `backend/tests/e2e/billing.py` içinde sınanır (`/limit`, `/game-limit`, `/retry`). Bileşenler lint ve elle kontrolle denenir.
+Bu bileşenleri kapsayan test dosyası yok. Frontend `npm test` yalnızca `src/lib` testlerini ve admin tarafına bir bakışı çalıştırır. `SpendLimit` arkasındaki billing rotaları `backend/tests/e2e/billing.py` içinde sınanır (`/limit`, `/game-limit`, `/retry`). Bileşenler lint ve elle kontrolle denenir.
 
 ## Nasıl eklenir ya da değiştirilir
 

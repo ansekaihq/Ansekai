@@ -80,6 +80,7 @@ run, once a minute:
 - Trusts: the caller for the `to` address (only checks it has `@`; (unclear: no line-break strip in `send`)), the caller for `notice` and `alert` texts (not translated), `request.peer` for `client_address` (the server sets it; forwarding headers are not read here).
 - Checks: `header_text` replaces `\r` and `\n` so a subject cannot add headers; `escape` HTML-escapes all dynamic text; `greeting_name` keeps names to 32 bytes of letters of any alphabet, digits, space, `-`, `'`, `_`, without signs, pictures and marks that turn text around; STARTTLS mode requires TLS (`CURLUSESSL_ALL`, no silent fallback); `values` is parsed without exceptions.
 - The mail about a plan request names the account, not the words its owner typed. So does the one about a request for more mails a day.
+- `admin_code` and `admin_done` name what a critical action does. The words come ready from `site/critical.cpp`, with texts of the request in quotes on one line; the code stands below them, the account, the address and the time.
 - `tester_invited` goes to somebody who may have no account here and asked for nothing. No word in it is of the developer, not even the name of the game, and it shows only a part of the developer's email (`account`). Its footer says why it came (`Content::why`).
 - SMTP password lives in `core::Config`, only used when `smtp_username` is not empty.
 
@@ -89,7 +90,7 @@ run, once a minute:
 
 ## 8. How it is tested
 
-There is no C++ unit test file for this module. (unclear: nothing in `backend/tests` tests `mail.cpp` directly; `backend/tests/auth_test.cpp` only tests `normalize_email`.) The end-to-end tests use a fake SMTP server in `backend/tests/e2e/harness.py` (`FakeSmtp`, `mails`, `mail_to`, `mail_text`; port `SMTP_PORT`). `mail_to` is used in `accounts.py`, `website.py`, `alerts.py`, `billing.py`, `security.py`, `server_code.py`. `billing.py` also counts `mail_outbox` rows with `notice`. `test_codes` in `accounts.py` checks that a code passes 300 waiting mails and that one that ran out isn't sent. See `backend/tests/ARCHITECTURE.md`.
+There is no C++ unit test file for this module. (unclear: nothing in `backend/tests` tests `mail.cpp` directly; `backend/tests/auth_test.cpp` only tests `normalize_email`.) The end-to-end tests use a fake SMTP server in `backend/tests/e2e/harness.py` (`FakeSmtp`, `mails`, `mail_to`, `mail_text`; port `SMTP_PORT`). `mail_to` is used in `accounts.py`, `website.py`, `alerts.py`, `billing.py`, `security.py`, `server_code.py`. `billing.py` also counts `mail_outbox` rows with `notice`. `test_every_mail` in `admin_gate.py` puts every kind of `templates` in the queue in both languages and reads what arrives, a kind without its branch in `content_of` fails there. `test_codes` in `accounts.py` checks that a code passes 300 waiting mails and that one that ran out isn't sent. See `backend/tests/ARCHITECTURE.md`.
 
 ## 9. How to add or change
 

@@ -74,5 +74,5 @@ Yavaş kısımlar `<Suspense>` içindedir, böylece kabuk önce akar. Asıl mali
 1. Gezinme bağlantısı: `dashboard-nav.tsx` içindeki `links` listesine ekle, etiketi `@/lib/i18n` içindeki `dashboard`'a (İngilizce ve Türkçe) ekle, rota klasörünü oluştur.
 2. Oyun oluşturma hatası: kodu `games-panel.tsx` içindeki `errorMessages`'a ekle; backend `{ error: "code" }` dönmeli.
 3. Bant: `layout.tsx` içinde `PlanNotice` gibi yeni bir async bileşen yaz, kelimeleri `@/lib/i18n`'e ekle, `DashboardLayout` içindeki `<Suspense>`'e koy.
-4. Plan kartı: `page.tsx` içindeki `Overview`'u düzenle; isim ve fiyatlar `@/lib/site-data` içindeki `plans`'ten gelir.
+4. Plan kartı: `page.tsx` içindeki `Overview`'u düzenle; isim ve fiyat `@/lib/plans` içindeki `ownPlan(user)`'dan gelir, o da kullanıcının `planInfo`'sudur.
 5. Kutuya alan: state, input, `submit` içinde JSON gövdesine alan ve backend işlemesini ekle.

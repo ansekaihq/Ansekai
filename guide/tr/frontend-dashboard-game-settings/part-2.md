@@ -52,7 +52,7 @@ Hiç adres yokken, kendi hesabınla çalışan bir e-postaya:
 Ansekai'den alınan bir adresle yol daha kısadır:
 
 1. "Get an address"; @ işaretinin önündeki adı, gönderenin adını ve cevapları kimin alacağını sorar. Denemesiz, hemen çalışır ve oyunun ana adresi yoksa ana adres olur.
-2. Solo'da yalnızca deneme gönderir, bu yüzden orada ana adres olmaz. Studio'dan başlayarak oyunculara gönderir ve ana adresi olmayan bir oyunda kendiliğinden ana adres olur.
+2. Solo gibi günlük maili olmayan bir planda yalnızca deneme gönderir, bu yüzden orada ana adres olmaz. Diğer her planda oyunculara gönderir ve ana adresi olmayan bir oyunda kendiliğinden ana adres olur.
 3. Denemeler sahibine gider. Başka herkes önce bir davet alır ve evet demek zorundadır.
 
 Oyunun hiç adresi yoksa, kendi hesaplarından biri durduysa ya da kodları gönderen bir adres yoksa Mail sayfası bir notla buraya yönlendirir.
@@ -122,13 +122,13 @@ Adres yokken: bunun ne olduğunu ve 1.000 e-postanın kaç para tuttuğunu söyl
 - "Remove"dan önceki soru kaç e-postanın onu beklediğini ve adın bu oyunda kaldığını söyler.
 
 #### `waits(account)`, `State({ ready, account })`, `stoppedText(ready)` (özel)
-`State` etikettir. Şunlardan doğru olan ilki geçerlidir: "Taken away" (geri alındı), "Stopped" (durduruldu), "Only codes" (kodun e-postaları durduruldu), "Only tests" (Solo), "Waits" (gün bitti), "Only codes today" (kodun e-postalarının payı bitti), "Waits" (kısa bir süre dinleniyor), "Works". `stoppedText` neden durdurulduğunu (spam, olmayan adresler, Amazon, elle) ve neyin sürdüğünü söyler.
+`State` etikettir. Şunlardan doğru olan ilki geçerlidir: "Taken away" (geri alındı), "Stopped" (durduruldu), "Only codes" (kodun e-postaları durduruldu), "Only tests" (günlük maili olmayan bir plan), "Waits" (gün bitti), "Only codes today" (kodun e-postalarının payı bitti), "Waits" (kısa bir süre dinleniyor), "Works". `stoppedText` neden durdurulduğunu (spam, olmayan adresler, Amazon, elle) ve neyin sürdüğünü söyler.
 
 #### `Day({ ready, account })` (özel)
 Son 24 saatin çubuğu. Dörtte üçü kodun gönderdikleri içindir, son çeyrek kodlara ayrılır ve ayrı çizilir. Altındaki metin kaç tanesinin gittiğini, kaçının hesabın öteki oyunlarından geldiğini ve kaçının beklediğini söyler.
 
 #### `More({ ready, onAsk })` (özel)
-`MoreForm`'a götüren satır. Bir istek beklerken onun yerine kaç tane istendiğini söyler, bir retten sonra önce onu söyler. Solo'da oyunun oyunculara yazması gerekip gerekmediğini sorar. Ad geri alındıysa ya da bütün e-postalar durdurulduysa yoktur, o zaman daha büyük bir sayı hiçbir şeyi değiştirmezdi.
+`MoreForm`'a götüren satır. Bir istek beklerken onun yerine kaç tane istendiğini söyler, bir retten sonra önce onu söyler. Günlük maili olmayan bir planda oyunun oyunculara yazması gerekip gerekmediğini sorar. Ad geri alındıysa ya da bütün e-postalar durdurulduysa yoktur, o zaman daha büyük bir sayı hiçbir şeyi değiştirmezdi.
 
 #### `Testers({ ready, onChange })` (özel)
 Testçilerin durumlarıyla listesi, birini davet etmek için bir alan, bir davet cevapsız kaldıysa "Invite again" ve "Remove". Her cevap listenin tamamıdır. Bir reddin metni `readyErrors`'tan gelir.
@@ -181,10 +181,10 @@ Evet demiş her testçi için bir düğme olan pencere, sahibi en üstte. Son 24
 | sunucu alanı | en fazla 253 harf | HTML özniteliği |
 | kullanıcı adı ve parola alanları | en fazla 256 harf | HTML özniteliği |
 | günlük e-posta | 1 ile 10.000.000 | HTML özniteliği |
-| bir oyunun kendi hesapları | Solo 1, Studio 5, Live'da plan sınırı yok | sunucudan `most` olarak gelir, en fazla 100 |
+| bir oyunun kendi hesapları | Solo 1, Studio 5, Live'da plan sınırı yok, diğerleri adminin yaptığı gibi | sunucudan `most` olarak gelir, en fazla 100 |
 | Ansekai'den alınan adres | oyun başına 1 | kendi hesaplarının yanında |
 | @ işaretinin önündeki ad | 3 ile 32 arası harf, rakam ve tek tire | sunucu denetler |
-| Ansekai'den günlük e-posta | Solo yalnızca deneme, Studio 1.000, Live 10.000 | main'den `day` olarak gelir, istek üzerine fazlası |
+| Ansekai'den günlük e-posta | Solo yalnızca deneme, Studio 1.000, Live 10.000, diğerleri adminin yaptığı gibi | main'den `day` olarak gelir, istek üzerine fazlası |
 | testçiler | 10, her birine günde beş, hesaba 100 deneme | main sayar |
 | davetler | günde 10, bir adrese günde bir | main sayar |
 | `dollarsPerThousand` | 0,20 $ | main'den gelir |

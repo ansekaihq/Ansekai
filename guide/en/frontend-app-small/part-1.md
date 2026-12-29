@@ -124,8 +124,8 @@ Typed `as const`, keyed `terms`, `privacy`, `refunds`. English names for the thr
 Gets site, origin and public offers in parallel (`getSite`, `siteOrigin`, `publicOffers(header x-ansekai-client)`; the offers call asks the backend `/api/billing/offers` and returns null on any failure). If `!listed(site)` returns 404 "Not found" text. Otherwise builds lines:
 - `# Ansekai`, a quote line with the English SEO description (`landingContent("en", site.content).seo.description`), a paragraph on what Ansekai is, and a paragraph explaining that Content (texts and remote config) answers only over HTTP with ETag and 304, holds no secrets and is read with the game key.
 - If `site.docsUrl` is set (trailing slashes removed): a "Documentation" list with `/llms.txt`, `/llms-full.txt` and the root of the docs site.
-- "Plans": one line per entry of `plans` (from `lib/site-data`) with the price from `monthlyPrice(plan.id, offers)` ("free" if the amount is 0, else amount plus currency a month) and the perks. Prices are Paddle prices when payments are enabled, else the static price.
-- A pricing link and a "Site" list: landing, sign in, and one line per `legalPaths` entry.
+- "Plans": one line per card of the landing (`cardsOf(pricing, plansOnShow(site, offers), "en")`) with the price from `monthlyPrice(card, offers)` ("free" for the free plan, else amount plus currency a month) and the perks. Prices are Paddle prices when payments are enabled, else those of the plans. Then a link to the prices. Without a plan the whole part stays away.
+- A "Site" list: landing, sign in, and one line per `legalPaths` entry.
 - "Engines", "Comparisons" and "Guides": a line with the description for each page of `lib/pages`, always with the address of ansekai.dev, where the original is.
 Response: `text/plain; charset=utf-8`, `Cache-Control: public, max-age=60`. The text is always English.
 
@@ -167,7 +167,7 @@ The `[name]` folder is a dynamic segment: `/sitemaps/pages.xml` gives `name = "p
 Strips `.xml` from the name. If it is not in `sitemapParts` or the site is not `listed`, answers 404 text. Part `pages`: one URL, the landing `/`, `weekly`, priority 1.0, with an `image:image` pointing to `/share-image`, and behind it every page of `lib/pages` with `<lastmod>` and an `image:image` for each of its pictures (`worldOf`: the wide one and the closer ones), but only when the origin is `siteAddress` (`https://ansekai.dev`): on another server these pages are copies whose canonical leads there. Part `jams`: the game jams the landing names (`fetchShownJams`), each at `/jam/<name>` without its code, `daily`, priority 0.8, with its picture; without one it answers 404. A jam comes in by itself when the admin puts it on the landing and leaves with its end. Part `legal`: for each path in `legalPaths` two URLs, the site language at the plain address and the other language at `?lang=<other>`; each carries `xhtml:link` alternates for both languages plus `x-default` (the plain address); `yearly`, priority 0.3. All URLs go through `escape()`.
 
 ### Helpers used (not in this chunk, for reference)
-`src/lib/sitemaps.ts` holds `xml(body)` (adds the XML header, `application/xml`, `max-age=60`), `escape(text)` (turns `& < > "` into entities) and `sitemapParts`. `src/lib/listing.ts` holds `listed`, `publicOffers`, `monthlyPrice`.
+`src/lib/sitemaps.ts` holds `xml(body)` (adds the XML header, `application/xml`, `max-age=60`), `escape(text)` (turns `& < > "` into entities) and `sitemapParts`. `src/lib/listing.ts` holds `listed`, `publicOffers`, `monthlyPrice`, `plansOnShow`, and `src/lib/plan-cards.ts` holds `cardsOf`.
 
 ## Settings, constants and limits
 
@@ -203,4 +203,4 @@ Strips `.xml` from the name. If it is not in `sitemapParts` or the site is not `
 3. To add a new sitemap part: add the name to `sitemapParts` in `lib/sitemaps.ts` and a branch in `GET` of `sitemaps/[name]/route.ts`.
 4. To change the share picture: edit the JSX in `GET` of `share-image/route.tsx`; for the words, change the landing content in `lib/landing`.
 5. To add an engine page, a comparison or a guide: nothing here, the folders make every page of their group from the list in `lib/pages`. See the guide of `lib`, part 2.
-6. To change what models read about plans: edit the text lines in `GET` of `llms.txt/route.ts`; plans come from `plans` in `lib/site-data`.
+6. To change what models read about plans: edit the text lines in `GET` of `llms.txt/route.ts`; the plans come from the server, `/api/site`.

@@ -286,7 +286,7 @@ The mails that may go out for one account now.
 5. The job goes to its lane. When the database went away in between, the mails go back in the next round.
 
 #### `places_of_plans()` (private)
-How many accounts of a game each plan lets send, as SQL.
+How many accounts of a game each plan lets send, as SQL: a `CASE` over all plans of the table, the deleted ones too, and the unlimited one. The ids stand in the text, the database takes none with other signs than small letters, digits and dashes.
 
 #### `look_for_mails(sender, database, tests_only)` (private)
 Accounts with mails that wait. What can't send now is left out by the query, so accounts that stand still never hide the others. Codes come before mails of code, then whoever was served longest ago. For tests the search starts from the mails: also an account that rests or isn't tested sends one.
@@ -406,6 +406,6 @@ They are described in [backend-migrations, part 2](../backend-migrations/part-2.
 
 **A new reason to refuse a mail of code.** Add it to `place` before the INSERT and its sentence to `log_line`. The code of games sees the word, so add it to the docs.
 
-**Another number of accounts for a plan.** `mail_accounts` in `auth/plans.cpp`. `places_of_plans` reads it at each round.
+**Another number of accounts for a plan.** `mail_accounts` of the plan, the admin gives it when a plan is made. `places_of_plans` reads it at each round.
 
 **A new route of the page.** Use `caller_of` or `designer_of` and a rule. When it changes where mails go, add its path to `tell_owner`.

@@ -81,7 +81,7 @@ TLS ve link portları
 - `insecure_link`: TLS olmadan anahtar verir. Yalnızca geliştiricinin makinesi için.
 - `address_limit`: bir adresin oyuncuların her portunda (HTTP ve TLS, TCP üzerinden link, WebTransport) aynı anda tuttuğu bağlantı. HTTP'de bu makinenin bağlantıları, örneğin Caddy'ninkiler, sayılmaz.
 - `socket_quiet`: ping'e cevap vermeyen bir WebSocket'in kaç saniye sonra kapandığı. Bunun üçte biri geçince sorulur.
-- `admin_second_step`: admin tarafı açılmadan önce her admin ikinci adım (TOTP) kurmalıdır. Varsayılan true; testler kapatır.
+- `admin_second_step`: admin tarafı açılmadan önce her admin ikinci adım (TOTP) kurmalıdır; tarafı açmak ve kritik işler de kodları sorar. Varsayılan true; testler hepsini kapatır.
 - `secret_key_path`: veritabanındaki sırları (`site_settings`, `network_members` içindeki node sırları, admin doğrulayıcı sırları) kilitleyen anahtarın dosyası (64 hex harf). Varsayılan `/etc/ansekai/secret.key`. Core yalnız yolu tutar; dosyayı `site::secrets::configure` okur.
 
 Panel ve site
@@ -155,7 +155,7 @@ Operasyon sayfası ve maliyetler
 - `api_key`: boşsa bu ortam kapalı kalır.
 - `webhook_secret`: `/api/billing/paddle`'ı çağıran bildirim hedefinin sırrı.
 - `client_token`: tarayıcıdaki Paddle.js için; yalnızca ödeme (checkout) açabilir.
-- `prices`: virgülle ayrılmış `plan:interval:price_id` dizesi, örneğin `studio:month:pri_01...`.
+- `prices`: virgülle ayrılmış `plan:interval:price_id` dizesi, örneğin `studio:month:pri_01...`. Yalnız 1.25.0'dan önceki sunucular için: ilk başlangıç onu veritabanına alır (`prices::take_over`), ondan sonra hiçbir şey okumaz.
 - `usage_product`: bir planın üzerindeki kullanımın altında ücretlendirildiği ürün.
 İki örnek vardır: `paddle_sandbox` (denemek için) ve `paddle_production` (satmak için). Admin ikisi arasında geçiş yapar.
 
@@ -346,7 +346,7 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ANSEKAI_AWS_ACCESS_KEY_ID`, `ANSEKAI_AWS_SECRET_ACCESS_KEY`, `ANSEKAI_OPERATIONS_URL`: boş.
 - `ANSEKAI_OPERATIONS_EVERY` 21600 (en az 1), `ANSEKAI_COSTS_EVERY` 86400 (en az 1), `ANSEKAI_STORE_GRACE` 86400 (en az 0).
 
-Paddle döngüsü: `SANDBOX` ve `PRODUCTION`'ın her biri için bir `PaddleAccount`'u beş alanla doldurur (`API_KEY`, `WEBHOOK_SECRET`, `CLIENT_TOKEN`, `PRICES`, `USAGE_PRODUCT`). Önce `ANSEKAI_PADDLE_<ENV>_<FIELD>`'ı okur. O boşsa ve bu ortam `ANSEKAI_PADDLE_ENVIRONMENT` ile adlandırılan ortamsa, öneksiz `ANSEKAI_PADDLE_<FIELD>`'a döner. Yani `ANSEKAI_PADDLE_ENVIRONMENT=production` iken `ANSEKAI_PADDLE_API_KEY` yalnızca production hesabını doldurur. Döngü, döngü gövdesi içindeki `read` adlı yerel bir lambdadır.
+Paddle döngüsü: `SANDBOX` ve `PRODUCTION`'ın her biri için bir `PaddleAccount`'u beş alanla doldurur (`API_KEY`, `WEBHOOK_SECRET`, `CLIENT_TOKEN`, `PRICES`, `USAGE_PRODUCT`). Önce `ANSEKAI_PADDLE_<ENV>_<FIELD>`'ı okur. O boşsa ve bu ortam `ANSEKAI_PADDLE_ENVIRONMENT` ile adlandırılan ortamsa, öneksiz `ANSEKAI_PADDLE_<FIELD>`'a döner. Yani `ANSEKAI_PADDLE_ENVIRONMENT=production` iken `ANSEKAI_PADDLE_API_KEY` yalnızca production hesabını doldurur. `PRICES` yalnızca 1.25.0 öncesi bir sürümden gelen sunucular içindir: billing onu bir kez veritabanına alır. Döngü, döngü gövdesi içindeki `read` adlı yerel bir lambdadır.
 
 Okuduktan sonra doğrulama (her biri `std::runtime_error` fırlatır):
 1. `smtp_security`, `starttls`, `tls` ya da `none` olmalıdır.

@@ -113,7 +113,7 @@ Aynı modülü iki tarayıcı sekmesinde kaydederseniz biri ötekinin üstüne y
 
 ## Testler
 
-Bu klasörde test dosyası yok. Tek frontend test betiği `node --test src/lib/kumi/*.test.ts` (`compile.test.ts`, `import.test.ts`, `layout.test.ts`) komutudur; `KumiArea` ve `ScriptArea`'nın kullandığı kütüphaneyi sınar, bu bileşenleri değil. Backend route'ları `Ansekai/backend/tests/e2e` içindeki `games.py`, `usage.py`, `metrics.py`, `realtime.py`, `storage.py`, `content.py`, `kumi.py` gibi e2e dosyalarıyla denenir (unclear: hangi senaryonun hangi route'u kapsadığı kontrol edilmedi).
+Bu klasörde test dosyası yok. Frontend test betiği (`npm test`) `src/lib/kumi/*.test.ts` dosyalarını (`compile.test.ts`, `import.test.ts`, `layout.test.ts`) çalıştırır; `KumiArea` ve `ScriptArea`'nın kullandığı kütüphaneyi sınar, bu bileşenleri değil. Backend route'ları `Ansekai/backend/tests/e2e` içindeki `games.py`, `usage.py`, `metrics.py`, `realtime.py`, `storage.py`, `content.py`, `kumi.py` gibi e2e dosyalarıyla denenir (unclear: hangi senaryonun hangi route'u kapsadığı kontrol edilmedi).
 
 ## Nasıl eklenir / değiştirilir
 

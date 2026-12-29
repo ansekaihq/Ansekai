@@ -20,6 +20,7 @@ Modülün kendine ait çalışan parçası yok. Sayfaların içe aldığı dosya
  listing.ts        modules.ts             metrics.ts          world-file.ts
                    countries.ts           known-apps.ts       return-to.ts
                    site-data.ts           color.ts            markdown.ts
+                   plans.ts, plan-cards.ts                  app-code.ts (admin side)
                    starter-code.ts                            sitemaps.ts (sunucu, XML)
                    hero.ts (açılış sayfasının sahneleri)
                    pages/ (motor sayfaları, karşılaştırmalar, rehberler)
@@ -29,15 +30,17 @@ Modül içi import'lar:
 
 ```
 site.ts ---> site-fetch.ts ---> i18n.ts (isLanguage), legal.ts (type Legal), hero.ts (type SavedHero)
-auth.ts ---> site-fetch.ts (backendUrl, backendHeaders), billing.ts (type Billing), site-data.ts (type PlanId)
-listing.ts -> site-fetch.ts (backendUrl, backendHeaders), landing.ts (landingContent), site-data.ts (plans), billing.ts (tipler)
+auth.ts ---> site-fetch.ts (backendUrl, backendHeaders), billing.ts (type Billing), plans.ts (type OwnPlan)
+listing.ts -> site-fetch.ts (backendUrl, backendHeaders), landing.ts (landingContent), plans.ts (byPrice), billing.ts (tipler)
 landing.ts -> i18n.ts (type Language), site-data.ts (siteDescription)
 hero.ts ---> i18n.ts (type Language)
 site-data.ts -> i18n.ts (type Language)
+plans.ts --> i18n.ts (type Language)       saf fonksiyonlar, node onları test edebilir
+plan-cards.ts -> landing.ts (tipler), plans.ts (perksOf)
 pages/index.ts -> i18n.ts (type Language)   proxy.ts okur, bu yüzden küçük kalır
 pages/content.ts -> pages/content/*.ts      yalnızca components/pages/article.tsx okur
 pages/worlds.ts  -> hiçbir şey              her sayfanın resimleri ve renkleri, article.tsx ve site haritası okur
-billing.ts -> site-data.ts (plans fiyat metinleri, type PlanId)
+billing.ts -> plans.ts (freePlan, type Plan)
 modules.ts -> auth.ts (modül ayar tipleri)
 color.ts ---> hiçbir şey                    renk seçici ve e-posta düzenleyicisi okur
 ```
@@ -72,7 +75,9 @@ getSite() [site.ts] -> fetchSite(client) [site-fetch.ts] -> GET /api/site
 publicOffers(client) [listing.ts] -> GET /api/billing/offers   (her hatada null)
 landingContent(language, site.content) [landing.ts] = merge(varsayılanlar, kayıtlı düzenlemeler)
 heroScenes(site.hero, language) [hero.ts] -> heroStyle (kurallar) + heroPick (betik) + HeroScene'in sahneleri
-monthlyPrice(plan, offers) -> teklif fiyatı, yoksa site-data.ts'teki plans[]
+plansOnShow(site, offers) [listing.ts] -> /api/site'taki planlar fiyat sırasıyla; ödemeler açıkken yalnız kodu olanlar
+cardsOf(content.pricing, plans, language) [plan-cards.ts] -> ad ve fiyat plandan, perksOf(plan, language) ya da yöneticinin sözleri
+monthlyPrice(plan, offers) -> teklif fiyatı, yoksa planın fiyatı
 listed(site) -> public && landing && seo.visible  (robots, sitemap, llms.txt)
 ```
 
@@ -82,6 +87,8 @@ listed(site) -> public && landing && seo.visible  (robots, sitemap, llms.txt)
 yönetici formu -> changedFrom(varsayılan, düzenlenen) -> sadece farklar gönderilir ve backend'de saklanır
 sayfa çizimi   -> merge(varsayılan, kayıtlı)          -> tam LandingContent
 ```
+
+Planların kartları adla ve alan alan bulunur: `pricing.plans`, `{ name, note, action, perks }` tutar, boş bir alan plandan yazılır. Eski sürümler bütün kartı tutardı; `plan-cards.ts` onların kendi metinlerini tanır ve boş sayar.
 
 Başlığın arkasındaki sahneler kendi yolundan gider. Yönetim tarafı listeyi bütün olarak kaydeder:
 
@@ -112,7 +119,8 @@ useRegions(): GET /api/site/regions  -> liste (önce isimler)
 | Durum | Nerede | Ömrü |
 |---|---|---|
 | Kullanıcılar, oyunlar, faturalama, açılış düzenlemeleri, yasal kabuller | Backend veritabanı (burada değil) | Kalıcı, backend'e ait |
-| Varsayılan metinler, planlar, seçenek listeleri | Kaynak kod (`i18n.ts`, `landing.ts`, `legal.ts`, `site-data.ts`, `modules.ts`) | Sonraki deploy'a kadar |
+| Planlar | Backend veritabanı; `/api/site` (satıştakiler), `/api/admin/state` (yaşayanların hepsi) ve kullanıcının `planInfo`'su (kendi planı, limitleriyle, artık kimse satın alamasa da) ile gelir | Yönetici değiştirene kadar |
+| Varsayılan metinler, seçenek listeleri | Kaynak kod (`i18n.ts`, `landing.ts`, `legal.ts`, `site-data.ts`, `modules.ts`) | Sonraki deploy'a kadar |
 | `legalVersion` | Kaynak kod, backend de aynısını tutar | Yasal metin değişene kadar |
 | Paddle nesnesi ve dinleyiciler | `paddle.ts` içindeki `loading`, `listeners` modül değişkenleri (tarayıcı belleği) | Bir sayfa yüklemesi |
 | Bölgeler ve ping'ler | `use-regions.ts` içindeki `regions`, `listed` modül değişkenleri (tarayıcı belleği) | Bir sayfa yüklemesi; başarısız liste de `[]` olarak önbelleğe girer |
@@ -138,7 +146,8 @@ Yok. Sunucu dosyaları Next'in istek işlemesi içinde çalışır ve paylaşıl
 | `getPlanRequest` başarısız | `{ open: false, request: null }`. |
 | `getGames`, `getGame` OK değil | Fırlatır (Next hata sayfası). `getGame` 404/401'de `null`; 503'te `/dashboard/games/<id>/down`'a yönlendirir. |
 | `getRegions`, `getOAuthRequest` | OK değilse boş değer veya `null`; ağ hatasında fırlatır. |
-| `publicOffers` başarısız | `null`; fiyatlar `site-data.ts`'teki `plans`'a düşer. |
+| `publicOffers` başarısız | `null`; satıştaki her plan kendi fiyatıyla görünür. |
+| Planlardan önceki bir sunucu | `site.plans` ve `user.planInfo` yoktur: kart yok, arama motorlarına teklif yok, `ownPlan` ad yerine id verir. Hiçbir sayfa bozulmaz. |
 | Paddle script'i başarısız | `loadPaddle` reddeder ve `loading`'i sıfırlar, yeniden deneme çalışır. Script yüklenir ama `window.Paddle` yoksa `loading` sıfırlanmaz. |
 | Sahneler için hiçbir şey kaydedilmemiş ya da yalnızca bu sürümde olmayan adlar var | Sitenin kendi sahneleri, en azından ilki. |
 | Dünyası olmayan bir sayfa | `worldOf` fırlatır, derleme durur. |
@@ -175,11 +184,11 @@ Neyi denetler:
 - `useRegions` bölge başına en fazla 5 istek yapar, bölgeler arası paralel, sayfa yüklemesi başına bir kez.
 - `readWorld` ikili parçaları `slice` ile kopyalar; büyük mesh'lerde belleği kısa süre iki katına çıkarır.
 - `i18n.ts` ve `landing.ts` büyüktür.
-- `monthsInYear` 10'dur: bir yıl on ay fiyatlanır.
+- `monthsInYear` 10'dur: bir yıl on ay fiyatlanır, ama yalnız Paddle'da onun fiyatı yokken.
 
 ## Nasıl test edilir
 
-Bu modülün dosyalarını doğrudan kapsayan test dosyası yok (unclear: bulunamadı). `frontend/src/lib` içindeki tek testler `kumi/` alt klasörü içindir ve `npm test` ile çalışır (`node --test src/lib/kumi/*.test.ts`): `kumi/compile.test.ts`, `kumi/import.test.ts`, `kumi/layout.test.ts`. Onlar frontend-kumi modülüne aittir. Buradaki güvenlik ağı tip denetleyicisi (`Dictionary` tipi iki dilin aynı anahtarlara sahip olmasını zorlar) ve build'dir.
+`plans.test.ts`, bir planın limitlerinden yazılan metinleri iki dilde, `billing.test.ts` bir kartın gösterdiği aralığı, `app-code.test.ts` uygulamanın kullanılmış bir kodu hakkında bilineni denetler, `admin-calls.test.ts` ise bütün panelde admin route'larına yardımcısının dışından giden istekleri arar. Diğer dosyaların kendi testi yoktur. `npm test` onları `kumi/` alt klasörünün testleriyle birlikte çalıştırır (`kumi/compile.test.ts`, `kumi/import.test.ts`, `kumi/layout.test.ts`); onlar frontend-kumi modülüne aittir. Buradaki güvenlik ağı tip denetleyicisi (`Dictionary` tipi iki dilin aynı anahtarlara sahip olmasını zorlar) ve build'dir.
 
 ## Nasıl eklenir / değiştirilir
 
@@ -196,4 +205,4 @@ Bu modülün dosyalarını doğrudan kapsayan test dosyası yok (unclear: buluna
 11. **Siteyle gelen yeni sahne.** `public/landing/hero/` içine beş dosya, `hero.ts` içindeki `builtIn`'e bir kayıt ve `i18n.ts` içindeki `admin.hero.names`'e bir ad. Yönetici, deploy olmadan başkalarını ekler.
 12. **Yeni site haritası parçası.** Adı `sitemapParts`'a ekle, `app/sitemaps/[name]/route.ts`'te işle, `app/sitemap.xml/route.ts`'te listele.
 13. **Yeni başlangıç betiği.** `starter-code.ts`'te `pluginStarter`, `loopStarter` veya `roomStarter`'ı düzenle; önce Luau API adlarını kontrol et.
-14. **Plan fiyatı değişikliği.** `landing.ts`'te (iki dil), `site-data.ts`'te (`plans`, `planStats`), adı geçiyorsa `legal.ts`'te, fiyat ve limit yazan `pages/content/` metinlerinde ve backend'de değiştir. Hiçbiri diğerini güncellemez.
+14. **Planlar.** Admin tarafının Planlar sayfasında yapılır ve satılır, burada onlarla hiçbir şey değişmez. Yalnız `pages/content/` metinleri planları, fiyatları ve limitleri sabit metin olarak yazar: onları elle değiştir, `pages/index.ts` içindeki `namedPlans`'ı da; admin tarafının o sayfası eskidiklerinde söyler. Yeni bir limit türü `PlanLimits` ve `perksOf`'ta bir satır ister.

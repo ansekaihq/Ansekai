@@ -52,7 +52,8 @@ Kimler çağırır:
 | `include/ansekai/auth/crypto.hpp` | kripto bildirimleri, `SigningKeys` | [bölüm 1](part-1.md#includeansekaiauthcryptohpp--kriptografi-apisi) |
 | `include/ansekai/auth/deploy_keys.hpp` | `deploy_user`, `add_deploy_key_routes`, dört scope | [bölüm 1](part-1.md#includeansekaiauthdeploy_keyshpp--deploy-anahtarı-apisi) |
 | `include/ansekai/auth/google.hpp` | `GoogleProfile`, Google fonksiyonları | [bölüm 1](part-1.md#includeansekaiauthgooglehpp--google-apisi) |
-| `include/ansekai/auth/plans.hpp` | `Plan`, `kUnlimited`, plan fonksiyonları | [bölüm 1](part-1.md#includeansekaiauthplanshpp--plan-tablosu-apisi) |
+| `include/ansekai/auth/plans.hpp` | `Plan`, `kSolo`, `kUnlimited`, plan fonksiyonları | [bölüm 1](part-1.md#includeansekaiauthplanshpp--plan-tablosu-apisi) |
+| `include/ansekai/auth/plan_store.hpp` | `Refusal`, `Use`, plan tablosunun değişiklikleri | [bölüm 1](part-1.md#includeansekaiauthplan_storehpp--plan-tablosunun-değişiklikleri) |
 | `include/ansekai/auth/routes.hpp` | `request_user`, `signed_in`, `check_password`, `known_device`, `is_json`, `refuse_held`, `add_routes` | [bölüm 1](part-1.md#includeansekaiauthrouteshpp--oturum-routeları-apisi-gerçekleme-2-bölümde) ve [bölüm 2](part-2.md#srcauthroutescpp--hesap-rotaları-oturum-yardımcıları-request_user) |
 | `include/ansekai/auth/second_factor.hpp` | admin ikinci adımının `required`, `ticket_for`, `add_routes` | [bölüm 1](part-1.md#includeansekaiauthsecond_factorhpp--yönetici-ikinci-adım-apisi-gerçekleme-2-bölümde) |
 | `src/auth/accounts.cpp` | Postgres'te hesaplar ve oturumlar, `normalize_email` | [bölüm 1](part-1.md#srcauthaccountscpp--postgreste-hesaplar-ve-oturumlar) |
@@ -60,7 +61,8 @@ Kimler çağırır:
 | `src/auth/crypto.cpp` | OpenSSL yardımcıları, hash slotlarıyla Argon2id | [bölüm 1](part-1.md#srcauthcryptocpp--openssl-yardımcıları) |
 | `src/auth/deploy_keys.cpp` | deploy anahtarları: izin listesi `kRoutes`, anahtar rotaları, `deploy_user` | [bölüm 1](part-1.md#srcauthdeploy_keyscpp--araçlar-için-anahtarlar) |
 | `src/auth/google.cpp` | Google OAuth adresi ve koddan profile | [bölüm 1](part-1.md#srcauthgooglecpp--google-oauth-ile-giriş) |
-| `src/auth/plans.cpp` | `kPlans`, `kUnlimitedPlan`, `find_plan` | [bölüm 1](part-1.md#srcauthplanscpp--plan-tablosu) |
+| `src/auth/plans.cpp` | bellekteki planlar, `find_plan`, `check_limits`, `load_plans` | [bölüm 1](part-1.md#srcauthplanscpp--plan-tablosu) |
+| `src/auth/plan_store.cpp` | plan yapmak, değiştirmek, durdurmak ve silmek, bir plan kimde var, diğer sunucular için planlar | [bölüm 1](part-1.md#srcauthplan_storecpp--plan-tablosunun-değişiklikleri) |
 | `src/auth/routes.cpp` | tüm hesap HTTP rotaları, limiter, `request_user`, `refuse_held` | [bölüm 2](part-2.md#srcauthroutescpp--hesap-rotaları-oturum-yardımcıları-request_user) |
 | `src/auth/second_factor.cpp` | admin için TOTP ve kurtarma kodları | [bölüm 2](part-2.md#srcauthsecond_factorcpp--admin-için-totp-ikinci-adımı) |
 
@@ -73,7 +75,7 @@ Diğer işe yarar bağlantılar: sabitler ve limitler tablosu ([bölüm 1](part-
 - **Kod**: Gelen kutusundaki sekiz harf ve rakam. Kod e-postasına ve amacına bağlıdır (`purpose:email:code` özeti), bir kez çalışır ve 10 dakika yaşar. Bir ticket 5 yanlış deneme alır. Bir kod yaşarken bir e-postaya aynı amaçtan en fazla 5 posta gider; bundan sonra alınan bir ticket gelen kutusunda zaten duran postanın koduyla açılır.
 - **Amaç (purpose)**: `sign_in`, `sign_up`, `reset`, `email`. Bir amacın kodu başka amacı açmaz.
 - **Ham sır asla saklanmaz**: oturum, ticket, kod, deploy anahtarı, kurtarma kodu yalnızca SHA-256 olarak saklanır.
-- **Alınmış ve boş e-posta için aynı cevap**: kimse hangi e-postaların hesabı olduğunu öğrenemez (`send_taken`, `fake_ticket`, `waste_password_check`).
+- **Alınmış ve boş e-posta için aynı cevap**: kimse hangi e-postaların hesabı olduğunu öğrenemez (`send_taken`, `send_nothing`, `waste_password_check`).
 - **İkinci adım**: TOTP (RFC 6238) veya on kurtarma kodundan biri. Admin içindir; mail sunucusu gerekmez.
 - **Deploy anahtarı**: `ansekai_dk_` artı 48 hex karakter; scope'lar `read`, `write`, `publish`, `delete`. Yalnızca `kRoutes` içindeki method ve yol çiftlerinde çalışır.
 - **Hold**: Hesap `suspended` (bakabilir, değiştiremez) veya `banned` (her yerden çıkarılır) olabilir.
@@ -88,5 +90,5 @@ Diğer işe yarar bağlantılar: sabitler ve limitler tablosu ([bölüm 1](part-
 4. `codes.cpp` (tek kullanımlık kodlar).
 5. `routes.cpp`: `register_user`, `register_code`, `login`, `login_code` ile başla, sonra `request_user`.
 6. `crypto.cpp` (özetleme ve slotlar).
-7. `second_factor.cpp`, `deploy_keys.cpp`, `google.cpp`, `plans.cpp`.
+7. `second_factor.cpp`, `deploy_keys.cpp`, `google.cpp`, `plans.cpp`, `plan_store.cpp`.
 8. Bir şey değiştirmeden önce iki bölümdeki tuzak kısımları.

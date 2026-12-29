@@ -420,13 +420,13 @@ Uç durum: "Nothing to choose yet" liste metni ve varsayılan placeholder yalnı
 ### `Ansekai/frontend/src/components/ui/side-menu.tsx`
 
 #### `icons`
-Simge adından, 24'lük ızgara üzerindeki SVG yol içeriğine giden bir kayıt (record): home, sdk, auth, data, realtime, storage, cache, mail, content, plugins, loops, rooms, worlds, setup, site, docs, landing, network, users, waitlist, requests, incidents, stats, operations, observe. Metin rengini kullanırlar.
+Simge adından, 24'lük ızgara üzerindeki SVG yol içeriğine giden bir kayıt (record): home, sdk, auth, data, realtime, storage, cache, mail, content, plugins, loops, rooms, worlds, setup, site, docs, landing, network, users, plans, waitlist, requests, jams, incidents, stats, operations, observe, lock. Metin rengini kullanırlar.
 
 #### `SideMenuItem`, `SideMenuGroup`
 `SideMenuItem`, `{ href, icon, label, exact? }` tipidir. `SideMenuGroup`, `{ label?, items }` tipidir.
 
-#### `SideMenu({ label, back, groups })`
-Bir oyun sayfasının ve yönetici tarafının sol menüsü. Bir geri bağlantısı (`Arrow` ile) ve bir `nav` gösterir. `label` taşıyan bir grup başlıklı blok olarak çizilir; taşımayan bir grubun öğeleri doğrudan yerleştirilir. Açık sayfayı bulmak için `usePathname` kullanır. `game-menu.tsx` ve `admin-panel.tsx` tarafından kullanılır.
+#### `SideMenu({ label, back, groups, action })`
+Bir oyun sayfasının ve yönetici tarafının sol menüsü. Bir geri bağlantısı (`Arrow` ile) ve bir `nav` gösterir. `label` taşıyan bir grup başlıklı blok olarak çizilir; taşımayan bir grubun öğeleri doğrudan yerleştirilir. Açık sayfayı bulmak için `usePathname` kullanır. İsteğe bağlı `action` (`{ icon, label, onClick }`) sayfaların altında, onlardan ayrı duran bir düğmedir: admin tarafında "Kilitle" oradadır. `game-menu.tsx` ve `admin-panel.tsx` tarafından kullanılır.
 
 #### `MenuLink({ item, pathname })` (özel)
 Tek bir bağlantı çizer. Yol, href'e eşitse ya da `href + "/"` ile başlıyorsa geçerlidir (`aria-current="page"`); `exact` ile yalnızca eşitlik sayılır (oyun ana sayfası gibi bir kök için kullanın; yoksa tüm alt sayfalarla eşleşirdi). Bilinmeyen bir simge adı için `icons[item.icon]` undefined olur, yani svg boş kalır (hata yok).

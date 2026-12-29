@@ -52,8 +52,8 @@ One game as the list shows it. Fields: `id`, `name`, `created_at` (ISO 8601 UTC)
 #### `enum class CreateGame { Done, NameTaken, LimitReached, UnknownJam, JamPlaceTaken }`
 Result of `create_game`. The last two only come with the name of a jam: the account isn't in it or it is over, or another game is in its place.
 
-#### `enum class ChangePlan { Done, TooManyGames, TooMuchData }`
-Result of `change_plan`. `TooManyGames`: the account has more games than the new plan allows, those of its jams aren't counted. `TooMuchData`: the saved values are bigger than the new plan's storage.
+#### `enum class ChangePlan { Done, UnknownPlan, TooManyGames, TooMuchData }`
+Result of `change_plan`. `UnknownPlan`: there is no such plan, or the admin deleted it a moment ago. `TooManyGames`: the account has more games than the new plan allows, those of its jams aren't counted. `TooMuchData`: the saved values are bigger than the new plan's storage.
 
 #### `list_games`, `create_game`, `purge_game`, `apply_game_limit`, `enforce_game_limit`, `refuse_stopped`, `change_plan`
 Declarations, explained under `games.cpp` and `limit.cpp`.
@@ -79,7 +79,7 @@ Turns a `ModuleConfig` into the JSON the panel sees. Also used by `plugins/route
 
 ### `Ansekai/backend/src/games/games.cpp` — create, list, limit, plan change, purge
 
-Uses `db::Database`, `Transaction` (RAII: it rolls back unless `commit()` is called), `auth::find_plan` and `usage::account_totals`.
+Uses `db::Database`, `Transaction` (RAII: it rolls back unless `commit()` is called), `auth::plan_or_free`, `auth::plan_store::hold` and `usage::account_totals`.
 
 #### `ANSEKAI_GAME_COLUMNS` (macro)
 The column list `id, name, created_at (UTC text), home, region, state, locked_at IS NOT NULL` and the name of the running game jam whose place the game is in. It matches the order `game_from` reads.
@@ -97,13 +97,13 @@ Runs `SELECT plan FROM users WHERE id = $1 FOR UPDATE`, which **locks the user r
 Returns the non-deleted games of an owner, newest first. Read only. Called by the `list` route.
 
 #### `create_game`
-Opens a transaction and locks the account. With the short name of a jam the game goes into the place that jam gives (`jams::place_of`, `jams::put`) and has its limits from the start, whatever the plan has room for. Without one it refuses with `LimitReached` if the plan has a game limit and the count already reached it (`find_plan(plan_id)->game_limit` is an optional; no value means unlimited). Otherwise inserts the game with `INSERT ... RETURNING`, and fills `game`. A unique violation (same name for the same owner) gives `NameTaken`; any other database error is rethrown. Commits at the end. Note: the `create` route also opens its own outer `Transaction` around this call, so this one is nested (see Things that bite).
+Opens a transaction and locks the account. With the short name of a jam the game goes into the place that jam gives (`jams::place_of`, `jams::put`) and has its limits from the start, whatever the plan has room for. Without one it refuses with `LimitReached` if the plan has a game limit and the count already reached it (`plan_or_free(plan_id).game_limit` is an optional; no value means unlimited). Otherwise inserts the game with `INSERT ... RETURNING`, and fills `game`. A unique violation (same name for the same owner) gives `NameTaken`; any other database error is rethrown. Commits at the end. Note: the `create` route also opens its own outer `Transaction` around this call, so this one is nested (see Things that bite).
 
 #### `change_plan`
-Moves the account to a plan that must exist (the caller checked). Inside a transaction it locks the account, refuses with `TooManyGames` if the count is above the new limit (note: `>`, not `>=`), then sums the usage with `usage::account_totals` (this includes games on other servers, with what their servers reported last) and refuses with `TooMuchData` if the total is more than `storage_bytes` of the new plan. Else it updates `users.plan` and raises `account_revision` by one (so homes notice the change), commits. Returns `Done`.
+Moves the account to a plan. Inside a transaction it holds the plan (`plan_store::hold`, `UnknownPlan` when it is gone), locks the account, refuses with `TooManyGames` if the count is above the new limit (note: `>`, not `>=`), then sums the usage with `usage::account_totals` (this includes games on other servers, with what their servers reported last) and refuses with `TooMuchData` if the total is more than `storage_bytes` of the new plan. Else it updates `users.plan` and raises `account_revision` by one (so homes notice the change), commits. Returns `Done`.
 
 #### `apply_game_limit`
-Locks the account, reads all non-deleted games ordered by `preferred_at DESC NULLS LAST, created_at, id`. The first `limit` of them stay open; the rest get `locked_at = now()`. A game that fits again gets `locked_at = NULL`. A game in the place of a running game jam stays open and takes no place of the plan. So the order is: games the owner picked (`preferred_at`, set by `keep_open`), then the oldest. If anything changed it bumps `account_revision`. Returns whether a lock changed. With no limit, nothing is locked and all locks are released. It does not cut clients: that is `enforce_game_limit`.
+Locks the account, reads all non-deleted games ordered by `preferred_at DESC NULLS LAST, created_at, id`. The first `limit` of them stay open; the rest get `locked_at = now()`. A game that fits again gets `locked_at = NULL`. A game in the place of a running game jam stays open and takes no place of the plan. So the order is: games the owner picked (`preferred_at`, set by `keep_open`), then the oldest. If anything changed it bumps `account_revision`. Returns whether a lock changed. With no limit, nothing is locked and all locks are released. For a plan this server doesn't know nothing changes at all. It does not cut clients: that is `enforce_game_limit`.
 
 #### `purge_game`
 Deletes everything a game kept, 1000 rows (`kPurgeStep`) at a time and each step on its own: a big game in one statement would hold the row of its account for minutes, and one that didn't end in time would start over. It goes on until the time it was given and gives false when something is left; what is gone stays gone and a later call goes on from there. It loops over a fixed list of 38 tables (`kTables`): `storage_files`, `storage_folders`, `room_logs`, `cheat_logs`, `rooms`, `room_templates`, `worlds`, `player_data`, `player_codes`, `mail_refusals`, `mail_links`, `players`, `realtime_changes`, `realtime_nodes`, `realtime_games`, `plugin_handlers`, `plugin_logs`, `plugins`, `loop_logs`, `loops`, `game_modules`, `game_auth_methods`, `game_tokens`, `content_versions`, `content_texts`, `content_config`, `content_settings`, `deploy_keys`, `data_leases`, `room_writes`, `game_mails`, `game_mail_accounts`, `mail_template_versions`, `mail_template_names`, `mail_looks`, `mail_code_designs`, `mail_templates`, `mail_images`, deleting from each until nothing of the game is left (children first). Then sets `games.purged_at` and gives true. The game record and the usage counters stay for the bills. File rows are removed and the files go to the trash of Storage; the sweep later removes the bytes from Kura. Called from `network/homes.cpp`, after the 60 day wait. The table names are inserted with `std::format`, which is safe only because they come from the constant list.
@@ -219,9 +219,6 @@ Trims leading and trailing spaces. Returns `""` for an empty result or when any 
 #### `tell_security_change`
 Reads the game name and mails the owner (`mail::templates::kSecurityChanged`) with the given values. Used when token, guest cleanup, Google clients or auth method settings change.
 
-#### `plan_name`
-Upper-cases the first letter of a plan id for the mail text.
-
 #### `create` (POST `/api/games`)
 Body `{name, region, jam}`, `jam` is the short name of a game jam or missing. Errors: 400 `invalid_request`, 401, 400 `invalid_name` (empty or over 60), whatever `homes::place` gives (no server in that region), 409 `name_taken`, 403 `game_limit`, 404 `unknown_jam`, 409 `jam_place_taken`. Success: opens a transaction, calls `create_game`, writes `home`, `region`, `state` (`pending` if the home is another node, else `ready`), commits (so the account lock is free before the remote call), then for a remote home calls `homes::open_remote`. `open_remote` returns `std::optional<Response>`: empty means it worked (it then also sets the row to `ready` in the database), a value means it failed. So when it worked the answer says `ready` (201). When it failed, the state stays `pending` in the row and in the answer (202); the main retries for a while and drops the game if the home never comes (comment in `homes.hpp`). Mails `kGameCreated`.
 
@@ -277,7 +274,7 @@ Body `{gameId, method, enabled}`. 400 `invalid_method`. Mails the owner.
 Body `{gameId, sdks}`; each must be a known SDK; duplicates removed. 400 `invalid_sdks`. Answers `{sdks}`. No mail.
 
 #### `set_plan` (POST `/api/plan`)
-Body `{plan}`. Order of checks: `auth::choosable_plan` (400 `invalid_plan`), `auth::everyone_unlimited` (403 `plans_off`), `billing::subscribed` (409 `subscription_active`: Paddle changes it), a dearer plan (402 `payment_required`: bought on the payment page; only the same or cheaper changes here), then `change_plan` (409 `too_many_games` or `too_much_data`). After success: `loops::apply_plan`, `billing::refresh_limits`, `homes::push_user`, mail `kPlanChanged`. It does not call `enforce_game_limit` itself (the game count was checked to fit, so nothing needs locking).
+Body `{plan}`. Order of checks: `auth::sellable_plan` (400 `invalid_plan`, also for a plan that exists and isn't sold), `auth::everyone_unlimited` (403 `plans_off`), `billing::subscribed` (409 `subscription_active`: Paddle changes it), a dearer plan (402 `payment_required`: bought on the payment page; only the same or cheaper changes here), then `change_plan` (400 `invalid_plan`, 409 `too_many_games` or `too_much_data`). After success: `loops::apply_plan`, `billing::refresh_limits`, `homes::push_user`, mail `kPlanChanged`. It does not call `enforce_game_limit` itself (the game count was checked to fit, so nothing needs locking).
 
 #### `module_json` (public)
 Builds the JSON of a module: `mode`, `delivery`, `encryption`, `keyExchange`, `sdkAccess`, `exclusive`, `exclusiveFrom` (null when empty), `browser`, `limits` and `settings` (parsed JSON). `json::parse` without the no-throw flag: bad stored JSON would throw.

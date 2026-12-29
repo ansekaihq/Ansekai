@@ -2,7 +2,7 @@
 
 ## Bu bölüm nedir
 
-Ansekai, çok oyunculu oyunlar için bir backend'dir. Web sitesi `Ansekai/frontend` içindeki bir Next.js uygulamasıdır. `frontend/src/lib` klasörü, sayfaların ve bileşenlerin içe aktardığı (import) düz TypeScript yardımcılarını barındırır. Bu bölüm, klasörün ikinci yarısını alfabetik sırayla kapsar: `landing.ts`, `legal.ts`, `listing.ts`, `markdown.ts`, `metrics.ts`, `modules.ts`, `pages/` klasörü, `paddle.ts`, `ping.ts`, `return-to.ts`, `site-data.ts`, `site-fetch.ts`, `site.ts`, `sitemaps.ts`, `starter-code.ts`, `use-regions.ts` ve `world-file.ts`.
+Ansekai, çok oyunculu oyunlar için bir backend'dir. Web sitesi `Ansekai/frontend` içindeki bir Next.js uygulamasıdır. `frontend/src/lib` klasörü, sayfaların ve bileşenlerin içe aktardığı (import) düz TypeScript yardımcılarını barındırır. Bu bölüm, klasörün ikinci yarısını alfabetik sırayla kapsar: `landing.ts`, `legal.ts`, `listing.ts`, `markdown.ts`, `metrics.ts`, `modules.ts`, `pages/` klasörü, `paddle.ts`, `ping.ts`, `plan-cards.ts`, `plans.ts`, `return-to.ts`, `site-data.ts`, `site-fetch.ts`, `site.ts`, `sitemaps.ts`, `starter-code.ts`, `use-regions.ts` ve `world-file.ts`.
 
 Bilinmesi gereken kelimeler. **main**, site ile yönetim panelini barındıran sunucudur. **node**, ağdaki, yalnızca oyun çalıştıran, sitesi olmayan başka bir Ansekai sunucusudur. **room** (oda), sunucuda çalışan kısa ömürlü bir oyun oturumudur. **plugin**, **loop** ve **room template** (oda şablonu), bir oyun sahibinin yazdığı Luau betikleridir (Luau, sunucunun çalıştırdığı betik dilidir). **Kumi**, bu betikleri düğümler (node) olarak çizmenin görsel yoludur. **Tsunagi** io_uring tabanlı ağ motorudur, **Kura** dosya/nesne deposudur. **World** (dünya), odaların kullandığı kayıtlı bir fizik sahnesidir (duvarlar, zeminler, kutular). **Paddle**, planları satan ödeme şirketidir. **Panel**, sitenin giriş yapılmış kontrol panelidir; **yönetici tarafı** (admin side), site sahibinin siteyi düzenlediği gizli bir sayfadır.
 
@@ -19,7 +19,9 @@ browser -> custom server.mjs (adds header x-ansekai-client = visitor address)
               publicOffers(client) [listing.ts]         -> GET backend /api/billing/offers
               landingContent(language, site.content) [landing.ts]
                     = merge(default text of that language, text the admin changed)
-              monthlyPrice(plan, offers) [listing.ts]   -> price on pricing cards
+              plansOnShow(site, offers) [listing.ts]    -> the plans a visitor can have
+              cardsOf(pricing, plans, language) [plan-cards.ts] -> the pricing cards, with perksOf [plans.ts]
+              monthlyPrice(plan, offers) [listing.ts]   -> price for search engines and llms.txt
               heroScenes(site.hero, language) [hero.ts] -> the scenes behind the headline
               page uses crew / panelGames / panelChart / codeSamples [site-data.ts]
 ```
@@ -69,7 +71,7 @@ Tüm açılış metninin şekli. Bölümler, tipteki sırayla:
 - `demos`: Ansekai ile yapılmış oyunlar (`name`, `tags`, `text`, `uses`, `download`, `href`, `store`).
 - `jams`: başlık, metin ve game jam şeritlerinin kelimeleri (`{date}` ile `until`, `game`, `{count}` ile `rooms`, `roomTicks`, `loops` ve `loopTicks`, `more`). Jam'lerin kendisi admin'in Game Jams sayfasından gelir, bölüm yalnızca biri açılış sayfası için seçiliyken görünür. Bkz. [ana sayfadaki şeritler](../frontend-jams/part-1.md#ana-sayfadaki-şeritler).
 - `stories`: müşteri alıntıları (`quote`, `name`, `role`, `studio`).
-- `pricing`: başlık, etiketler (`popular`, `monthly`, `yearly`, `perMonth`, `perYear`), `{time}`, `{price}`, `{every}` içeren `trial` şablonu, birim kelimeleri (`day`, `days`, `week`, `weeks`, `month`, `months`) ve `plans` (her biri `name`, `price`, `note`, `action`, `perks` listesi içerir). Yorum, ödemeler açıkken fiyatların ve deneme sürelerinin Paddle'dan geldiğini söyler; kelimeler yöneticinin kalır.
+- `pricing`: başlık, etiketler (`popular`, `monthly`, `yearly`, `perMonth`, `perYear`), `{time}`, `{price}`, `{every}` içeren `trial` şablonu, birim kelimeleri (`day`, `days`, `week`, `weeks`, `month`, `months`) `free` ve `choose` düğmeleri (`{plan}` ile) ve `plans`: `PlanWords`, yalnızca adminin bir planın sözleri yerine yazdıkları (`name`, `note`, `action`, `perks`), planın adıyla bulunur. Kartların kendisi sunucunun planlarından gelir, bkz. `plan-cards.ts`; fiyatlar ve denemeler ödemeler açıkken Paddle'dan gelir.
 - `faq`: başlık ve `{ question, answer }` öğelerinden oluşan `items`.
 - `closing`: başlık ve düğme.
 - `footer`: `note` ve `credit` (sanat katkı bilgileri).
@@ -84,12 +86,12 @@ Tüm açılış metninin şekli. Bölümler, tipteki sırayla:
 Varsayılan İngilizce `LandingContent`'in tamamı. Bilmeye değer gerçekler, hepsi dosyadaki değerlerden alınmıştır:
 - `stats.visible` `false`, `stories.visible` `false`, `marquee.games` `[]`, `demos` tek öğe içerir: Inkpop (Android, Godot, 2 ila 8 oyuncu, `ansekai.dev` üzerinde bir APK indirme bağlantısıyla).
 - `engines.items` Web (npm `@ansekai/web`), Godot (AssetLib), Unity (git URL'sinden Package Manager) öğelerini listeler, hepsi `status: "ready"`; ve Unreal, `status: "soon"` ile, install ve link boş.
-- Fiyat planları: Solo `$0`, Studio ayda `$49`, Live ayda `$299`. Avantaj (perks) listeleri limitleri yazar, örneğin Solo: 1 oyun, 1 GB bulut kaydı, 1 MB önbellek, saniyede 5 tick'lik 1 loop, 8 tick'te 5 oda, 1 bölgede oda, ayda 1 milyon plugin çalıştırma, $2 dahil kullanım, 50 MB'a kadar dosyalar, 1 adresten mail. Studio: 5 oyun, 50 GB, 32 MB önbellek, saniyede 20'lik 5 loop, 32 tick'te 100 oda, 3 bölge, 10 milyon çalıştırma, $20, 1 GB'a kadar dosyalar, oyun başına 5 adresten mail. Live: sınırsız oyun, 500 GB, 256 MB önbellek, saniyede 60'lık 20 loop, 128 tick'te 1000 oda, 10 bölge, 100 milyon çalıştırma, $75, 5 GB'a kadar dosyalar, oyun başına 100 adresten mail.
+- Fiyat planları: boş bir liste. Bu dosyada hiçbir plan, fiyat ya da limit durmaz, onları sunucunun dediğinden `plans.ts` içindeki `perksOf` yazar.
 - Pazarlama sayıları (motor kadranları saniyede 1,84M HTTP isteği, saniyede 4M UDP paketi, 4,6 µs; dosyalar saniyede 23K yazma, 390 MB/s, 18.524 cevaplanan yazma; testler 150M+ ve 124K) bu dosyada yalnızca metindir. Buradaki hiçbir şey bunları ölçmez. Nereden geldikleri (belirsiz: kodda dipnot metni dışında bir kaynak yok).
 - Fizik metni Jolt Physics 5.3 ve Box2D 3.1'i, bir dünyada 4096 gövdeye (body) kadar desteği söyler. Bunlar yalnızca metindir.
 
 #### `const turkish` (özel)
-Aynı yapı Türkçe olarak. Aynı bayraklar (stats ve stories gizli), aynı planlar ve fiyatlar, aynı demo. Bazı Türkçe sayı biçimleri bilerek farklıdır (`1,84M`, `4,6 µs`, `18.524`). `kumi.mistake` değerinin İngilizceye benzer biçimde kalması ("Value bir değer bekliyor") kodda yazıldığı gibidir.
+Aynı yapı Türkçe olarak. Aynı bayraklar (stats ve stories gizli), aynı demo. Bazı Türkçe sayı biçimleri bilerek farklıdır (`1,84M`, `4,6 µs`, `18.524`). `kumi.mistake` değerinin İngilizceye benzer biçimde kalması ("Value bir değer bekliyor") kodda yazıldığı gibidir.
 
 #### `export const defaultContent: Record<Language, LandingContent>`
 `{ en: english, tr: turkish }`. Burada `landingContent` tarafından ve `admin-panel.tsx` tarafından kullanılır (yönetici editörü varsayılanları gösterir ve neyin değiştiğini hesaplar).
@@ -139,7 +141,7 @@ Belgeden URL yoluna eşleme: `/terms`, `/privacy`, `/refunds`. Ana sayfa, yönet
 
 #### `const english` ve `const turkish` (özel)
 Her dil için `Record<LegalDocument, Text>`. Kısaca ne söylediklerini (metinden okunmuştur, hukuki görüş değildir):
-- Kullanım şartları: on bölüm (biz kimiz, hizmet, hesabınız, planlar ve ödeme, iadeler, kabul edilebilir kullanım, oyunlarınız ve oyuncu verisi, sorumluluk, sona erdirme, değişiklikler ve hukuk). Şunları anar: odalar bellekte yaşar ve en fazla 24 saat; Paddle.com Merchant of Record'dur; aylık dahil kullanım Solo $2, Studio $20, Live $75; aşım yalnızca kullanıcının koyduğu limitlere kadardır, bir doların üzerine çıkınca haftalık tahsil edilir; bizim bir adresimizden giden mailler de kullanımdır ve yalnızca onları bekleyen oyunculara gidebilir; plan değiştirmek iptal edip yenisini satın almak demektir.
+- Kullanım şartları: on bölüm (biz kimiz, hizmet, hesabınız, planlar ve ödeme, iadeler, kabul edilebilir kullanım, oyunlarınız ve oyuncu verisi, sorumluluk, sona erdirme, değişiklikler ve hukuk). Şunları anar: odalar bellekte yaşar ve en fazla 24 saat; Paddle.com Merchant of Record'dur; bir planın ayda içerdiği kullanım planın yanında gösterilir, burada hiçbir plan ya da tutar anılmaz; aşım yalnızca kullanıcının koyduğu limitlere kadardır, bir doların üzerine çıkınca haftalık tahsil edilir; bizim bir adresimizden giden mailler de kullanımdır ve yalnızca onları bekleyen oyunculara gidebilir; plan değiştirmek iptal edip yenisini satın almak demektir.
 - Gizlilik: İngilizce'de dokuz bölüm. Türkçe'de on bölüm vardır ("toplama yöntemi" eklenir) ve başlığı ayrıca KVKK'yı (Türk veri kanunu) ve GDPR'ı anar. Hesap verisi, kapatıldıktan sonra 30 güne kadar saklanır; reklam veya takip çerezi yoktur. Veriyi alanlar arasında, oyunların bizim bir adresimizden gönderdiği mailler için Amazon Web Services de vardır.
 - İadeler: dört bölüm, ilk ödemede 14 gün içinde tam iade, yenilemeler ve aşım, yasanın gerektirdiği durumlar dışında iade edilmez.
 İki dil ayrı metinler olduğundan, birindeki bir değişiklik diğerine elle kopyalanmalıdır.
@@ -159,7 +161,7 @@ Sınır durumu: başka adlı bir yer tutucu yazıldığı gibi kalır.
 Küçük bir dosya, iki küçük iş, backend'i kullanır.
 
 #### `export type PublicOffers`
-Ya `{ enabled: false }` (ödemeler kapalı) ya da `{ enabled: true; intervals; offers }`. `intervals`, plan başına hangi faturalama aralıklarının var olduğunu söyler; `offers` fiyat tablosudur veya `null`'dır. `Interval` ve `Offers` tipleri `@/lib/billing` içinden gelir.
+Ya `{ enabled: false }` (ödemeler kapalı) ya da `{ enabled: true; intervals; offers }`. `intervals`, plan başına hangi faturalama aralıklarının var olduğunu söyler; `offers` fiyat tablosudur veya `null`'dır. `Intervals` ve `Offers` tipleri `@/lib/billing` içinden gelir.
 
 #### `export async function publicOffers(client)`
 `backendHeaders(client)` ve `cache: "no-store"` ile `{backendUrl}/api/billing/offers` adresine GET yapar. Başarılıysa JSON'u, OK olmayan bir cevapta veya herhangi bir hatada `null` döndürür (asla fırlatmaz). Ziyaretçi de birlikte gönderilir, çünkü herkese açık olmayan bir site yalnızca bu makineye cevap verir. Çağıranlar: `app/page.tsx` ve `app/llms.txt/route.ts`.
@@ -168,7 +170,10 @@ Ya `{ enabled: false }` (ödemeler kapalı) ya da `{ enabled: true; intervals; o
 Yalnızca `site.public && site.landing && landingContent(site.language, site.content).seo.visible` olduğunda true. Sade bir dille: arama motorları ve yapay zekâ modelleri siteyi ancak herkese açıksa, açılış sayfası varsa ve yönetici listelenmeye izin verdiyse görür. Çağıranlar: `app/page.tsx`, `app/robots.ts`, `app/llms.txt/route.ts`, `app/sitemap.xml/route.ts`, `app/sitemaps/[name]/route.ts`.
 
 #### `export function monthlyPrice(plan, offers)`
-Bir plan için dolar cinsinden aylık `{ amount, currency }` döndürür. Ödemeler açıksa ve o plan için aylık bir teklif varsa, teklifin para birimiyle `cents / 100` olur. Aksi halde `site-data.ts` içindeki `plans`'ten fiyat string'ini okur, rakam veya nokta olmayan her karakteri siler ve sayıya çevirir (`"$49"` 49 verir); başarısız olursa 0, para birimi `"USD"`. Not: yedek yol, yöneticinin açılış metninde düzenlediği fiyatları değil, `site-data.ts` fiyatlarını okur (kodda böyledir).
+Bir plan için dolar cinsinden aylık `{ amount, currency }` döndürür. Ödemeler açıksa ve o plan için aylık bir teklif varsa, teklifin para birimiyle `cents / 100` olur. Aksi halde planın kendi fiyatı, para birimi `"USD"`.
+
+#### `export function plansOnShow(site, offers)`
+Bir ziyaretçinin alabileceği planlar, en ucuzu önce: `site.plans`; ödemeler açıkken Paddle kodu olmayan ücretli bir plan yoktur, hiçbir yere götürmezdi. Açılış sayfası, arama motorları için veriler ve `llms.txt` hep bunları gösterir.
 
 ### `frontend/src/lib/markdown.ts` — docs Markdown'ını güvenli HTML'e çevirir
 
@@ -280,7 +285,7 @@ Bu dosyanın diğer kullanıcıları: `game-menu.tsx`, `module-settings.tsx`, `c
 `PageContent` bir sayfanın ne söylediğidir: `answer`, `Block`'larıyla (metin, liste, adımlar, tablo ya da kod) `sections`, `questions`, `related` (listedeki yollar), `sources` ve başkalarına ait bilgi ve fiyatların okunduğu gün olan `checked`. `CodeLabel`, bir kod penceresinin alabileceği adlardır. Metinler, liste öğeleri, hücreler ve cevaplar tek satırlık Markdown'dır, kod olduğu gibi gösterilir.
 
 #### `content/<slug>.ts` ve `content.ts`
-Her sayfa için bir dosya ve yoldan içeriğe giden harita `pageContent`. Haritayı yalnızca `components/pages/article.tsx` içe alır. Ansekai'nin fiyatları ve limitleri bu metinlerde de geçer: planlarla birlikte değiştirin.
+Her sayfa için bir dosya ve yoldan içeriğe giden harita `pageContent`. Haritayı yalnızca `components/pages/article.tsx` içe alır. Ansekai'nin fiyatları ve limitleri bu metinlerde de sabit metin olarak geçer: onları elle, `pages/index.ts` içindeki `namedPlans` ile birlikte değiştirin. Admin tarafındaki Planlar sayfası, bir plan artık orada yazan fiyata satılmıyorsa bunu söyler.
 
 #### `worlds.ts`
 Her sayfanın kendine ait bir yeri vardır. Bir `World`'de geniş resminin adı (`scene`), ne gösterdiği (`alt`) ve ondan alınmış üç renk bulunur: gökyüzündeki başlık için `words`, `accent` (üstünde beyaz yazı durur, beyazın üstünde de yazı rengidir) ve `soft`. Üç alan isteğe bağlıdır:
@@ -330,6 +335,34 @@ Bir dinleyici ekler ve onu kaldıran bir işlev döndürür. Bir `useEffect` iç
 #### `export function speedOf(ping)`
 80 ms'nin altında `"fast"`, 180'in altında `"ok"`, aksi halde `"slow"`. Bir renk seçmek için kullanılır.
 
+### `frontend/src/lib/plan-cards.ts` — açılış sayfasının kartları
+
+Bir kartın adı ve fiyatı her zaman plandan gelir. Admin notu, düğmeyi ve özellikleri alan alan başka sözlerle yazabilir.
+
+#### `cardsOf(words, plans, language)`
+Bu planların kartları: `{ id, name, cents, featured, note, action, perks }`. Boş bir alan plandan yazılır, özellikler `perksOf` ile.
+
+#### `editableWords(stored, plans, language)`, `sameName(one, other)`
+Açılış sayfası editörünün üstünde çalıştığı şey: yalnızca adminin gerçekten yazdığı sözler, sonda da hiçbir planın adı olmayanlar. Sözler bir plana adıyla aittir, büyük küçük harf fark etmez.
+
+Eski sürümler bir kartın tek sözü değişince bütün kartı saklıyordu; bu yüzden bizim sözlerimiz veritabanında admin yazmış gibi durabilir. `oldNotes`, `oldPerks`, `isOldAction` ve `areOldPerks` (özel) onları tanır ve boş sayar, yoksa bir kart eski sayılarda kalırdı.
+
+### `frontend/src/lib/plans.ts` — planlar ve limitlerinden yazılan metinleri
+
+Planlar sunucudan gelir, yalnızca ücretsiz olanın sabit bir id'si vardır (`freePlan`, `"solo"`). Hiçbir metin sunucuda olmayan bir sayı söylemez. Yalnızca bir tip içe aktaran saf fonksiyonlardır, bu yüzden `plans.test.ts` onları tek başına node ile sınar.
+
+#### `type Plan`, `type PlanLimits`, `type OwnPlan`
+`Plan`: `id`, `name`, iki dilde `note`, aylık `cents`, `featured`, `sold`, `limits`. `PlanLimits` içinde `games` ve `mailAccounts` için null, limit yok demektir. `OwnPlan`, bir hesabın kendi planı hakkında duyduğudur; artık kimse satın alamasa da.
+
+#### `perksOf(plan, language, mails)`, `statsOf(plan)`
+Bir karttaki satırlar, her limit için bir tane, İngilizce ya da Türkçe; `mails`, oyunların bizim bir adresimizi alabildiği yerde günlük mailleri ekler. `statsOf` aynısını sayılarla, ödeme sayfası için altı satırda verir.
+
+#### `byPrice(plans)`, `planName(plans, id)`, `ownPlan(user, sold)`, `columnsFor(count)`
+En ucuzu önce; bir planın adı, hiçbir planda yoksa id'si; bir hesabın planı limitleriyle, henüz `planInfo` ya da içindeki limitleri göndermeyen bir sunucudan da, o zaman sitenin listesinden gelirler; ve bir sırada kaç kartın durduğu, böylece iki ile sekiz arası plan yalnız bir kart bırakmaz.
+
+#### `numberText`, `sizeText`, `dollarsText`, `runsText`
+Sayılar, boyutlar (bir gigabayt bin megabayttır), dolarlar ve plugin çalıştırmaları, insanların okuduğu gibi, iki dilde.
+
 ### `frontend/src/lib/return-to.ts` — bir oturum açmanın devam ettiği yer
 
 Oturum açtıktan sonra site, kişiyi bir programın onay sayfasına (OAuth, bkz. `/connect`), bir game jam'in sayfasına ya da paneldeki game jam'lere yönlendirebilir. Yalnızca bunlara izin verilir, aksi halde bir bağlantı insanları herhangi bir sayfaya gönderebilirdi.
@@ -349,7 +382,7 @@ Tutulana bakar ve yerinde bırakır: Google'da başarısız olan bir giriş, adr
 #### `export function takeReturn()`
 Anahtarı `sessionStorage`'dan okur, `safeReturn` ile doğrular, anahtarı siler, değeri veya `null` döndürür. "Bir kez alınır". try/catch içine alınmıştır (depolama engellenmiş olabilir) ve hatada `null` döndürür. Yorum, oturum açma Google üzerinden gidip geri gelirken değerin sekmede tutulduğunu söyler. Çağıranlar: `auth-form.tsx`, `components/motion/return-after-sign-in.tsx`.
 
-### `frontend/src/lib/site-data.ts` — resimler, grafik sayıları, plan tablosu, kod örnekleri
+### `frontend/src/lib/site-data.ts` — resimler, grafik sayıları, kod örnekleri
 
 Açılış sayfasının kodda tuttuğu şeyler (yönetici tarafından düzenlenemez). Kelimeler `landing.ts` içindedir.
 
@@ -368,16 +401,6 @@ Panel resmi için oyuncu sayıları olan dört sahte oyun (Ashen Pact, Neon Drif
 #### `export const panelChart`
 Panel resmindeki küçük grafik için 24 sayı (38'den 100'e çıkıp 66'ya inen).
 
-#### `export type PlanId`
-`"solo" | "studio" | "live"`.
-
-#### `export const plans`
-`{ id, name, action, featured?, price, note, perks[], mailsADay }` listesi. Studio'da `featured: true` vardır. Fiyatlar `$0`, `$49`, `$299`. Buradaki avantajlar `landing.ts` içindekilerden daha kısadır (oda veya bölge anmazlar) ve "Every module, any region" ile biter. `mailsADay`, bizim bir adresimizden günde giden maillerdir (0, 1.000 ve 10.000). Ayrı bir avantaj değildir, çünkü admin bu adresleri kapalı tutuyor olabilir: açıksa satırı `PlanPicker` ekler, admin'in Mail sayfası da ondan küçük bir sayı almaz. `monthlyPrice` tarafından fiyat yedeği olarak kullanılır.
-Tuzak: plan sayıları üç yerde (bu liste, `planStats` ve `landing.ts` içindeki fiyat avantajları) ve backend'de bulunur; bunları elle uyumlu tutun.
-
-#### `export const planStats`
-Plan başına altı `{ label, value }` satırı (Games, Cloud saves, Cache in memory, Loops, Plugin runs a month, Use included a month). Ödeme sayfası bunları, seviye atlama sonrası istatistikler gibi, önce ve sonra olarak gösterir. Live için "No limit" oyun gösterir. Çağıran: `checkout-form.tsx`.
-
 #### `export const codeSamples`
 İki sekme, `TypeScript` ve `Luau`, her biri `label` ve `code` ile. TypeScript olanı `createClient`, `auth.login`, `rooms.match("duel")`, `rooms.join`, `room.on("state")`, `room.input` kullanır. Luau olanı `ansekai.on("join")`, `ansekai.room.state.set/get`, `ansekai.on("message")`, `ansekai.history.raycast` (gecikme telafili), `ansekai.room.broadcast` kullanır. `components/site/code-tabs.tsx` tarafından gösterilir. Bunlar gösterim string'leridir; burada derlenmez veya test edilmez, bu yüzden gerçek SDK'dan ayrışabilirler (belirsiz: hiçbir test bunları bağlamaz).
 
@@ -386,7 +409,7 @@ Plan başına altı `{ label, value }` satırı (Games, Cloud saves, Cache in me
 Sayfaların yardımcılarından ayrı tutulmuştur: proxy (`proxy.ts`) bunu herhangi bir sayfadan önce çalıştırır ve onların başlıklarını okuyamaz. `server-only` import'u yoktur, bu yüzden Next'in sunucu tarafında her yerde çalışabilir.
 
 #### `export type Site`
-`/api/site` döndürdüğü şey: `setup` (ilk çalıştırma sihirbazı gerekir), `local` (istek, sunucunun çalıştığı makineden geldi), isteğe bağlı `setupToken` (kurulum `install.sh`'ın yazdığı kodu sorar), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (saklanan açılış değişiklikleri), isteğe bağlı `hero` (`hero.ts` içindeki `SavedHero`: başlığın arkasındaki sahnelerin sırası ve gösterilenleri), `role` (`"main"` veya `"node"`; bir node'un sitesi yoktur, her sayfa eksiktir) ve isteğe bağlı `unlimited` (tüm limitler kalkmış, satın alınacak plan yok), `preRegistration` (bir kayıt, yöneticinin içeri aldığı bir istek bırakır), `planRequests` (hesaplar yöneticiden bir formla plan isteyebilir), `readyMail` (oyunlar oyuncularına bizim bir adresimizden yazabilir), `docsUrl` (boş olursa docs bağlantısını gizler), `legal` (satıcı bilgileri).
+`/api/site` döndürdüğü şey: `setup` (ilk çalıştırma sihirbazı gerekir), `local` (istek, sunucunun çalıştığı makineden geldi), isteğe bağlı `setupToken` (kurulum `install.sh`'ın yazdığı kodu sorar), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (saklanan açılış değişiklikleri), isteğe bağlı `hero` (`hero.ts` içindeki `SavedHero`: başlığın arkasındaki sahnelerin sırası ve gösterilenleri), `role` (`"main"` veya `"node"`; bir node'un sitesi yoktur, her sayfa eksiktir) ve isteğe bağlı `unlimited` (tüm limitler kalkmış, satın alınacak plan yok), `preRegistration` (bir kayıt, yöneticinin içeri aldığı bir istek bırakır), `planRequests` (hesaplar yöneticiden bir formla plan isteyebilir), `readyMail` (oyunlar oyuncularına bizim bir adresimizden yazabilir), `docsUrl` (boş olursa docs bağlantısını gizler), `legal` (satıcı bilgileri), `plans` (satılanlar; onlardan önceki bir sunucu hiçbir şey söylemez).
 
 #### `export const backendUrl`
 `process.env.ANSEKAI_BACKEND_URL` veya `http://127.0.0.1:4000`.
@@ -401,10 +424,10 @@ Sayfaların yardımcılarından ayrı tutulmuştur: proxy (`proxy.ts`) bunu herh
 `/api/site` adresine GET, önbelleksiz. OK değilse veya hata olursa: `fallbackSite`. Aksi halde `fallbackSite` ile JSON'u birleştirir (eksik alanlar kapalı kalsın diye) ve `language` değerini `isLanguage` ile denetler, değilse `"en"`. Kapalı bir site yabancıya yalnızca kapalı olduğunu söyler. Çağıranlar: `site.ts`, `proxy.ts`, `share-image/route.tsx`.
 
 #### `export async function adminState(path, cookie, client)`
-İstek `cookie`'si, `x-ansekai-admin: path` başlığı (gizli yönetici yolu) ve `backendHeaders` ile `/api/admin/state` adresine GET. `AdminState` döndürür veya herhangi bir başarısızlıkta `null`. "Yönetici tarafı yalnızca yolunu bilen yöneticiye cevap verir, diğer her şey eksik bir sayfadır." Çağıranlar: `proxy.ts` ve yönetici sayfaları (`[admin]/page.tsx`, observe, docs, incidents, setup...).
+İstek `cookie`'si, `x-ansekai-admin: path` başlığı (gizli yönetici yolu) ve `backendHeaders` ile `/api/admin/state` adresine GET. `AdminState`, `LockedState` ya da herhangi bir başarısızlıkta `null` döndürür. "Yönetici tarafı yalnızca yolunu bilen yöneticiye cevap verir, diğer her şey eksik bir sayfadır." Çağıranlar: `proxy.ts` ve her yönetici sayfasının çizdiği sunucu bileşeni `[admin]/admin-page.tsx`.
 
-#### `export type AdminState`
-`Site` artı `adminPath`, `region`, `nodeName`, `nameLocked`, isteğe bağlı `heartbeatUrl`.
+#### `export type AdminState`, `export type LockedState`
+`AdminState`: `Site` artı `adminPath`, `region`, `nodeName`, `nameLocked`, isteğe bağlı `heartbeatUrl`, `secondStep` (false: admin önce ikinci adımı kurar) ve `gate` (bu sunucu kodları soruyor mu). `plans` alanında yaşayan her plan vardır, artık kimsenin satın alamadıkları da. `LockedState`, admin tarafını henüz açmamış bir oturumun duyduğu her şeydir: `locked: true`, `needs` (`password`, `second` ve `mail`'den hangilerinin eksik olduğu), yalnızca ilk harfi görünen `email`, `language` ve `adminPath`.
 
 #### `export type NetworkMember`
 Gossip'in (sunucular arası mesaj alışverişi) bir üyeden duyduğu şey: `name`, `role`, `region`, `joinedAt`, `status` (`alive`/`suspect`/`dead`/`unknown`), `lastSeen` (milisaniye, 0 hiç demek), `software` (çalıştırdığı build), `protocol` (`[number, number]` veya null; okuduğu biçimler; software ve protocol, üye söyleyene kadar boştur), `peerPort`, `update` (`{ deadline, rooms }` veya null: yeni bir sürüme geçen üye yeni oda almaz, mevcut odalar ms cinsinden son tarihe kadar biter), `signs` (ana sunucunun sertifikasının içine imzaladığı, kendine ait bir anahtarla imzalar; öncesinden bir üyede yalnızca gossip anahtarı vardır).
@@ -535,7 +558,7 @@ Panel editörünün kaydettiği şekilde ilkellerden (primitive) oluşan bir dos
 | `sitemapParts` | `pages`, `jams`, `legal` | Site haritası dizininin parçaları |
 | Site haritası önbelleği | `public, max-age=60` | Bir dakika |
 | `legalPaths` | `/terms`, `/privacy`, `/refunds` | Yasal sayfa URL'leri |
-| Plan fiyatları | `$0`, `$49`, `$299` | `plans` içinde ve iki dilin fiyat metninde |
+| Arama motorları için sayfalarda anılan planlar | Studio `$49`, Live `$299` | `pages/index.ts` içindeki `namedPlans`, sabit fiyatın durduğu tek yer |
 
 ## Isıran şeyler
 
@@ -546,8 +569,8 @@ Panel editörünün kaydettiği şekilde ilkellerden (primitive) oluşan bir dos
 - Diziler (`steps`, `items`, `plans`, `perks`, `engines.items`...) saklanmış bir dizi tarafından bütün olarak değiştirilir. Bir varsayılan listeye öğe eklerseniz, o listeyi düzenlemiş bir site onu görmez.
 - Bir öğe farklıysa `changedFrom` bütün diziyi kaydeder. Bir varsayılan diziyi iyileştirdikten sonra, ona dokunmuş siteler eskisini korur.
 - İngilizce ve Türkçe, `landing.ts` ve `legal.ts` içinde iki ayrı kopyadır. Anlamca eşit ve yapıca aynı tutun.
-- Plan sayıları birkaç yerde yaşar: `landing.ts` avantajları (iki dil), `site-data.ts` `plans` ve `planStats`, yasal metin ($2, $20, $75) ve backend. Birbirlerini güncellemezler.
-- `monthlyPrice` yedeği, yöneticinin düzenlediği açılış fiyatlarını değil, `site-data.ts` `plans`'i okur.
+- Planlar, fiyatlar ve limitler sunucudan gelir. Yalnızca `pages/content/` içindeki metinler bazılarını sabit metin olarak anar, onları hiçbir şey güncellemez.
+- Planlardan önceki bir sunucu `site.plans` ve `planInfo` göndermez: o zaman listeler boştur, hiçbir sayfa buna takılmamalıdır.
 - Yasal metni `legalVersion`'ı (ve backend'in kopyasını) değiştirmeden değiştirmek, kabullerin yanlış sürümü kaydetmesi demektir.
 - `loadPaddle` ilk çağrıyı önbelleğe alır. Başka bir token veya ortamla yapılan ikinci çağrı, ilkinin Paddle nesnesini alır.
 - `markdown.ts` katı kalmalıdır: ham HTML kaçışlı, `safeSrc` ve `safeHref` izin listeleri (allow-list). Bunları gevşetmek docs'ta betik enjeksiyonuna (script injection) yol açar.

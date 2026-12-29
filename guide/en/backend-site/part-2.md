@@ -244,11 +244,7 @@ Same small helpers as in other files. `trimmed` here uses `std::isspace` on both
 
 #### `askable(plan, current)`
 
-True when the plan can be asked for: it is a buyable plan (`auth::choosable_plan`), is not `solo`, the account is not on the unlimited plan, the plan exists, and it costs more dollars than the current plan (or the current plan is unknown). Stops useless requests or asking for a cheaper plan.
-
-#### `plan_name(id)`
-
-Capitalises the first letter (`studio` to `Studio`) for mails.
+True when the plan can be asked for: it is sold (`auth::sellable_plan`) and costs something, the account is not on the unlimited plan and neither is everyone, and the plan stands above the current one (`auth::plan_rank`; an unknown one is below every plan). Stops useless requests or asking for a cheaper plan. The admin may give any living plan that costs something in its place, sold or not.
 
 #### `request_json(row, at = 0)`
 
@@ -341,7 +337,7 @@ This is the core file. It keeps the copy of the settings, decides which requests
 - `kAdminPathBytes = 8`: random bytes for the admin path (16 hex letters).
 - `kMaxDocsUrl = 300`: biggest docs or heartbeat address.
 - `kSiteWait = 10`, `kAuthWait = 120`: seconds a flooding address waits (sign-in paths wait longer).
-- `kAuthPaths`: 9 path prefixes with their own stricter limit (login, register, forgot, reset, account email, setup, admin second factor, admin alerts test, `/oauth/`).
+- `kAuthPaths`: 11 path prefixes with their own stricter limit (login, register, forgot, reset, account email, setup, admin second factor, admin unlock, admin confirm, admin alerts test, `/oauth/`).
 - `kGamePaths`: 10 prefixes that belong to games (`/api/players/`, `/api/link/`, `/api/data/`, `/api/realtime/`, `/api/plugins/call`, `/api/storage/`, `/api/socket`, `/api/rooms/`, `/api/cache/`, `/api/content`). They stay open on a private site and on nodes, and follow the limits the game developer set instead of the site flood limit.
 
 #### `mutex` and `current`
@@ -358,7 +354,7 @@ True for `127.*`, `::1`, `::ffff:127.*`.
 
 #### `settings_json(settings, local)`
 
-The public JSON of the settings: `setup`, `local`, `language`, `public`, `landing`, `signIn`, `signUp`, `role`, `unlimited`, `preRegistration`, `planRequests`, `docsUrl`, `legal` (parsed JSON), `content` (parsed JSON), `hero` (`hero::shown()`, the order and the scenes behind the headline that are shown). Secrets are never in it.
+The public JSON of the settings: `setup`, `local`, `language`, `public`, `landing`, `signIn`, `signUp`, `role`, `unlimited`, `preRegistration`, `planRequests`, `docsUrl`, `legal` (parsed JSON), `content` (parsed JSON), `hero` (`hero::shown()`, the order and the scenes behind the headline that are shown), `plans` (`auth::plans_json` of the plans that are sold, by price). Secrets are never in it.
 
 #### `regions(request)`
 
@@ -374,9 +370,11 @@ The public JSON of the settings: `setup`, `local`, `language`, `public`, `landin
 
 #### `admin_state(request)`
 
-`GET /api/admin/state`. Admin only. `settings_json` plus `adminPath`, `region`, `nodeName`, `heartbeatUrl`, and `nameLocked` (true if any other member than this one exists, since members know this server by its name).
+`GET /api/admin/state`. Admin only. `settings_json` plus `plans` with every living plan, also those that aren't sold, `adminPath`, `region`, `nodeName`, `heartbeatUrl`, and `nameLocked` (true if any other member than this one exists, since members know this server by its name).
 
 Uses `admin_before_second_step`, not `admin_of`, and adds `secondStep` to the answer: false only when the rule is on and this admin has no TOTP. The panel then shows nothing but the setup of the second step.
+
+While the admin side of this session is closed, the answer is only `critical::locked_state`: `locked`, `needs`, the masked `email`, `language` and `adminPath`. Open, it has `locked: false` and `gate`, which says whether this server asks for the password and both codes at all. It is false with `ANSEKAI_ADMIN_SECOND_STEP=false`: the panel has nothing to lock then.
 
 #### `web_address(body, name, current)`
 
@@ -420,7 +418,11 @@ The secret columns (`network_secret`, `gossip_key`, `ticket_private`, `member_se
 
 Returns the signed-in admin user only if: setup is done, `admin_path` is not empty, the `X-Ansekai-Admin` header has the same length and the same bytes as `admin_path` (compared with `CRYPTO_memcmp`, constant time), and `auth::request_user` finds a user with `is_admin`. Otherwise nothing. Every admin route in this module and many others use it.
 
-Since the second step became required it first calls `admin_before_second_step`; when `second_step_required` is true and `auth::second_factor::required(database, admin->id)` says the admin has no TOTP, nothing comes back (so 404 everywhere).
+Since the second step became required it first calls `admin_before_second_step`; when `second_step_required` is true and `auth::second_factor::required(database, admin->id)` says the admin has no TOTP, nothing comes back (so 404 everywhere). Then `auth::admin_session` has to say that this session opened the admin side.
+
+#### `site::admin_before_unlock(request)`
+
+`admin_of` without the last check: the admin has everything, its session didn't open the admin side yet. Only the routes of `critical.cpp` that open and lock it use it.
 
 #### `site::admin_before_second_step(request)`
 
@@ -428,7 +430,7 @@ The checks of `admin_of` without the second step rule: setup done, the `X-Anseka
 
 #### `site::set_second_step_required(required)`
 
-Stores the flag `second_step_required` (an `std::atomic<bool>`, true at the start). `main.cpp` sets it from `config.admin_second_step`.
+Stores the flag `second_step_required` (an `std::atomic<bool>`, true at the start). `main.cpp` sets it from `config.admin_second_step`. `site::second_step_required()` reads it: off, the unlock and the codes of critical actions are off as well.
 
 #### `site::settings()`
 
@@ -456,6 +458,32 @@ The 404 is the same as for a route that does not exist, so a private server show
 #### `site::add_routes(router, config)`
 
 Stores the limits and the public origin, then registers `GET /api/site`, `GET /api/site/regions`, `POST /api/setup` (it and `GET /api/site` capture `config` by reference, so the config must outlive the router), `GET /api/admin/state`, `POST /api/admin/settings`, `/api/admin/legal`, `/api/admin/content`, and calls `hero::add_routes` (part 1).
+
+### `include/ansekai/site/critical.hpp` and `src/site/critical.cpp`: the gate of the admin side
+
+#### `kTable`
+Every POST route below `/api/admin/` with its `Kind`: `Plain` (the open admin side is enough), `Critical`, or `Sometimes` with a function `asks(body, settings)`, like the settings of the site when they change who gets in. A critical one has a function for its words. The plans have theirs from `billing/plan_routes.cpp`, over `describe`.
+
+#### `describe(path, words)`
+A module that knows its things better gives the words of one of its paths, in its `add_routes`. The function gets the database, the body and whether the site speaks Turkish. It gives a list of lines, the first one names the action, or the error the action would answer (`std::unexpected(error_response(404, "plan_not_found"))`).
+
+#### `in_quotes(text)`
+A text of the request inside the words: one line, 200 letters, in quotes, without quotes and unseen signs of its own.
+
+#### `check_routes(router)`
+`main.cpp` calls it once every route is there. It throws, and the server doesn't start, for a route of the admin side that changes something and isn't in the table, one that runs on the network thread, a critical one that streams its body or has no words, and a line of the table without a route.
+
+#### `guard(request)`
+The router asks it before every blocking and streaming handler. It lets go what isn't a POST of the admin side, what is plain, and everything while the second step isn't required. For the rest: 404 without an open admin side, 400 for a body that is no object, 409 `admin_email_required`. Without `X-Ansekai-Confirm` it answers 403 `confirm_required` with the words, or the error of the action. With it, `take_ticket` decides. `/api/admin/settings` and `/api/admin/setup` write every switch of the site at once, so for these two the words are made once more: when they aren't those of the mail, because somebody else moved a switch meanwhile, the answer is 409 `confirm_changed` and nothing is turned back. After the handler every admin gets `admin_done` when the answer is below 300, and the log has a line in any case.
+
+#### `open_ticket(...)`, `take_ticket(...)`, `spent(...)`
+A row of `admin_confirms` and its mail; and the way back. `open_ticket` counts the mails of the admin under a lock of its own (`line_up`): five in ten minutes. `take_ticket` takes a try in one statement before it compares anything, then looks at the account, the session and the epoch (410 `code_expired`), the digest (409 `confirm_changed`), the code (401 `wrong_code`), and marks the row as used, which only one of two requests can do. A ticket that opens nothing any more goes to `spent`: an answer can get lost after the action ran, so the same request of the same account and session hears 409 `confirm_done` as long as the ticket would have lived, everything else 410 `code_expired`.
+
+#### `unlock`, `unlock_code`, `lock`, `confirm`
+The four routes. `unlock` asks `second_factor::ask` unless the sign in gave both a moment ago, then mails a code; an admin without an email is in at once. `confirm` makes the words and looks for room for a mail first, so nothing that can't work uses a code of the app up.
+
+#### `renew_code(database)`
+For `ansekai --admin-code`: a new code for the newest open ticket, with its words, the account and the time.
 
 ### `src/site/status.cpp` — the status page and the minute check
 
@@ -581,6 +609,12 @@ Registers `GET /api/admin/users`, and POST `hold`, `gift`, `cancel-plan`.
 | `kMaxReason` | 300 | Hold reason length |
 | `billing::kMaxGiftMonths` | 120 | Longest gift |
 | `kAdminHeader` | `X-Ansekai-Admin` | Carries the hidden admin path |
+| `kConfirmHeader` | `X-Ansekai-Confirm` | `<ticket>.<code>` of a critical action |
+| `auth::kAdminHours` | 8 | How long one session keeps the admin side open |
+| `kLifeMinutes` (`critical.cpp`) | 10 | Life of a ticket and its code |
+| `kTries`, `kMails` (`critical.cpp`) | 5, 5 | Wrong codes a ticket takes, mails an admin gets in ten minutes |
+| `kMostLetters` (`critical.cpp`) | 200 | Of a text of the request in the words |
+| `kMaxFails`, `kFailWindowMinutes` (`second_factor.cpp`) | 10, 15 | Wrong passwords and codes on the admin side, then it waits |
 
 ## Things that bite
 
@@ -599,10 +633,12 @@ Registers `GET /api/admin/users`, and POST `hold`, `gift`, `cancel-plan`.
 - `down_for` in `run_status` lives only in memory; after a restart a region that was down starts counting from 1 again (the open incident row is reused because of the `NOT EXISTS` guard).
 - Helpers such as `text_field` and `trimmed` are copied in several files (anonymous namespaces) and not shared; a fix in one does not reach the others. Also `operations.cpp`'s `trimmed` differs from `plan_requests.cpp`'s.
 - An admin without a second step gets 404 from every admin route except `admin_state` and the second-factor routes. A test or a local server that signs in as admin with a password alone needs `ANSEKAI_ADMIN_SECOND_STEP=false`.
+- The same for a session that didn't open the admin side: only `admin_state`, `unlock`, `unlock/code` and `lock` answer it. A new route that has to work before uses `admin_before_unlock`, and tells nothing about the server.
+- The digest is over the body as `nlohmann` writes it again. A handler that reads something else of the request, like a header, has to know that no code stands for it.
 
 ## How to change it
 
-1. **Add a new admin route** (for example in users): write a handler in the anonymous namespace of the right file; begin with `admin_of(request)` and return `error_response(404, "not_found")` if missing; parse JSON with `core::parse_json(request.body)` and check `auth::is_json(request)`; register it in the `add_*_routes` function at the bottom with `RouteMode::Blocking`. Return JSON with `.dump()` in `Response{.body = ...}`.
+1. **Add a new admin route** (for example in users): write a handler in the anonymous namespace of the right file; begin with `admin_of(request)` and return `error_response(404, "not_found")` if missing; parse JSON with `core::parse_json(request.body)` and check `auth::is_json(request)`; register it in the `add_*_routes` function at the bottom with `RouteMode::Blocking`. A POST route also needs its line in `kTable` of `critical.cpp`, with words when it is critical, else the server doesn't start. Return JSON with `.dump()` in `Response{.body = ...}`.
 2. **Add a new store kind to Operations**: add the kind in `version_api` (return the API address, or a marker like `"unity"` if there is none), read its answer in `store_version`, give it a name in `store_name`, and add it to the allowed kinds in `save_listing`. If the database has a CHECK on `kind`, add a new migration (never edit an old one).
 3. **Add a new site setting**: add a migration for the `site_settings` column, add the field to `struct Settings` in `include/ansekai/site/site.hpp`, add it at the end of the SELECT in `site::load` and read it from the row (keep the column order), include it in `settings_json` if the frontend needs it, and read it in `admin_settings` (use "left out keeps current" like `docsUrl`). Add a CHANGELOG line under Unreleased.
 4. **Open a game-style route to clients on a private site or on nodes**: add its path prefix to `kGamePaths` in `site.cpp` (and increase the array size in the type).

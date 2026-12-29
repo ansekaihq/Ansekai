@@ -14,7 +14,7 @@ Detailed per-symbol docs: [guide/en/frontend-app-small](../../../guide/en/fronte
    sitemap.xml/route.ts, sitemaps/[name]/route.ts -> getSite, siteOrigin, listed, fetchShownJams, sitemapParts, xml, escape
 ```
 
-Each folder is thin. Text, pictures and colors of the engine pages, comparisons and guides are in `lib/pages`, their look is in `components/pages`; text of legal pages in `lib/legal`, consent texts in `lib/i18n`, landing text in `lib/landing`, plans in `lib/site-data`.
+Each folder is thin. Text, pictures and colors of the engine pages, comparisons and guides are in `lib/pages`, their look is in `components/pages`; text of legal pages in `lib/legal`, consent texts in `lib/i18n`, landing text in `lib/landing`. The plans come from the server with `/api/site`.
 
 ## Main data flows
 
@@ -32,7 +32,7 @@ Machine-readable:
 ```
 crawler -> /sitemap.xml -> index of /sitemaps/pages.xml, /sitemaps/jams.xml (while the landing names a game jam), /sitemaps/legal.xml
         -> /sitemaps/<name>.xml -> urlset (pages: "/" + share-image, and the pages of lib/pages with lastmod and their pictures, on ansekai.dev only; jams: the page of each jam the landing names, without its code, with its picture; legal: 2 languages per path with hreflang)
-model   -> /llms.txt -> site + plans (price from Paddle offers if payments on, else static) + legal links + the pages of lib/pages
+model   -> /llms.txt -> site + its plans (price from Paddle offers if payments on, else of the plan) + legal links + the pages of lib/pages
 chat app-> /share-image -> PNG 1200x630
 ```
 `llms.txt`, `sitemap.xml` and `sitemaps/*` answer only when `listed(site)`; otherwise 404 (index: empty). `share-image` does not check `listed`.
@@ -50,7 +50,7 @@ None in this module. It runs in the Next.js server (async) and in the browser. T
 
 ## How it fails and recovers
 
-- `publicOffers` returns null on any failure; prices fall back to the static `plans` price.
+- `publicOffers` returns null on any failure; prices fall back to those of the plans.
 - `getOAuthRequest` returns null without cookie, with a malformed id, or on a non-ok answer; the page shows "expired".
 - The form shows `words.failed` on any bad answer or network error and re-enables the controls.
 - After a good approve/deny the form stays `pending` on purpose until the browser leaves.
@@ -81,6 +81,6 @@ No test file in `Ansekai/frontend` covers these routes (searched for tests menti
 2. New legal document: add to `legalPaths` and the text tables in `lib/legal.ts`; copy `terms/page.tsx` into a new folder; add the folder name to `pages` in `src/proxy.ts`; add its name to `legalNames` in `llms.txt/route.ts`.
 3. New sitemap part: add to `sitemapParts` in `lib/sitemaps.ts` and add a branch in `sitemaps/[name]/route.ts` (otherwise it falls into the legal branch).
 4. Change the share picture: edit the JSX in `GET` of `share-image/route.tsx`; words come from `lib/landing`.
-5. Change the model text: edit `GET` in `llms.txt/route.ts`; plans come from `lib/site-data`.
+5. Change the model text: edit `GET` in `llms.txt/route.ts`; the plans are the cards of the landing.
 6. New engine page, comparison or guide: nothing here, see [lib](../lib/ARCHITECTURE.md). The folders make every page of their group from the list. A new group needs its name in `pageGroups`, a folder like these three and its name in the two cache rules of `next.config.ts`.
 7. Any new route folder: add its first path part to the `pages` set in `src/proxy.ts`.

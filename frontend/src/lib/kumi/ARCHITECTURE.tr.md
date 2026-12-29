@@ -91,7 +91,7 @@ Tarayıcıda (ve testlerde `node --test` ile) çalışan düz TypeScript. Thread
 
 ## Nasıl test edilir
 
-`node --test src/lib/kumi/*.test.ts` çalıştır (`Ansekai/frontend/package.json` içindeki `test` script'i).
+`node --test src/lib/kumi/*.test.ts` çalıştır (`npm test` onu panelin diğer testleriyle birlikte çalıştırır).
 
 - `compile.test.ts`: üretilen metin, satır haritası, problemler ve katalogdaki her node'u desteklediği her kind'da derleyen bir test.
 - `import.test.ts`: elle yazılmış Luau'dan grafa, hata satırları, gidiş-dönüşler (derle, içe aktar, derle: aynı şekil) ve şablonunu, dilini ve parametrelerini koruyan bir e-posta.

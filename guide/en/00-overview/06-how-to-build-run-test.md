@@ -87,7 +87,7 @@ ANSEKAI_FRONTEND_SECRET=... npm run dev     # opens on http://localhost:3000
 
 `ANSEKAI_FRONTEND_SECRET` must be the **same long random text** in `backend/.env` and for the frontend (like `openssl rand -hex 32`). Without it nobody counts as "this machine", so the setup will not open. Do not run `next dev` directly: `npm run dev` goes through `server.mjs`, which adds the visitor's address and the secret.
 
-Two more settings of `backend/.env` matter on your own machine. `ANSEKAI_ADMIN_SECOND_STEP` is true by default: an admin must set up an authenticator app (TOTP) before the admin side opens. For a throwaway local server put `ANSEKAI_ADMIN_SECOND_STEP=false` in `backend/.env` (the e2e tests do the same). `ANSEKAI_SECRET_KEY_FILE` is the file with the key that locks the secrets in the database (`site_settings`, the node secrets the main keeps, the admin authenticator secrets); the default is `/etc/ansekai/secret.key`, which `deploy/install.sh` makes on a server. On your machine the server makes the file at the first start if the folder lets it. If it cannot, it logs `no secret key in ...` and keeps the secrets as plain text, so point the variable to a file of yours outside the repo. Back the key file up apart from the database backups (a backup that leaks with its key gives both); a database copied to another server needs the same key.
+Two more settings of `backend/.env` matter on your own machine. `ANSEKAI_ADMIN_SECOND_STEP` is true by default: an admin must set up an authenticator app (TOTP) before the admin side opens, and then opens it with the password, a code of the app and a code by mail. Without a mail server that code stands in the log of the server. For a throwaway local server put `ANSEKAI_ADMIN_SECOND_STEP=false` in `backend/.env` (the e2e tests do the same). `ANSEKAI_SECRET_KEY_FILE` is the file with the key that locks the secrets in the database (`site_settings`, the node secrets the main keeps, the admin authenticator secrets); the default is `/etc/ansekai/secret.key`, which `deploy/install.sh` makes on a server. On your machine the server makes the file at the first start if the folder lets it. If it cannot, it logs `no secret key in ...` and keeps the secrets as plain text, so point the variable to a file of yours outside the repo. Back the key file up apart from the database backups (a backup that leaks with its key gives both); a database copied to another server needs the same key.
 
 ### First start
 
@@ -99,7 +99,7 @@ Open `http://localhost:3000` on the machine itself. The setup asks for the langu
 ctest --test-dir backend/build --output-on-failure
 ```
 
-That runs seventeen unit programs (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test`, and `crashes_test` without a sanitizer) and `e2e` (`backend/tests/CMakeLists.txt`).
+That runs twenty-one unit programs (`http_test`, `auth_test`, `critical_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `prices_test`, `plans_test`, `plan_store_test`, which does nothing without a database, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test`, and `crashes_test` without a sanitizer) and `e2e` (`backend/tests/CMakeLists.txt`).
 
 The **e2e** test creates and drops a database named `ansekai_test`, starts the real `ansekai`, a fake Google, a fake mail server and other services that are only pretended, and plays real clients. You can run only part of it (`backend/tests/e2e/__main__.py`):
 
@@ -178,7 +178,7 @@ npm test             # node --test "test/*.test.mjs"
 | Docs | `cd Docs; cp .env.example .env; npm install; npm run dev` (port 3001, `PORT=8080 npm run dev` changes it) | `Docs/README.md` |
 | Inkpop | Open the folder in Godot 4.7 and run. `addons/ansekai` must hold the plugin library of your platform (copy it from the Ansekai-Godot release). Server code: `export ANSEKAI_DEPLOY_KEY=ansekai_dk_...; npx ansekai push --publish` | `Inkpop/README.md` |
 | Sasayaki | `python -m venv .venv && . .venv/bin/activate`, `pip install torch ...`, `pip install -r requirements.txt`, then `collect.py`, `tokenizer.py`, `prepare.py`, `train.py --tokens 1e9 --compile`, `evaluate.py`, `sample.py`, `export.py`. A short `--tokens 5e7` run tells the speed of your machine | `Sasayaki/README.md` |
-| Frontend tests | `cd frontend; npm test` (Kumi tests), `npm run lint` | `frontend/package.json` |
+| Frontend tests | `cd frontend; npm test` (Kumi, the texts of the plans, the admin side), `npm run lint` | `frontend/package.json` |
 
 ## 6. Put it on a real server
 
@@ -197,6 +197,8 @@ It copies the code over SSH and runs `install.sh`. It needs Debian 13 or Ubuntu 
 | The setup page does not open | `ANSEKAI_FRONTEND_SECRET` is empty or different in the two places, or you started `next dev` directly |
 | The setup refuses with "That setup code isn't the one of this server" | `ANSEKAI_SETUP_TOKEN` is set: `install.sh` printed the code, it is in `/etc/ansekai/ansekai.env` |
 | The admin side only says "Set up your second step first" | The admin has no authenticator app yet: set it up on that page, or for a local server set `ANSEKAI_ADMIN_SECOND_STEP=false` in `backend/.env` |
+| The admin side asks for a code by mail and none comes | Look for it in the log of the server, or run `./backend/build/ansekai --admin-code` after asking for one |
+| The server ends at the start with "isn't in the table of src/site/critical.cpp" | A new POST route below `/api/admin/` has no line in `kTable`: decide whether it is critical and add it |
 | `no secret key in ...` in the server log | The key file is missing and the folder does not allow making it: set `ANSEKAI_SECRET_KEY_FILE` to a file you own. Locked secrets of a database copied from another server stay empty until you use the key file of that server |
 | Everything answers 404 on a node | By design: a node has no pages, only the game API |
 | The e2e test fails at the start | PostgreSQL must trust the `postgres` user, and ScyllaDB must run on 9142 |

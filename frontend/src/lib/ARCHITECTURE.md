@@ -20,6 +20,7 @@ The module has no running parts of its own. It is a set of files that pages impo
  listing.ts       modules.ts             metrics.ts        world-file.ts
                   countries.ts           known-apps.ts     return-to.ts
                   site-data.ts           color.ts          markdown.ts
+                  plans.ts, plan-cards.ts                  app-code.ts (admin side)
                   starter-code.ts                          sitemaps.ts (server, XML)
                   hero.ts (scenes of the landing)
                   pages/ (engine pages, comparisons, guides)
@@ -29,15 +30,17 @@ Imports between files of the module:
 
 ```
 site.ts ---> site-fetch.ts ---> i18n.ts (isLanguage), legal.ts (type Legal), hero.ts (type SavedHero)
-auth.ts ---> site-fetch.ts (backendUrl, backendHeaders), billing.ts (type Billing), site-data.ts (type PlanId)
-listing.ts -> site-fetch.ts (backendUrl, backendHeaders), landing.ts (landingContent), site-data.ts (plans), billing.ts (types)
+auth.ts ---> site-fetch.ts (backendUrl, backendHeaders), billing.ts (type Billing), plans.ts (type OwnPlan)
+listing.ts -> site-fetch.ts (backendUrl, backendHeaders), landing.ts (landingContent), plans.ts (byPrice), billing.ts (types)
 landing.ts -> i18n.ts (type Language), site-data.ts (siteDescription)
 hero.ts ---> i18n.ts (type Language)
 site-data.ts -> i18n.ts (type Language)
+plans.ts --> i18n.ts (type Language)       pure functions, so node can test them
+plan-cards.ts -> landing.ts (types), plans.ts (perksOf)
 pages/index.ts -> i18n.ts (type Language)   read by proxy.ts, so it stays small
 pages/content.ts -> pages/content/*.ts      read by components/pages/article.tsx only
 pages/worlds.ts  -> nothing                 pictures and colors of each page, read by article.tsx and the sitemap
-billing.ts -> site-data.ts (plans price strings, type PlanId)
+billing.ts -> plans.ts (freePlan, type Plan)
 modules.ts -> auth.ts (module setting types)
 color.ts ---> nothing                       read by the color picker and the mail editor
 ```
@@ -72,7 +75,9 @@ getSite() [site.ts] -> fetchSite(client) [site-fetch.ts] -> GET /api/site
 publicOffers(client) [listing.ts] -> GET /api/billing/offers   (null on any failure)
 landingContent(language, site.content) [landing.ts] = merge(defaults, saved edits)
 heroScenes(site.hero, language) [hero.ts] -> heroStyle (rules) + heroPick (script) + the scenes for HeroScene
-monthlyPrice(plan, offers) -> offer price, else plans[] of site-data.ts
+plansOnShow(site, offers) [listing.ts] -> the plans of /api/site by price; while payments are on only those with a code
+cardsOf(content.pricing, plans, language) [plan-cards.ts] -> name and price of the plan, perksOf(plan, language) or the words of the admin
+monthlyPrice(plan, offers) -> offer price, else the price of the plan
 listed(site) -> public && landing && seo.visible  (robots, sitemap, llms.txt)
 ```
 
@@ -82,6 +87,8 @@ listed(site) -> public && landing && seo.visible  (robots, sitemap, llms.txt)
 admin panel form -> changedFrom(default, edited) -> only the differences are sent and saved by the backend
 page render      -> merge(default, saved)        -> full LandingContent
 ```
+
+The cards of the plans are found by name and field by field: `pricing.plans` keeps `{ name, note, action, perks }`, an empty field is written from the plan. Older versions kept whole cards, `plan-cards.ts` knows the words they shipped and takes them for empty.
 
 The scenes behind the headline go their own way. The admin side saves the list whole:
 
@@ -112,7 +119,8 @@ useRegions(): GET /api/site/regions  -> list (names first)
 | State | Where | Lifetime |
 |---|---|---|
 | Users, games, billing, landing edits, legal acceptances | Backend database (not here) | Permanent, owned by the backend |
-| Default texts, plans, option lists | Source code (`i18n.ts`, `landing.ts`, `legal.ts`, `site-data.ts`, `modules.ts`) | Until the next deploy |
+| The plans | Backend database, with `/api/site` (sold), `/api/admin/state` (all living) and `planInfo` of the user (its own, with its limits, also when nobody can buy it any more) | Until the admin changes them |
+| Default texts, option lists | Source code (`i18n.ts`, `landing.ts`, `legal.ts`, `site-data.ts`, `modules.ts`) | Until the next deploy |
 | `legalVersion` | Source code, also kept by the backend | Until legal text changes |
 | Paddle object and listeners | Module variables `loading`, `listeners` in `paddle.ts` (browser memory) | One page load |
 | Regions and pings | Module variables `regions`, `listed` in `use-regions.ts` (browser memory) | One page load; a failed list is cached as `[]` |
@@ -138,7 +146,8 @@ None. Server files run inside Next's request handling and keep no shared mutable
 | `getPlanRequest` fails | `{ open: false, request: null }`. |
 | `getGames`, `getGame` not OK | Throw (Next error page). `getGame` 404/401 gives `null`; 503 redirects to `/dashboard/games/<id>/down`. |
 | `getRegions`, `getOAuthRequest` | Non-OK gives an empty value or `null`; a network error throws. |
-| `publicOffers` fails | `null`; prices fall back to `plans` in `site-data.ts`. |
+| `publicOffers` fails | `null`; every sold plan shows with its own price. |
+| A server from before the plans | `site.plans` and `user.planInfo` are missing: no cards, no offers for search engines, `ownPlan` has the id for a name. No page breaks. |
 | Paddle script fails | `loadPaddle` rejects and resets `loading` so a retry works. If the script loads but `window.Paddle` is missing, `loading` is not reset. |
 | Nothing saved for the scenes, or only names this version doesn't have | The scenes of the site, at least the first one. |
 | A page without a world | `worldOf` throws, the build stops. |
@@ -175,11 +184,11 @@ What it checks:
 - `useRegions` makes up to 5 requests per region, in parallel across regions, once per page load.
 - `readWorld` copies binary parts with `slice`, which briefly doubles memory for big meshes.
 - `i18n.ts` and `landing.ts` are large.
-- `monthsInYear` is 10: a year is priced as ten months.
+- `monthsInYear` is 10: a year is priced as ten months, but only while Paddle has no price for it.
 
 ## How it is tested
 
-No test file covers the files of this module directly (unclear: none found for them). The only tests in `frontend/src/lib` are for the `kumi/` subfolder, run by `npm test` (`node --test src/lib/kumi/*.test.ts`): `kumi/compile.test.ts`, `kumi/import.test.ts`, `kumi/layout.test.ts`. They belong to the frontend-kumi module. Safety nets here are the type checker (the `Dictionary` type forces both languages to have the same keys) and the build.
+`plans.test.ts` checks the texts written from the limits of a plan, in both languages, `billing.test.ts` the interval a card shows, `app-code.test.ts` what is known of a used code of the app, and `admin-calls.test.ts` looks through the whole panel for requests to the admin routes past their helper. The other files have no test of their own. `npm test` runs them together with the tests of the `kumi/` subfolder (`kumi/compile.test.ts`, `kumi/import.test.ts`, `kumi/layout.test.ts`), which belong to the frontend-kumi module. Safety nets here are the type checker (the `Dictionary` type forces both languages to have the same keys) and the build.
 
 ## How to add / change
 
@@ -196,4 +205,4 @@ No test file covers the files of this module directly (unclear: none found for t
 11. **New scene that comes with the site.** Five files in `public/landing/hero/`, an entry in `builtIn` of `hero.ts` and a name in `admin.hero.names` of `i18n.ts`. The admin adds others without a deploy.
 12. **New sitemap part.** Add the name to `sitemapParts`, handle it in `app/sitemaps/[name]/route.ts`, list it in `app/sitemap.xml/route.ts`.
 13. **New starter script.** Edit `pluginStarter`, `loopStarter` or `roomStarter` in `starter-code.ts` and check the Luau API names first.
-14. **Plan price change.** Change it in `landing.ts` (both languages), `site-data.ts` (`plans`, `planStats`), `legal.ts` if named, the texts in `pages/content/` that name prices and limits, and the backend. Nothing updates the others.
+14. **Plans.** They are made and sold on the page Plans of the admin side, nothing here changes with them. Only the texts in `pages/content/` name plans, prices and limits as fixed text: change them by hand and `namedPlans` in `pages/index.ts` with them, that page of the admin side says when they are out of date. A new kind of limit needs `PlanLimits` and a line in `perksOf`.

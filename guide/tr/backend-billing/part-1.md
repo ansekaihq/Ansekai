@@ -38,14 +38,18 @@ Bu başlık dosyası `core/config.hpp` (`core::Config` için), `db/database.hpp`
 
 Paddle ayarlarını config'ten okur ve hatırlar. Route'lar eklenmeden önce `main.cpp` içinden bir kez çağrılır. `.cpp` içinde yaptıkları:
 - Önce `paddle::configure(config)` çağırır.
-- `sandbox` için bir, `production` için bir dahili `Account` oluşturur. İstemci token'ını (client token), webhook sırrını (webhook secret) ve kullanım ürününü (usage product) kopyalar. Webhook sırrının çevresindeki boşlukları kırpar. Sır içinde hâlâ boşluk, `#` ya da tırnak varsa stderr'e bir uyarı yazar, çünkü bu neredeyse her zaman env dosyasındaki bir hatadır. Fiyat listesini (`plan:interval:price_id,...`) ayrıştırır (parse). `keys` değerini yalnızca hem API anahtarı hem webhook sırrı varsa true yapar.
+- `sandbox` için bir, `production` için bir dahili `Account` oluşturur. İstemci token'ını (client token), webhook sırrını (webhook secret) ve kullanım ürününü (usage product) kopyalar. Webhook sırrının çevresindeki boşlukları kırpar. Sır içinde hâlâ boşluk, `#` ya da tırnak varsa stderr'e bir uyarı yazar, çünkü bu neredeyse her zaman env dosyasındaki bir hatadır. Env dosyasındaki fiyat listesi (`plan:interval:price_id,...`) bir kez veritabanına gider, bkz. [`prices.cpp`](part-3.md#backendsrcbillingpricescpp--planların-ne-karşılığında-satıldığı).
 - Zamanlamaları config'ten kopyalar: `billing_usage_seconds`, `billing_check_seconds`, `billing_week_seconds`.
 - Veritabanındaki yan etkisi: iki `UPDATE`, `billing_customers` ve `billing_subscriptions` içindeki eski satırların boş ortamını (environment) env dosyasındaki ortamla doldurur. Bu satırlar ortamların var olmadığı döneme aittir.
 `db::thread_connection()` kullanır, bu yüzden veritabanı ayakta olmalıdır. Hiçbir şey döndürmez. Veritabanı çağrısı exception fırlatırsa exception `main`'e kadar yükselir.
 
 #### `bool enabled()`
 
-Ödemelerin açık olup olmadığını söyler. Yalnızca kullanımdaki hesapta anahtarlar ve en az bir fiyat varsa (`.cpp` içinde `configured(account())`) ve site ayarlarındaki yönetici anahtarı `payments_enabled` true ise true olur. Başlık yorumu "Paddle has a key, a webhook secret and the prices of the plans" der. Yönetici anahtarı koddan gelen ek bir koşuldur. `billing.cpp` içindeki her route, `subscribed`, `cancel_plan` ve `run` tarafından çağrılır.
+Ödemelerin açık olup olmadığını söyler. Yalnızca kullanımdaki ortamın anahtarları ve şu an ya da daha önce satılmış herhangi bir fiyatı varsa (`prices::runs`) ve site ayarlarındaki yönetici anahtarı `payments_enabled` true ise true olur. Bir şeyin satın alınıp alınamayacağı başka bir sorudur (`prices::sells`): aboneliği olan biri, artık hiçbir şey satılmıyorken de duyulur ve iptal edebilir. `billing.cpp` içindeki her route, `subscribed`, `cancel_plan` ve `run` tarafından çağrılır.
+
+#### `void sale_changed()`
+
+Satılan bir plan ya da fiyatı değişti. Paddle'ın fiyatlar için söylediği yeniden okunur. Çağıran: `plan_routes.cpp`.
 
 #### `bool subscribed(db::Database &database, const std::string &user_id)`
 
@@ -74,8 +78,8 @@ Bir bakiye hediyesinin sınırları, bir dolardan bin dolara. `give_balance` ba�
 #### `Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by, const std::string &source = "")`
 
 Yönetici, bir hesaba ödeme almadan birkaç aylığına ücretli plan verir. Kendiliğinden biter. Parametreler: kullanıcı kimliği (uuid metni), plan kimliği, ay sayısı (1..120) ve hediyeyi veren yöneticinin kimliği (boş olabilir, o zaman NULL olarak saklanır). `.cpp` içindeki adımlar:
-1. Plan `auth::choosable_plan` değilse, `rank` değeri 0 ya da daha azsa (free plan) veya ay sayısı aralık dışındaysa `Invalid` ile reddedilir.
-2. Bir `Transaction` açılır. Kullanıcı satırı `SELECT ... FOR NO KEY UPDATE` ile kilitlenir. Satır yoksa `UnknownUser` döner.
+1. Plan `auth::choosable_plan` değilse, ücretsizse (`auth::paid_plan`) veya ay sayısı aralık dışındaysa `Invalid` ile reddedilir. Satılmayan bir plan da verilebilir.
+2. Bir `Transaction` açılır. Plan tutulur (`plan_store::hold`, az önce silindiyse `Invalid`), sonra kullanıcı satırı `SELECT ... FOR NO KEY UPDATE` ile kilitlenir. Satır yoksa `UnknownUser` döner.
 3. Planın rank'i hesabın mevcut rank'inin üstünde değilse ya da hesap sınırsız plandaysa (karşılaştırılacak bir fiyatı yoktur) ve aynı plandan hâlâ süren bir hediye yoksa `NotAbove` döner. Süren aynı plan hediyesine izin verilir, çünkü yalnızca uzar.
 4. `plan_gifts` içine bir satır eklenir. O planın süren hediyesi bittiğinde (ya da şimdi) başlar ve `months` kadar sürer. Yani süren planın hediyesi onun ardından devam eder. Başka bir plan yan yana çalışır ve daha iyisi geçerli olur.
 5. `settle_account`, hesabın hangi plana sahip olması gerektiğini yeniden hesaplar. Değiştiyse değişiklik hatırlanır. Commit yapılır.
@@ -121,7 +125,6 @@ HTTP route'larını kaydeder, hepsi `RouteMode::Blocking` (veritabanında ya da 
 | GET | `/api/billing/spend` | `spend` |
 | POST | `/api/billing/paddle` | `webhook` |
 | GET | `/api/admin/payments` | `admin_payments` |
-| GET | `/api/admin/payments/prices` | `admin_prices` |
 | GET | `/api/admin/revenue` | `admin_revenue` |
 | POST | `/api/billing/limit` | `set_account_limit` |
 | POST | `/api/billing/game-limit` | `set_game_limit` |
@@ -148,7 +151,7 @@ Bir aylık kullanımın planının üstünde ne borçlandığı: kredinin üstü
 
 #### `std::string plan_of_month(const std::vector<std::string> &plans, const std::string &now)`
 
-Bir ay için hangi planın kredisinin geçerli olduğunu belirler. Hesabın o ay içinde sahip olduğu planlar arasından en çok `included_cents` değerine sahip olanı seçer (`auth::find_plan` ile aranır). Yani daha pahalı bir planla başlayan ay, sonradan alınan daha ucuz bir plana göre ücretlendirilmez. Aralarında sınırsız plan (`auth::kUnlimited`) varsa hemen o döner, çünkü hiçbir şey borçlanmaz. Bilinmeyen plan kimlikleri yok sayılır. Kullanılabilir bir şey bulunmazsa `now` (bugünün planı) döner.
+Bir ay için hangi planın kredisinin geçerli olduğunu belirler. Hesabın o ay içinde sahip olduğu planlar arasından en çok `included_cents` değerine sahip olanı seçer (`auth::find_plan` ile aranır); kredisi aynı olan ikisinden daha çok çalıştırması olanı, sonra daha pahalı olanı. Yani daha pahalı bir planla başlayan ay, sonradan alınan daha ucuz bir plana göre ücretlendirilmez. Aralarında sınırsız plan (`auth::kUnlimited`) varsa hemen o döner, çünkü hiçbir şey borçlanmaz. Bilinmeyen plan kimlikleri yok sayılır. Kullanılabilir bir şey bulunmazsa `now` (bugünün planı) döner.
 
 #### `std::pair<std::string, std::string> month_range(const std::string &month)`
 
@@ -218,7 +221,7 @@ Bu webhook'u gerçekten Paddle mı gönderdi? `Paddle-Signature` başlığı `ts
 | `config.billing_week_seconds` | 604800 | aşımın ne sıklıkla tahsil edildiği (testler bunu kısa yapar) |
 | `config.paddle_environment` | env dosyası | yönetici birini seçene kadar kullanılan ortam |
 | `config.paddle_api_url` | boş | boş, gerçek Paddle demektir; testler sahte bir tane ayarlar |
-| `config.paddle_sandbox` / `paddle_production` | ortam başına | `api_key`, `webhook_secret`, `client_token`, `prices` (`plan:interval:price_id,...`), `usage_product` |
+| `config.paddle_sandbox` / `paddle_production` | ortam başına | `api_key`, `webhook_secret`, `client_token`, `prices` (`plan:interval:price_id,...`, bir kez veritabanına alınır), `usage_product` |
 | `payments_enabled` (site ayarları) | yönetici anahtarı | `enabled()` için ikinci koşul |
 | `kMinimumCents` (billing.cpp) | 100 | bundan küçük aşım sonraki haftaya bekler |
 | `kMaxChargeAttempts` (billing.cpp) | 6 | tahsilat başına deneme sayısı |

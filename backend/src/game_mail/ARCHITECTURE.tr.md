@@ -345,7 +345,7 @@ Diğer modüllerle bütün resim [tehdit modelindedir](../../../THREAT_MODEL.tr.
 
 | Sınır | Değer | Nerede |
 |---|---|---|
-| Bir oyunun bağlı hesapları | Solo 1, Studio 5, Live ve limitsiz bir sunucu 100 | `auth/plans.cpp`, `kMostAccounts` |
+| Bir oyunun bağlı hesapları | Solo 1, Studio 5, Live ve limitsiz bir sunucu 100, diğer planlar adminin yaptığı gibi | planın `mail_accounts` değeri (`auth/plans.hpp`), `kMostAccounts` |
 | Portlar | 465, 587, 2525 | `kPorts` |
 | Aynı anda gönderen hesaplar | bir oyunun 2, bir müşterinin 6 | `kOfGame`, `kOfOwner` |
 | Bir bağlantıdaki mailler | 5, yavaş bir hesapta 1 | `kBatch` |
@@ -367,7 +367,7 @@ Diğer modüllerle bütün resim [tehdit modelindedir](../../../THREAT_MODEL.tr.
 | Kodlu bir mailin resimleri ve boşlukları | birlikte 700 nokta | `kFarthestApart` |
 | Bir mail | 95 KB HTML, 400 satır | `kMaxMail`, `kMaxLines` |
 | Bir oyunun Ansekai adresleri | 1 | migration'daki `game_mail_accounts_ready` |
-| Ansekai adreslerinden günlük mail | Solo 0, Studio 1000, Live ve limitsiz bir sunucu 10000, ya da onaylanan bir sayı | `auth/plans.cpp` içindeki `mail_day` |
+| Ansekai adreslerinden günlük mail | Solo 0, Studio 1000, Live ve limitsiz bir sunucu 10000, diğer planlar adminin yaptığı gibi, ya da onaylanan bir sayı | planın `mail_day` değeri (`auth/plans.hpp`) |
 | Onlardan denemeler | bir geliştiricinin günde 100, bir tester'a 5 | `kTestsADay`, `kTestsATester` |
 | Tester'lar, davetler | 10, günde 10. Bir adrese günde bir | `kMostTesters`, `kInvitesADay` |
 | Kanıtlanmamış adreslere kodlar | bir geliştiricinin dakikada 30, bir posta kutusuna günde 10 | `kUnprovenAMinute`, `kUnprovenAMailbox` |
@@ -392,7 +392,7 @@ Diğer modüllerle bütün resim [tehdit modelindedir](../../../THREAT_MODEL.tr.
 1. **Şablona yeni bir parça.** Onu `Part::Type`'a, harfleri, görünümleri ve ilk değerleriyle `template.cpp` içindeki `kinds()`'a, HTML ve metin için `page.cpp` içindeki `Writer::cell`'e bir `case` olarak ekleyin. Her metin `html_text`'ten geçer. Unit teste ve maili aynı sayılarla çizen panel editörüne de ekleyin.
 2. **Kodlu yeni bir mail.** Amacı `players/codes.hpp`'ye, sözlerini `code_words`'e, türü yeni bir migration ile `game_mails.type` CHECK'ine, adresi `take`'in seçtiği yere ekleyin. Hangi tasarımı taşıdığını `code_look` söyler; kendi tasarımı `kCodeKinds`'ta ve `mail_code_designs.kind` CHECK'inde bir tür ister.
 3. **Kodun bir mailini reddetmek için yeni bir sebep.** Satır yazılmadan önce `place` içinde `refuse` ile döndürün, cümlesini `log_line`'a ekleyin ve kelimeyi SDK'ların belgelerine koyun.
-4. **Başka bir sınır.** Sabitler `sender.cpp`, `order.cpp`, `templates.cpp`, `template.cpp`, `page.cpp`, `filling.cpp`, `picture.cpp`, `pixels.cpp`, `qr_picture.cpp`, `drawing.cpp` ve `routes.cpp` dosyalarının başında ve `qr.hpp` içindedir. Bir planın hesap sayısı ve günlük mailleri `auth/plans.cpp`, Ansekai adreslerinin sınırları `post.cpp`, `testers.cpp` ve `ready.cpp` içindedir.
+4. **Başka bir sınır.** Sabitler `sender.cpp`, `order.cpp`, `templates.cpp`, `template.cpp`, `page.cpp`, `filling.cpp`, `picture.cpp`, `pixels.cpp`, `qr_picture.cpp`, `drawing.cpp` ve `routes.cpp` dosyalarının başında ve `qr.hpp` içindedir. Bir planın hesap sayısı ve günlük mailleri adminin yaptığı planda (`auth/plans.hpp`), Ansekai adreslerinin sınırları `post.cpp`, `testers.cpp` ve `ready.cpp` içindedir.
 5. **Mail sayfası için yeni bir route.** `caller_of` ya da `designer_of`, `too_often` ile bir kural ve `RouteMode::Blocking` kullanın. Maillerin gittiği yeri değiştiriyorsa yolunu `tell_owner`'a ekleyin.
 6. **Mailin altındaki satırlar için yeni bir dil.** `page.cpp` içindeki `kFoot`'ta bir satır, sağdan başlıyorsa `right_to_left` içinde adı.
 7. **Yeni bir sütun.** Sonraki numarayla yeni bir migration. `game_id` taşıyan yeni bir tablo `games/games.cpp` içindeki `kTables`'a da girer.

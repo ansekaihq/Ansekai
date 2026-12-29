@@ -82,7 +82,7 @@ At most 256 moving shapes, 200 undo steps, pixel ratio capped at 2, geometries a
 
 ## How it is tested
 
-No test file exists in this folder. The only frontend tests found are `src/lib/kumi/layout.test.ts` and `src/lib/kumi/import.test.ts`, which are about something else. `shapes.ts` is pure and a good place to start tests (`toBody` / `fromBody` round trip).
+No test file exists in this folder. The tests of the frontend stand in `src/lib` and `src/lib/kumi` and are about something else. `shapes.ts` is pure and a good place to start tests (`toBody` / `fromBody` round trip).
 
 ## How to add or change
 

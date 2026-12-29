@@ -1,6 +1,6 @@
 # Migration modülünün mimarisi
 
-Önce sade anlatım. Ansekai (oyun backend'i) veriyi PostgreSQL ve ScyllaDB'de tutar. Bu modül, tabloları kuran ve değiştiren numaralı SQL dosyaları (`backend/migrations/*.sql`, 001 ile 210) ve CQL dosyaları (`backend/cql/*.cql`, 001 ile 004) ile bunları açılışta uygulayan iki küçük çalıştırıcıdır. Migration başına ayrıntılı notlar: [bölüm 1](../../guide/tr/backend-migrations/part-1.md) ve [bölüm 2](../../guide/tr/backend-migrations/part-2.md). İndeks: [README](../../guide/tr/backend-migrations/README.md).
+Önce sade anlatım. Ansekai (oyun backend'i) veriyi PostgreSQL ve ScyllaDB'de tutar. Bu modül, tabloları kuran ve değiştiren numaralı SQL dosyaları (`backend/migrations/*.sql`, 001 ile 215) ve CQL dosyaları (`backend/cql/*.cql`, 001 ile 004) ile bunları açılışta uygulayan iki küçük çalıştırıcıdır. Migration başına ayrıntılı notlar: [bölüm 1](../../guide/tr/backend-migrations/part-1.md) ve [bölüm 2](../../guide/tr/backend-migrations/part-2.md). İndeks: [README](../../guide/tr/backend-migrations/README.md).
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 
@@ -82,7 +82,7 @@ scylla::start -> arka plan std::thread
 
 ## 7. Performans sınırları
 
-- Her açılışta dosya listesi okunur ve dosya başına bir `SELECT 1` yapılır. 210 dosyayla bu küçüktür.
+- Her açılışta dosya listesi okunur ve dosya başına bir `SELECT 1` yapılır. 215 dosyayla bu küçüktür.
 - Büyük tabloyu yeniden yazan migration (014, 020, 143'teki backfill'ler) çalışırken kilit tutar; diğerleri `kLock` üstünde bekler.
 - Scylla: loglar için bir partition bir oyun ve bir gündür (`game_logs`), 30 gün TTL ve 1 günlük compaction penceresiyle, partition'lar küçük kalır.
 
@@ -91,7 +91,7 @@ scylla::start -> arka plan std::thread
 (unclear: hiçbir birim test dosyası migration'ları anmıyor.) Olanlar:
 - `backend/tests/e2e/*.py` gerçek sunucuyu bir veritabanına karşı başlatır, yani her migration orada çalışır. Hangi dosyanın neyi kapsadığı burada yazmıyor.
 - `deploy/test/run.sh` (Debian 13 docker çifti) yukarıdaki klasörleri de içeren tam bir deploy çalıştırır.
-- `backend/tests/` içindeki birim testler (`auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`) çalıştırıcıyı sınamaz.
+- `backend/tests/` içindeki birim testler çalıştırıcıyı sınamaz. `plan_store_test.cpp`, migration'ları çalışmış bir veritabanı ister, ona çalışmanınkini `e2e/plans.py` verir.
 
 ## 9. Nasıl eklenir ya da değiştirilir
 

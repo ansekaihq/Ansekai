@@ -84,7 +84,6 @@ Global constants (all in the table later too):
 - `kPausesAfter` = 2. Refusals of one charge after which use above the plan stops until it is paid. One refusal alone changes nothing, a card fails now and then.
 - `kCallsPerHour` = 20. Calls of one account per hour to the checkout, and the same number to the customer pages. Each is a call to Paddle, whose limit is one for all accounts.
 - `kRetriesPerHour` = 3. How often per hour a developer may send a refused charge again.
-- `kOldPriceFor` = 24 hours. A checkout that was opened before the admin replaced its price still ends well this long.
 - `kPaymentsNoteMax` = 500. Length of the "payments are off" note.
 - `kOffersFor` = 10 minutes. How long Paddle's prices are cached. `kOffersAgain` = 1 minute, the wait after Paddle did not answer. `kOffersWait` = 2 seconds and `kOffersWaiting` = 2: how long, and how many, requests wait for the very first prices.
 - `kRunEvery` = 5 seconds. Tick of the billing thread.
@@ -94,11 +93,8 @@ Macros:
 - `ANSEKAI_RUNNING` = `('active', 'trialing', 'past_due')`. SQL list of subscription states that keep their plan. `past_due` is included on purpose: a payment that failed gets the days Paddle gives it to retry.
 - `ANSEKAI_SUBSCRIPTION_COLUMNS`. The SQL column list for reading a subscription; all dates formatted as ISO UTC text (`YYYY-MM-DDTHH:MM:SSZ`). `paid_plan` is only returned while `paid_until > now()`. The order of columns must match the constructor of `Subscription` in `running_subscription`.
 
-#### `struct Price`
-One sellable Paddle price. Fields: `plan`, `interval` (`month` or `year`), `id` (Paddle price id, starts with `pri_`), `again` (the same price WITHOUT a free trial; used for an account that already had a subscription; empty when there is none), `replaced_at` (seconds since 1970 when the admin stopped selling it; 0 for one that is sold and for one replaced before this was kept). Created by `prices_from`, `parse_prices` and `set_prices`.
-
 #### `struct Account`
-The settings of one Paddle environment: `environment` ("sandbox" or "production"), `client_token` (public token Paddle.js needs), `webhook_secret`, `usage_product` (id of the Paddle product that overage and balance lines are sold under), `env_prices` (prices from the env file, used until the admin picks prices), and `keys` (true when an API key AND a webhook secret exist; prices are checked on top, see `configured`).
+The settings of one Paddle environment: `environment` ("sandbox" or "production"), `client_token` (public token Paddle.js needs), `webhook_secret` and `usage_product` (id of the Paddle product that overage and balance lines are sold under). Whether its keys are there says `paddle::has_keys`, its prices are in [prices.cpp](part-3.md#backendsrcbillingpricescpp--what-the-plans-are-sold-for).
 
 #### `struct Settings`
 Holds `usage_every` (default 600 s), `check_every` (3600 s), `week` (7 days) and the two `Account`s. Filled by `configure`.
@@ -116,7 +112,7 @@ The `Account` of the environment now in use (`paddle::environment()` is read fro
 The cache of Paddle prices: a JSON like `{plan: {interval: {cents, currency, trial}}}`, the environment it was read for, and the time it expires. Protected by `offers_mutex`.
 
 #### `struct Subscription`
-A subscription row as the server keeps it: `id`, `status`, `plan`, `interval`, `period_ends_at`, `cancel_at`, `paid_plan` (a dearer plan still paid for, empty otherwise), `paid_until`, `started_at`, `period_starts_at`. Dates are ISO text, empty when null.
+A subscription row as the server keeps it: `id`, `status`, `plan`, `interval`, `period_ends_at`, `cancel_at`, `paid_plan` (a dearer plan still paid for, empty otherwise), `paid_until`, `started_at`, `period_starts_at`, `cents` and `currency` (what it pays, empty until Paddle told it). Dates are ISO text, empty when null.
 
 #### `text(const json &object, const char *name)` -> string
 Safe string read: gives the field when `object` is a JSON object and the field is a string, else `""`. Used on every Paddle payload because Paddle's JSON can lack fields. Never throws.
@@ -127,50 +123,11 @@ Turns a nullable database value into a string, null becomes `""`.
 #### `nullable(const std::string &)` -> `db::Value`
 The other way: an empty string becomes SQL NULL. Used to write optional timestamps.
 
-#### `rank(const std::string &plan)` -> int
-The monthly dollars of a plan, used to compare plans. An unknown plan gives -1 (below every plan). Free `solo` has 0. Many checks use `rank(plan) <= 0` to mean "not a paid plan".
+#### `rank(const std::string &plan)` -> pair
+`auth::plan_rank`: the monthly price of a plan in cents and its id, used to tell which of two plans is the better one. An unknown plan is below every plan. Whether a plan costs something is `auth::paid_plan`, its name in mails and on invoices is `auth::plan_label`.
 
-#### `plan_name(std::string id)` -> string
-Capitalizes the first letter ("studio" -> "Studio"). For mails and invoice text.
-
-#### `prices_from(const json &list)` -> `vector<Price>`
-Reads a JSON array of price objects (the format kept in site settings), with `replacedAt` when it is a whole number. Entries without plan, interval or a `pri_` id are silently dropped. A non-array gives an empty list.
-
-#### `prices_json(const vector<Price> &)` -> json
-The other way: list of `{plan, interval, id, again}` objects, for saving in settings. A price that was replaced also has `replacedAt`.
-
-#### `picked_prices(const std::string &environment)` -> json
-Reads `site::settings()->prices` (a JSON text column) and returns the object of that environment (`{"sell": [...], "old": [...]}`), or null when the admin picked nothing. Parse errors give null (no throw).
-
-#### `prices_of(const Account &)` -> `vector<Price>`
-The prices an environment sells: those the admin picked (`sell`), and the env-file prices when none are picked or the picked list is empty. Returns a COPY because the admin may change settings meanwhile.
-
-#### `prices()` -> `vector<Price>`
-`prices_of(account())`.
-
-#### `configured(const Account &)` -> bool
-An environment can sell when it has its keys AND at least one price.
-
-#### `price_of(plan, interval)` -> `optional<Price>`
-Find the sold price for a plan and interval. Used by the checkout (`read_choice`).
-
-#### `now_seconds()` -> int64
-The time now in seconds since 1970. Used by `still_sold` and `set_prices`.
-
-#### `still_sold(const Price &)` -> bool
-True when the price is sold now, or was replaced less than `kOldPriceFor` ago. Only such a price starts a new subscription, whatever the browser gives to Paddle. A subscription that is known already keeps its price for as long as it runs. Used by `store_subscription`.
-
-#### `price_by_id(const std::string &id)` -> `optional<Price>`
-Find a price by its Paddle id, in the sold prices AND in the `old` prices (prices the admin replaced). Matches either `id` or `again`. Why: a subscription already running on a replaced price must still be understood by the webhook. Used by `store_subscription` and `end_second_trial`.
-
-#### `parse_prices(const std::string &text)` -> `vector<Price>`
-Parses the env value `ANSEKAI_PADDLE_PRICES`: `plan:interval:price_id[:again_price_id]` separated by commas. Example: `studio:month:pri_a1,studio:year:pri_a2:pri_a3`. Throws `std::runtime_error` (stopping the server start) when an entry has fewer than 3 parts, the plan is not choosable or not paid, the interval is not month/year, or ids do not start with `pri_`. Called by `configure`.
-
-#### `current_offers()` (forward declared, defined later)
-See below.
-
-#### `trial_on(const std::string &plan)` -> bool
-Is the free trial of this plan on? The admin sets `{plan: bool}` in `site settings trials`. Default is ON when the plan is missing or the value is not a boolean. The trial itself (length) lives in the Paddle price, this only switches it.
+#### `price_of(plan, interval)` -> `optional<Price>` and `intervals_json()`
+The price a plan is sold for now, for the checkout (`read_choice`), and which plans are sold for which intervals, for the site and the panel. Both go over `prices::sold`: a stopped plan isn't in it, whatever codes it has.
 
 #### `offers_for(bool trial_used)` -> json
 Prices as one viewer should see them: the cached offers with `trial` set to null for a plan whose trial is off, or when `trial_used` (the account already had a subscription). Called by `public_offers` (false) and `state`.
@@ -185,7 +142,7 @@ Every subscription of the account that is in `ANSEKAI_RUNNING` states in this en
 The first of them, or nothing. Used almost everywhere.
 
 #### `subscription_json(const Subscription &)` -> json
-The shape the panel sees: `id, status, plan, interval, startedAt, periodStartsAt, periodEndsAt, cancelAt, paidPlan, paidUntil` (empty text becomes null; `paidUntil` is null when there is no `paidPlan`).
+The shape the panel sees: `id, status, plan, planName, interval, cents, currency, startedAt, periodStartsAt, periodEndsAt, cancelAt, paidPlan, paidPlanName, paidUntil` (empty text becomes null; `paidUntil` is null when there is no `paidPlan`). `cents` and `currency` are what this subscription pays, its plan may be sold for something else by now. They are null until Paddle told them, the panel then says no price instead of a wrong one. The names come along because the plan may not be on the site any more.
 
 #### `settle_account(database, user_id)` -> `optional<string>`
 The heart of plan logic. It decides which plan the account should have and updates `users.plan`. Steps:
@@ -203,13 +160,15 @@ After a plan change was committed: for each `(user, plan)` it runs `games::enfor
 #### `checkout_proof(user_id, customer)` -> string
 HMAC-SHA256 (`auth::hmac_sha256_hex`) over `checkout:<user id>:<customer id>` with the webhook secret of the running environment. It says: this server gave this Paddle customer to this account. `checkout` answers it, the browser puts it into Paddle's custom data, and `store_subscription` compares it.
 
-#### `left_subscription` (thread_local) and `tell_left()`
-`store_subscription` writes here why it left a new subscription. It runs inside a transaction, so the admin hears about it only afterwards: `tell_left` empties the text and sends the alert "A subscription came that belongs to nobody". Called by `take_answer` and `webhook` after their commit.
+#### `left_subscription`, `strange_price` (thread_local) and `tell_left()`
+`store_subscription` writes here why it left a new subscription, and which known one runs on a price no plan has. It runs inside a transaction, so the admin hears about it only afterwards: `tell_left` empties the texts and sends the alerts "A subscription came that belongs to nobody" and "A subscription runs on a price no plan has". Called by `take_answer` and `webhook` after their commit.
 
 #### `store_subscription(database, subscription)` -> `optional<string>`
 Saves a subscription object from Paddle into `billing_subscriptions` and returns the owner account id.
-- Reads id, status, customer, `updated_at`, and finds the price from `items[].price.id` via `price_by_id`. A subscription whose price is not one of ours is logged and skipped (returns nothing).
-- Finds the owner. A subscription that is known already stays with its account. A NEW one needs three things: its customer is in `billing_customers` (this server made it for an account), `custom_data.proof` equals `checkout_proof` of that account and customer (compared in constant time with `same_text`), and its price is `still_sold`. If one is missing, the subscription is left: it is logged, the reason goes to `left_subscription` for the admin, and nobody gets a plan from it.
+- Reads id, status, customer, `updated_at`, and finds the price from `items[].price.id` via `prices::price_with`, among what is sold and what was sold before.
+- A price no plan has: a NEW subscription on it is left and the admin hears of it while it runs. One that is KNOWN keeps its plan and interval, and everything else of the event is taken, its end too. The admin hears of it once for each price.
+- `price_id`, `price_cents` and `currency` are written with every event, as Paddle tells them. An event without the amount takes the one kept with the price.
+- Finds the owner. A subscription that is known already stays with its account. A NEW one needs three things: its customer is in `billing_customers` (this server made it for an account), `custom_data.proof` equals `checkout_proof` of that account and customer (compared in constant time with `same_text`), and its price is `prices::still_sold`. If one is missing, the subscription is left: it is logged, the reason goes to `left_subscription` for the admin, and nobody gets a plan from it.
 - `cancel_at` is set only when `scheduled_change.action == "cancel"`.
 - The insert is an UPSERT with `WHERE billing_subscriptions.updated_at <= EXCLUDED.updated_at`: an OLDER copy never overwrites a newer one (webhooks can arrive out of order). Then nothing is returned (RETURNING empty) and the function returns nothing.
 - `was_past_due` is remembered: true if the new status is `past_due`, or the subscription leaves good states after having been past due.
@@ -227,13 +186,13 @@ Defined later.
 Writes `rules_for` as JSON to `users.spend_rules`, but only if it differs (`spend_rules <> $2::jsonb`), and bumps `account_revision` then. Why compare: no needless pushes. The caller holds the account (`rewrite_rules`).
 
 #### `look_at_trial` (forward declared)
-`look_at_trial` puts a subscription that came in its trial in a list for the billing thread, no request waits for Paddle for it. Defined below.
+`look_at_trial(subscription)` puts a subscription that came in its trial in a list for the billing thread (`trials_seen`), no request waits for Paddle for it. Defined below.
 
 #### `take_answer(database, subscription)`
 Use a subscription JSON that Paddle ANSWERED (not a webhook): in one transaction `store_subscription` and `settle_account`; after commit `tell_left`, `refresh_rules`, `announce`, and `look_at_trial`. Callers: `cancel`, `cancel_plan`, `end_second_trial`, `end_second_trials`, `check_overdue`.
 
 #### `end_second_trial(database, subscription)`
-A trial is only for the FIRST subscription of an account (and only when the admin has the plan's trial on). If a subscription is `trialing` but another one of the account began before it (or the plan's trial is off), Paddle is told `POST /subscriptions/{id}/activate`, which ends the trial and charges now. The first subscription keeps its trial whatever comes next to it, and one with a cancel ends by itself and is never charged for it. On a 2xx with a non-trialing status the answer is stored by `take_answer`. Else it asks `GET /subscriptions/{id}`; when that one isn't trialing anymore, another event was faster and nothing is left to do. When it still is and Paddle's code is `subscription_payment_declined`, the subscription is canceled at once (`POST /subscriptions/{id}/cancel`, `effective_from: immediately`) and the answer is stored: a card that can't pay gets no second trial. Any other no isn't the fault of the buyer: the admin is alerted (`alerts::tell`) and `end_second_trials` tries again. Only the billing thread calls it, for what `look_at_trial` collected.
+A trial is only for the FIRST subscription of an account (and only when the admin has the plan's trial on). If a subscription is `trialing` but another one of the account began before it (or it began while the plan's trial was off, `trial_refused` in its row, decided once when it is first kept), Paddle is told `POST /subscriptions/{id}/activate`, which ends the trial and charges now. The first subscription keeps its trial whatever comes next to it, also when the admin turns the trial of the plan off meanwhile, and one with a cancel ends by itself and is never charged for it. On a 2xx with a non-trialing status the answer is stored by `take_answer`. Else it asks `GET /subscriptions/{id}`; when that one isn't trialing anymore, another event was faster and nothing is left to do. When it still is and Paddle's code is `subscription_payment_declined`, the subscription is canceled at once (`POST /subscriptions/{id}/cancel`, `effective_from: immediately`) and the answer is stored: a card that can't pay gets no second trial. Any other no isn't the fault of the buyer: the admin is alerted (`alerts::tell`), and `end_second_trials` tries again when the account had one before. Only the billing thread calls it, for what `look_at_trial` collected.
 
 #### `percent_encode(std::string_view)` -> string
 URL percent-encoding (keeps letters, digits and `- _ . ~`). Used for the email in the customer lookup.
@@ -244,12 +203,6 @@ Gets the Paddle customer id of an account, making one the first time. Looks in `
 #### `may_call(user_id, what, per_hour)` -> bool
 Counts the calls of one account that reach Paddle, by kind (`topup`, `checkout`, `portal`, `retry`), with one `limits::Limiter` in memory over an hour. False when the number is reached. Paddle has one limit of calls for the whole server, and the weekly charges need it too. It counts before Paddle is asked, so many requests at the same moment don't all get through.
 
-#### `struct PaddlePlace`, `paddle_busy()`
-A request that calls Paddle holds a thread that serves everybody, up to 20 seconds when Paddle hangs. `kPaddlePlaces` (3) of them wait at once: checkout of an account without a customer, cancel, resume, portal, retry and top-up. The next one gets 503 `paddle_busy` with `Retry-After` at once, before anything of the account is counted for it.
-
-#### `paddle_failed(const paddle::Answer &)` -> Response
-HTTP 502 with `{"error":"paddle_error","message": paddle::problem(answer)}`.
-
 #### `struct Choice`
 A checked buy request: the `User` and the chosen `Price`.
 
@@ -257,16 +210,19 @@ A checked buy request: the `User` and the chosen `Price`.
 Validates a checkout request. Order of checks and answers: payments off -> 404 `payments_off`; body not JSON object or wrong content type -> 400 `invalid_request`; not signed in -> 401 `not_signed_in`; plan/interval not sold -> 400 `invalid_plan`; terms box not ticked (`site::accepted_terms`) -> 400 `terms_required`. Gives either the `Choice` or the error `Response`. Caller: `checkout`.
 
 #### `current_offers()` -> json
-The price list of Paddle as it was read last, null while there is none for the environment in use. It never calls Paddle itself. When the list is older than `kOffersFor` it wakes `keep_offers` and gives the old one meanwhile. When there is none at all, the first `kOffersWaiting` requests wait up to `kOffersWait` for it, everybody else gets null at once and the site shows its own prices. Each offer: `{cents, currency, trial: null | {interval, frequency}}`. Callers: `offers_for`, `admin_revenue`, `trials_json`.
+The price list of Paddle as it was read last. It never calls Paddle itself. When the list is older than `kOffersFor` it wakes `keep_offers` and gives the old one meanwhile. Before the first look, right after a change, and while Paddle is away since a start, it is what is kept with the prices in the database, so nobody waits. Only when an amount is missing there, like right after the import of an env file, the first `kOffersWaiting` requests wait up to `kOffersWait`. Null when nothing is known, the site shows its own prices then. Each offer: `{cents, currency, trial: null | {interval, frequency}}`. Caller: `offers_for`.
 
-#### `read_offers(environment, sold)` -> `optional<json>`
-Asks Paddle for every price that is sold (`GET /prices/{id}`). Nothing when one of them did not come. An empty amount is treated as 0.
+#### `read_prices(environment, sold)` -> `optional<vector<Listed>>`
+Asks Paddle for every price that is sold (`GET /prices/{id}`). Nothing when one of them did not come. An amount that can't be read is 0.
+
+#### `learn_the_rest(asked)`
+Prices from the env file came without an amount. Those that are sold get theirs from `keep_offers`, this asks for all others once: the other environment, stopped plans, and old prices somebody still pays. A code Paddle doesn't know stays without.
 
 #### `keep_offers(std::stop_token)`
-A thread of its own inside `run`: waits until somebody wants prices, reads them without a lock and keeps them. After a failure the old ones stay and it is not tried again for `kOffersAgain`. When the admin picked other prices or the environment changed while it read (`offers_changed`), what it read is dropped and it reads again. A Paddle that hangs holds this thread and no other.
+A thread of its own inside `run`: it reads the prices once at the start and then whenever somebody wants them and they are old, without a lock. What it read goes into the cache and, when it is new, beside the prices in the database (`prices::learn`). After a failure the old ones stay and it is not tried again for `kOffersAgain`. When a plan or a price changed or the environment moved while it read (`offers_changed`), what it read is dropped and it reads again. A Paddle that hangs holds this thread and no other.
 
 #### `public_offers(const Request &)` -> Response
-Route `GET /api/billing/offers` for the landing page. No account needed. Answers `{enabled:false}` when payments are off, else `{enabled:true, intervals, offers}` where `intervals` maps plan -> list of intervals.
+Route `GET /api/billing/offers` for the landing page. No account needed. Answers `{enabled:false}` when payments are off or no plan that is sold has a price, else `{enabled:true, intervals, offers}` where `intervals` maps plan -> list of intervals.
 
 #### `struct Unpaid`
 What an account used above its plan and didn't pay: `cents` (all of it), `taken_back` (the part that went back through the bank, a card can't pay that again), `asking` (Paddle didn't answer one of the charges yet, it may be paid already).
@@ -475,7 +431,7 @@ For charges `unsure` for at least 10 minutes: list the subscription's transactio
 The weekly overage charging. Finds active/past_due subscriptions whose week is due (`overage_weeks.next_at` null, past, or the last day before a cancel). For each: on the last look before a cancel `refresh_rules` first, so nothing above the plan is used after the last charge. If it is not the first sight (`next_at` null means the first time: only schedules), `add_charge` with reason `end` (last look before cancel) or `week`, then `send_charge`. Writes the next time (`now + settings.week`); after the last look before a cancel it moves next time past the cancel so it is not charged twice. Then `settle_unsure`, and then retries charges `waiting`/`failed` with attempts under the max after waiting `attempts` hours. The round ends early when Paddle gave no answer in the last minute (`paddle::silent`) or payments were turned off meanwhile: the next one goes on, and a switch doesn't wait behind hundreds of calls.
 
 #### `check_overdue(database)`
-A safety net for lost webhooks. For running subscriptions whose period ended more than a day ago or whose cancel passed an hour ago, and not checked in 6 hours (max 100 per run): `GET /subscriptions/{id}`, set `checked_at`, and `take_answer` it.
+A safety net for lost webhooks. For running subscriptions whose period ended more than a day ago or whose cancel passed an hour ago, and not checked in 6 hours (max 100 per run), and for those from before 1.25.0 without a `price_id`, which are asked about once: `GET /subscriptions/{id}`, set `checked_at`, and `take_answer` it. One without a `price_id` that is in its trial isn't asked about, the event that ends the trial brings the price. The round ends when Paddle gives no answer (`paddle::silent`): one call that waits for it holds up everything else of this thread, so one is enough. Such a call sets no `checked_at`, the next round asks again.
 
 #### `end_second_trials(database)`
 Subscriptions that are still `trialing`, have no cancel and began after another one of their account (max 100 per run): `GET /subscriptions/{id}` and `take_answer` it, the next round ends the trial. For the time when Paddle or this server was away while the event came.
@@ -492,16 +448,13 @@ One pass of the billing loop: (1) accounts with `paid_until` passed lose `paid_p
 #### Admin section (second anonymous namespace)
 
 #### `admin_revenue(const Request &)` -> Response
-Route `GET /api/admin/revenue`, admin only (404 otherwise to hide the route). Gives, for the running environment: `total` and `month` sums by kind and currency from `billing_transactions` (count, gross, fee, earnings, refunded), `since` (first transaction time), `expected` (`renewalsCents` of active subscriptions that renew before the month ends at the current Paddle price, `usageCents` still not charged), and `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`, `giftCents`): money held that is not ours to take out yet. Only what was paid counts in it. For each account, held is the balance, but never more than its top-ups have left, so what is left of a gift isn't in it. Spent is what was added less what went back and what is held. `giftCents` is what was given, beside the rest. The `sums` lambda builds the grouped query and the `refunded` SQL expression.
-
-#### `trials_json()` -> json
-For each sold plan: `{on, trial}` where `trial` is what Paddle's price has. Shows the first price that has a trial.
+Route `GET /api/admin/revenue`, admin only (404 otherwise to hide the route). Gives, for the running environment: `total` and `month` sums by kind and currency from `billing_transactions` (count, gross, fee, earnings, refunded), `since` (first transaction time), `expected` (`renewalsCents` of active subscriptions that renew before the month ends, each at the price it runs on, `usageCents` still not charged), and `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`, `giftCents`): money held that is not ours to take out yet. Only what was paid counts in it. For each account, held is the balance, but never more than its top-ups have left, so what is left of a gift isn't in it. Spent is what was added less what went back and what is held. `giftCents` is what was given, beside the rest. The `sums` lambda builds the grouped query and the `refunded` SQL expression.
 
 #### `admin_payments(const Request &)` -> Response
-Route `GET /api/admin/payments`, admin only. `environment`, `enabled`, `note`, `requests` (plan request form open), `trials`, `sandbox`/`production` (are they configured), `adminEmail` (does the admin have an email). Also the answer returned by all admin changes.
+Route `GET /api/admin/payments`, admin only. `environment`, `enabled`, `note`, `requests` (plan request form open), `sandbox`/`production` (does it sell something, `prices::sells`), `adminEmail` (does the admin have an email). Also the answer returned by the changes of this route. Prices and trials are on the page Plans.
 
 #### `turn_payments(request, admin, wanted)`
-Turns payments on/off. Needs a boolean (400 `invalid_enabled`), an admin email (409 `admin_email_required`), and when turning on the environment must be configured (409 `payments_not_configured`). If the value did not change it just answers. Otherwise updates `site_settings.payments_enabled`, `site::load`, `counted::follow` (use until now is free), `let_everyone_go`, mails the admin (`kPaymentsChanged` with time and IP), logs. Why the mail: a silent switch is the quietest way to take the money.
+Turns payments on/off. Needs a boolean (400 `invalid_enabled`), an admin email (409 `admin_email_required`), and when turning on, the environment must sell something (`prices::sells`, else 409 `payments_not_configured`). If the value did not change it just answers. Otherwise updates `site_settings.payments_enabled`, `site::load`, `counted::follow` (use until now is free), `let_everyone_go`, logs. The admin hears of it by mail: from the gate of the admin side with the second step on, else from here (`kPaymentsChanged` with time and IP).
 
 #### `set_payments_note(request, wanted)`
 Sets the text the checkout shows while payments are off. A string up to `kPaymentsNoteMax` (400 `invalid_note`). No admin email is required since it sells nothing.
@@ -509,31 +462,19 @@ Sets the text the checkout shows while payments are off. A string up to `kPaymen
 #### `open_plan_requests(request, wanted)`
 Opens/closes the plan request form (boolean, 400 `invalid_requests`). Works with payments on or off.
 
-#### `set_trials(request, wanted)`
-Admin sets `{"studio": false}` style trial switches. Each plan must be choosable and paid, each value a boolean, else 400 `invalid_trials`. Saved into `site_settings.trials`. A subscription that starts on a plan with trial off is charged at once (see `end_second_trial`).
-
-#### `price_places()` -> `vector<pair<plan, interval>>`
-All places the admin may fill: studio and live, month and year.
-
-#### `price_offer(const json &price)` -> json
-Reads a Paddle price into `{id, name, cents, currency, interval, frequency, trial}`. Amounts that are not digits or are too long give 0.
-
-#### `admin_prices(const Request &)` -> Response
-Route `GET /api/admin/payments/prices?environment=sandbox|production`. For each place shows what is sold now (`id`, `again`), `fromEnv` (true when prices come from the env file), and, when the environment has keys, `available`: active recurring Paddle prices that bill every 1 month or 1 year. Without keys it answers `keys:false`. A bad `environment` query gives 400 `invalid_environment`. Paddle failure gives 502.
-
-#### `set_prices(request, admin, body)`
-Body `{environment, sell: [{plan, interval, id, again}] | null}`. Null goes back to the env file prices. A `sell` that is not an array, or is empty, gives 400 `invalid_prices`; a bad environment 400 `invalid_environment`; a missing admin email 409 `admin_email_required`; an environment without keys 409 `payments_not_configured`. Needs the admin email and a configured environment with keys. Validation: places must be valid and not repeated; ids start with `pri_`; `again` differs from `id`. Each price is checked live in Paddle: active, same interval, frequency 1 (400 `price_not_sold`); the `again` price must have no trial and the same amount and currency (400 `price_not_same`). Prices that were sold before and are not now become `old` with the time in `replacedAt` (deduplicated, newest place first) so existing subscriptions keep their plan and a checkout that is open at this moment still ends well (`still_sold`). Saves into `site_settings.prices`, reloads, clears the offers cache (`offers_environment.clear()`), mails the admin, logs.
-
 #### `switch_payments(const Request &)` -> Response
-Route `POST /api/admin/payments`. One route, many jobs picked by a key in the JSON body: `enabled` -> `turn_payments`; `note` -> `set_payments_note`; `requests` -> `open_plan_requests`; `trials` -> `set_trials`; `sell` -> `set_prices`; otherwise `environment` switches between sandbox and production. A switch needs an admin email, a configured target, and does nothing if it already runs. It writes `site_settings.paddle_environment`, reloads, `counted::follow`, `let_everyone_go`, re-settles every account that ever had a subscription (the plans now follow the new environment), `announce`, mails the admin and logs. Non-admins get 404.
+Route `POST /api/admin/payments`. One route, many jobs picked by a key in the JSON body: `enabled` -> `turn_payments`; `note` -> `set_payments_note`; `requests` -> `open_plan_requests`; otherwise `environment` switches between sandbox and production. A body with `sell` or `trials`, like a page from before 1.25.0 sends it, is 400 `invalid_request`: it names an environment too and must not move the payments there. A switch needs an admin email, a target that sells something, and does nothing if it already runs. It writes `site_settings.paddle_environment`, reloads, `counted::follow`, `let_everyone_go`, re-settles every account that ever had a subscription (the plans now follow the new environment), `announce` and logs. The admin hears of it like in `turn_payments`. Non-admins get 404.
 
 #### Public functions
 
 #### `ansekai::billing::configure(const core::Config &)`
-Called once from `main.cpp`. Calls `paddle::configure`. For each environment it builds an `Account`: trims the webhook secret and warns when it contains a space, `#` or a quote (a comment in the env file by mistake); parses prices with `parse_prices` (throws on a bad env line, so the server will not start); `keys` is API key and secret both present. Copies the three timing settings. Then migrates old rows: customers and subscriptions with empty `environment` get the env file's environment. Side effect: two UPDATEs.
+Called once from `main.cpp`. Calls `paddle::configure`. For each environment it builds an `Account`: trims the webhook secret and warns when it contains a space, `#` or a quote (a comment in the env file by mistake). Copies the three timing settings. Then migrates old rows: customers and subscriptions with empty `environment` get the env file's environment. Last, `prices::take_over` reads the price list of the env file into the database, once for each environment. Side effect: two UPDATEs, and at most two more for the prices.
 
 #### `ansekai::billing::enabled()` -> bool
-True when the running environment is configured AND the admin switched payments on. Used a lot, also outside this file's docs scope.
+True when the payments of the running environment run (`prices::runs`: its keys are there and it sells something or did) AND the admin switched payments on. It doesn't say that something can be bought, that is `prices::sells`: who has a subscription is heard, can cancel and pays its use also when nothing is sold any more. Used a lot, also outside this file's docs scope.
+
+#### `ansekai::billing::sale_changed()`
+A plan or a price that is sold changed: the cached offers are forgotten and read again, until then the site shows what is kept with the prices. Caller: `plan_routes.cpp`.
 
 #### `ansekai::billing::refresh_limits(database, user_id)`
 Like `refresh_rules` but without the push to homes: it only writes the rules if changed. The caller tells the homes. Called by `end_gifts`, `give_plan`, `cancel_plan` and `games/routes.cpp`.
@@ -568,11 +509,12 @@ Registers all routes, all `RouteMode::Blocking` (they may wait on the database o
 | GET | `/api/billing/spend` | `spend` |
 | POST | `/api/billing/paddle` | `webhook` |
 | GET | `/api/admin/payments` | `admin_payments` |
-| GET | `/api/admin/payments/prices` | `admin_prices` |
 | GET | `/api/admin/revenue` | `admin_revenue` |
 | POST | `/api/billing/limit` | `set_account_limit` |
 | POST | `/api/billing/game-limit` | `set_game_limit` |
 | POST | `/api/admin/payments` | `switch_payments` |
+
+The routes below `/api/admin/plans` come from `add_plan_routes`, see [part 3](part-3.md#backendsrcbillingplan_routescpp--the-page-plans-of-the-admin-side).
 
 #### `ansekai::billing::run(std::stop_token)`
 The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunEvery` (5 s) with a condition variable that wakes on stop and on `wake_billing`. Each round is `run_round`. Each tick, only on the main (`site::settings()->role == "main"`): `counted::follow`, `tell_homes`, `counted::measure_all`, and `refresh_everyone` when that says so or the month is another one than the last time (`synced`, empty at the start); then `end_gifts`; then, if payments are enabled, `run_once`. Nodes skip all of it. Each part is in its own try/catch, an error is logged and the loop goes on. It also starts the thread of `keep_offers`.
@@ -589,9 +531,8 @@ The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunE
 | `kMaxChargeAttempts` | 6 | Tries for a failed overage charge |
 | `kPausesAfter` | 2 | Refusals of one charge before use above the plan stops until it is paid |
 | `kCallsPerHour` | 20 | Checkouts, and customer pages, per hour per account |
-| `kPaddlePlaces` | 3 | Requests that wait for Paddle at once |
 | `kRetriesPerHour` | 3 | Tries again of refused charges per hour per account |
-| `kOldPriceFor` | 24 h | How long a replaced price may still start a subscription |
+| `plan_store::kCheckoutFor` | 24 h | How long a replaced price, or one of a stopped plan, may still start a subscription |
 | `kPaymentsNoteMax` | 500 | Max length of the "payments off" note |
 | `kOffersFor` | 10 min | Cache time of Paddle prices (1 min after a Paddle failure) |
 | `kRunEvery` | 5 s | Tick of the billing thread |
@@ -608,7 +549,7 @@ The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunE
 | Unsure charge wait | 10 min | Before `settle_unsure` looks |
 | Overdue check | period ended 1 day / cancel passed 1 hour, recheck 6 h, 100 per run | `check_overdue` |
 | `spend_samples` | one per hour, kept 40 days | Curve chart data |
-| Env `ANSEKAI_PADDLE_PRICES` | `plan:interval:price_id[:again_id],...` | Prices before the admin picks (`parse_prices`) |
+| Env `ANSEKAI_PADDLE_PRICES` | `plan:interval:price_id[:again_id],...` | Read once into the database, from releases before 1.25.0 (`prices::take_over`) |
 | Gift max | `kMaxGiftMonths` = 120 (billing.hpp) | Ten years |
 
 ## Things that bite
@@ -624,8 +565,9 @@ The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunE
 - **Custom data proves nothing by itself.** The browser writes what Paddle carries. A new subscription is placed by `checkout_proof`, so keep `proof` in every checkout the panel opens. A new webhook secret makes the proofs of checkouts that are open at that moment invalid.
 - **Charge matching by amount.** `take_transaction` matches a Paddle transaction to a charge by subscription and subtotal, oldest first. Two equal charges at once are matched in order.
 - **`balance:` transaction ids** mark charges paid from the balance. `state` finds them with `transaction_id LIKE 'balance:%'` for `fromBalance`. Do not use that prefix for anything else.
-- **Paddle is never called with `offers_mutex` held.** Only `keep_offers` reads prices. `set_prices` empties `offers_environment` and `offers_tried` and raises `offers_changed`, so a read from before is not kept.
-- **Prices in two places.** Env file (`env_prices`) and admin-picked (`site_settings.prices`). The admin value wins when its `sell` list is not empty. Replaced prices stay in `old` so existing subscriptions still resolve (`price_by_id`); removing them would make `store_subscription` skip those subscriptions.
+- **Paddle is never called with `offers_mutex` held.** Only `keep_offers` reads prices for the site. `sale_changed` empties `offers_environment` and `offers_tried` and raises `offers_changed`, so a read from before is not kept.
+- **An old price is never taken out of the book.** A subscription is known by its price alone. `old` entries stay so existing subscriptions still resolve (`prices::price_with`), and so nobody can give their price to another plan (`prices::owner_of`).
+- **`runs` and `sells` are two questions.** Whoever pays needs the first (webhook, cancel, card page, charges), whoever wants to buy the second (checkout, offers, turning payments on, moving them). With one question for both, taking the last price away would stop the renewals and cancels of everybody.
 - **Admin routes return 404 to non-admins** on purpose (hide the path).
 - **Rules default to "allow nothing".** With a subscription that isn't `active`, with something unpaid (`unpaid_of`), or on the last day before a cancel, a paid plan's rules give account and game limits 0. Without any subscription they allow what the balance has, also when an old charge is unpaid.
 - **A lower limit is no way to owe less.** `overage_floors` keeps what was used before it. Anything new that lowers `overage_limit_cents` of an account must call `keep_used` first.
@@ -640,7 +582,7 @@ The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunE
 ## How to change it
 
 1. **Add a new webhook event type.** In `webhook`, add a branch next to `subscription.`, `transaction.completed`, `adjustment.` that calls a new `take_xxx(database, event["data"])` in the anonymous namespace (write it above `webhook`). Keep it inside the same Transaction and idempotent (use `ON CONFLICT`). Add the same type to the `wanted` list in `replay_failed` so lost events can be replayed. If the event needs follow-up after commit, add it after the `transaction.commit()` block.
-2. **Add a new paid plan or interval.** The plans themselves live in `ansekai::auth` (plans.hpp). Here: add the plan to the loop in `price_places` and to the list that `set_trials`/`parse_prices` check through `choosable_plan` and `rank`; `settle_account` and `rules_for` already work through `rank` and `find_plan`. Then set prices in the env (`ANSEKAI_PADDLE_PRICES`) or the admin panel.
+2. **Add a new paid plan or interval.** The admin makes plans and types their prices on the page Plans, nothing here names one: `settle_account` and `rules_for` work through `rank` and `find_plan`. A new interval goes into `kIntervals` of `plan_routes.cpp` and the check of `prices::read_list`, then the panel.
 3. **Change a limit (top-up range, attempts, floors).** Edit the constants at the top (`kMinTopup`, `kMaxTopup`, `kTopupsPerHour`, `kCallsPerHour`, `kRetriesPerHour`, `kMaxChargeAttempts`, `kPausesAfter`, `kMinimumCents`, `kMaxLimitCents`). For stops, change the numbers in `set_stops`. If the panel shows these numbers, `balance_json` gives `minCents`/`maxCents`, so the panel follows. For the weekly period and passes use the config values `billing_week_seconds`, `billing_usage_seconds`, `billing_check_seconds` (read in `configure`).
 4. **Add a new admin payment setting.** Add a column in a NEW migration (never edit an old one), add a handler like `open_plan_requests` that validates, `UPDATE site_settings`, calls `site::load` and returns `admin_payments`; add a key test in `switch_payments` before the `environment` fallback and show the value in `admin_payments`.
 5. **Add a new route.** Write the handler in the anonymous namespace (check `auth::request_user`, `billing::enabled()`, `auth::is_json`, use `db::thread_connection()`), then register it in `add_routes` with `RouteMode::Blocking`. Money changes: take the user lock in a Transaction, commit, then `refresh_rules`.

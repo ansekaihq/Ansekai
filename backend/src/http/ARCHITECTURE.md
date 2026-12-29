@@ -8,7 +8,7 @@ Turkish version: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md). Reading help, functio
 
 ```
  src/main.cpp
-    | builds Server(ServerOptions), router().add(...), set_gate, set_forward,
+    | builds Server(ServerOptions), router().add(...), set_gate, set_guard, set_forward,
     | set_sockets, set_frontend_secret, run()
     v
  +--------------------------- server.cpp (the engine) ---------------------------+
@@ -17,7 +17,7 @@ Turkish version: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md). Reading help, functio
  |    on_recv -> [tls::Session] -> pending -> serve()                            |
  |                                  |                                            |
  |        request.cpp  <------------+  parse_head / parse_request                |
- |        router.cpp   <------------+  find / handle (gate, forward, handler)    |
+ |        router.cpp   <------------+  find / handle (gate, guard, handler)      |
  |        response.cpp <------------+  response_head, error_response ...         |
  |        stream.cpp   <------------+  Exchange (open_stream, pump, pull)        |
  |        websocket.cpp <-----------+  read_frame / make_frame / accept key      |
@@ -30,7 +30,7 @@ Turkish version: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md). Reading help, functio
 ```
 
 - `request`, `response`, `range`, `websocket` are pure: bytes in, values out, no threads, no state. `range` reads a `Range` header for whoever sends parts of a body.
-- `router` holds the route list, the gate function and the forward function. It has no connection knowledge.
+- `router` holds the route list, the gate function, the guard function and the forward function. It has no connection knowledge.
 - `stream` is only an interface (`Exchange`, `StreamContext`, `Returning`, `StreamOpen`). Feature modules implement it (`storage/routes.cpp`, `network/releases.cpp`, `worlds/routes.cpp`).
 - `server` owns everything stateful: the sockets, the timers, the pool, TLS and the connection records.
 
@@ -56,14 +56,14 @@ client bytes
   -> respond: head + body (through TLS if any), finish_connection if not keep-alive
 ```
 
-`Router::handle` order: gate, find route, forward (blocking routes only), handler. Errors, of the gate too: `Busy` of a handler gives 503 `busy`; `AnswerLost` gives 504 `connection_lost`; `db::DatabaseError` with `passes()` gives 503 `database_unavailable`; any other `std::exception` gives 500 `internal_error`; no route gives 404 or 405. The answer to a `HEAD` leaves without its body.
+`Router::handle` order: gate, find route, guard, forward (both for blocking routes only), handler. The guard may answer in place of the handler, or hand back a function that hears what the handler answered; that one can't change the answer. It may use the database, so a route that runs `Inline` never asks it. Errors, of the gate too: `Busy` of a handler gives 503 `busy`; `AnswerLost` gives 504 `connection_lost`; `db::DatabaseError` with `passes()` gives 503 `database_unavailable`; any other `std::exception` gives 500 `internal_error`; no route gives 404 or 405. The answer to a `HEAD` leaves without its body.
 
 ### 2.2 A streaming upload or download
 
 ```
 serve: parse_head says Stream route
   open_stream: busy = true, body_left = Content-Length
-     pool: re-parse head, gate, route.open(request, body_size, StreamContext)
+     pool: re-parse head, gate, guard, route.open(request, body_size, StreamContext)
      loop.post:
         refused (Response) -> send it; small body: drain it; huge body: close
         accepted (Exchange) -> limit_writes, on_drain = pull_answer
@@ -98,7 +98,7 @@ First message is a text head (JSON), then binary frames carry the body. The answ
 
 | State | Where | Lifetime |
 |---|---|---|
-| `Router` routes, gate, forward | memory in the `Server` | filled before `run()`, only read afterwards |
+| `Router` routes, gate, guard, forward | memory in the `Server` | filled before `run()`, only read afterwards |
 | `Sockets` functions | memory in the `Server` | set before `run()` |
 | `frontend_secret` | file-level string in `server.cpp` | set once before `run()` |
 | `places_` (`core::Places`) | memory in the `Server`, shared by the workers | a place as long as its connection |
@@ -177,7 +177,7 @@ What it does not check (the callers must): `X-Ansekai-Key` (only used to find th
 
 ## 8. How it is tested
 
-- `backend/tests/http_test.cpp`: `parses_a_whole_request`, `reads_the_body`, `waits_for_more_bytes`, `refuses_bad_requests`, `refuses_big_requests`, `reads_connection_close`, `router_finds_handlers_and_errors`, `writes_the_head`. Built by `ansekai_add_test(http_test ...)` in `backend/tests/CMakeLists.txt`.
+- `backend/tests/http_test.cpp`: `parses_a_whole_request`, `reads_the_body`, `waits_for_more_bytes`, `refuses_bad_requests`, `refuses_big_requests`, `reads_connection_close`, `router_finds_handlers_and_errors`, `router_asks_its_guard`, `writes_the_head`. Built by `ansekai_add_test(http_test ...)` in `backend/tests/CMakeLists.txt`.
 - Fuzzers: `backend/tests/fuzz/http_request_fuzz.cpp` (`parse_request` and helpers) and `backend/tests/fuzz/websocket_fuzz.cpp` (the `read_frame` loop).
 - End to end (real server): `test_http_stress` in `backend/tests/e2e/stress.py` (many clients on kept connections), `backend/tests/e2e/fuzz.py` (hostile HTTP and WebSocket bytes), and files that use WebSockets, streams and files such as `realtime.py`, `storage.py`, `rooms.py`, `network.py`, `sync.py`. In `security.py`: `test_protocol_limits` (one address gets exactly its places), `test_slow_readers` (many clients that read nothing while others are answered), `test_slow_downloads` (a slow reader gets all of a file, one that takes nothing is let go) and `test_quiet_sockets` (pings, and a silent WebSocket closes).
 - `backend/tests/realtime_test.cpp` includes HTTP headers (unclear: how much of this module it exercises).

@@ -10,7 +10,7 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-17 birim programı          e2e çalıştırıcı <----------+
+21 birim programı          e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -21,6 +21,9 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  game_mail_test,             |
  mail_pictures_test,         |
  docs_search_test,           |
+ critical_test, prices_test, |
+ plans_test,                 |
+ plan_store_test,            |
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
@@ -28,7 +31,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  (sunucu kütüphanesi)        +--> faultproxy.py  FaultProxy (up | down | hang)
                              +--> mailserver.py  kötü alışkanlıkları olan bir müşteri mail sunucusu
                              +--> amazon.py    testlerin Amazon SES'i, kuyruğuyla birlikte
-                             +--> 32 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
+                             +--> 34 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Web SDK'yı oynayan Node betikleri
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -148,8 +151,8 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `critical_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `plan_store_test.cpp` (veritabanı ister, `e2e/plans.py` çalıştırır), `plans_test.cpp`, `prices_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `admin_gate`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `plans`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
 
@@ -198,6 +201,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 - `owed_months`: `owed_for_month` argümanları: kullanılan sent, dahil olan (kredi) sent, limit sent, zaten tahsil edilmiş sent.
 - `plans_of_months`: `plan_of_month(hesabın o ayda sahip olduğu planlar, şimdiki plan)` kredisi sayılacak planı seçer.
+- `plans_with_the_same_credit`: kredisi aynı olan ikisinden, hangi sırayla gelirse gelsin, daha çok çalıştırması olan, sonra daha pahalı olan sayılır ve silinmiş bir plan yine sayılır.
 - `ranges`: `month_range("2026-12")` `("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")` çiftini verir: Aralık bir sonraki yıla taşar.
 - `balances`: `pay_oldest_first(borç haritası, bakiye)` önceden ödenmiş bakiyeyi önce en eski aya harcar.
 - `outcomes`: `charge_outcome(http status)` 200 ve 201 için `Outcome::Charged` döndürür; 0 (cevap yok), 408 (zaman aşımı) ve 502 (Paddle hatası) için `Outcome::Unknown` döndürür, çünkü Paddle tahsilatı zaten yapmış olabilir ve idempotency anahtarları yoktur, bu yüzden tahsilat körü körüne tekrar gönderilmez; 400 ...
@@ -247,8 +251,8 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_use_of_two_rows`: Art arda aynı adı taşıyan iki sunucu: loop satırı ilkinindir ve bir kez sayılır, planın çalıştırmaları ikisinde birlikte ücretsizdir. ScyllaDB ister.
 - `test_use_counted_twice`: 1.19.0'ın iki kez saydığı, sunucusunun sürümü bilinince gider; yalnızca öncekinden azını söyleyen bir sunucuda sayılmış olan kalır. ScyllaDB ister.
 - `test_payments_of_many`: 1500 hesap: ödemelerin değişimi saniyeler içinde cevaplanır, onlar ölçülürken kimse beklemez ve işin ortasında silinebilirler.
-- `test_trials`: Denemeler için admin anahtarı. `GET /api/admin/payments` `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` gösterir (Paddle'dan okunur) ve live `trial: None` taşır.
-- `test_prices`: Admin satılan fiyatları seçer. İç yardımcılar `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
+- `test_trials`: Admin bir planın denemesini kapatır ve açar: fiyatlar, bir checkout ve yine de başlayan bir deneme onu izler, süren bir deneme kalır.
+- `test_prices`: Studio için başka bir kod ve geri dönüş: sitenin gösterdiği, bir checkout'un sattığı, ve fiyatını koruyan bir abonelik.
 
 [part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestse2ebillingpy--sahte-bir-paddle-ile-ödenen-planların-e2e-testleri-ödeme-checkout-webhook-iptal-aşım-tahsilatları-bakiye-denemeler-trial-fiyatlar)
 
@@ -339,6 +343,20 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_jam_nodes`: Limitler başka sunucudaki oyuna ulaşır ve orada biter.
 
 [bölüm 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2ejamspy--game-jamler)
+
+### `e2e/plans.py`
+
+- `test_plan_store`: Plan tablosunun her değişikliği, reddettiği her kelime ve aynı andaki değişiklikler.
+- `test_plan_page`: Planlar sayfasının her rotası, reddettiği her kelime, daha eski bir durum üzerinde bir değişiklik, aynı anda altı tane.
+- `test_plan_prices`: Paddle kodları: hangileri alınır, kimindir, hangileri sorulur, ve anahtarı olmayan bir ortam.
+- `test_plan_checkouts`: Planlar durdurulup fiyatlar değişirken checkout'ta duran ya da zaten ödeyen, artık hiçbir şey satılmadığında da.
+- `test_plan_import`: Env dosyasındaki fiyatlar bir kez veritabanına gider, bir sunucuda o ana kadar ne olursa olsun.
+- `test_plan_gate`: İkinci adım açıkken: her kritik değişikliğin sözleri, ve mail yoldayken değişen bir durum.
+- `test_plans`: Adminin yaptığı bir planın limitleri main'de tutar ve hiçbir hesap bedava plan alamaz.
+- `test_plans_nodes`: Ağın başka bir sunucusunda da tutarlar, herkes sınırsızken de.
+- `test_plans_older_node`: Eski sürümdeki bir node bildiği en büyük planı alır ve hiçbir şey kaybetmez.
+
+[bölüm 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2eplanspy--adminin-planları)
 
 ### `e2e/kumi.py`
 
@@ -521,6 +539,17 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `e2e/sdk_sync.mjs`
 
 - Node script (test fonksiyonu yok; tüm betik bir kontroldür, bir Python takımı başlatır): Web SDK'nın senkronize nesneleri. [part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2esdk_syncmjs--web-sdknın-senkronize-nesneleri)
+
+### `e2e/admin_gate.py`
+
+Her testin her şeyi soran kendi sunucusu vardır, ortak olan ikinci adım olmadan çalışır. [part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2eadmin_gatepy--admin-tarafının-kapısı)
+
+- `test_admin_unlock`: admin tarafını üçüyle açmak, her birinin eksik ya da yanlış olması, ne kadar açık kaldığı ve neyin bitirdiği.
+- `test_admin_confirm`: kritik bir iş ve kodunun çalışmadığı her yol, aynı anda iki kez ve yapıldıktan sonra bir kez daha, bu arada değişen bir ayar, fazla deneme ve fazla posta.
+- `test_admin_guesses`: on yanlış parola ya da kod, kimin duyduğu, açık kalan giriş ve giriş kapalıyken unutulan bir parola.
+- `test_admin_lost_things`: e-posta yok, posta gelmiyor (`ansekai --admin-code`), telefon yok.
+- `test_admin_table`: `critical.cpp` içindeki tablonun her kritik route'u kodunu bekler ve iki dilde de şeyinin adını söyler.
+- `test_every_mail`: her tür postanın iki dilde konusu ve metni vardır.
 
 ### `e2e/security.py`
 

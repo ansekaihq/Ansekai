@@ -1,13 +1,15 @@
-# backend-billing — bölüm 3: para hesapları ve Paddle istemcisi
+# backend-billing — bölüm 3: para hesapları, Paddle istemcisi, fiyatlar ve Planlar sayfası
 
 ## Bu bölüm nedir
 
 **Ansekai**, oyun backend platformudur. Oyuncular ve stüdyolar **planlar** (free, solo, studio, unlimited ve benzerleri) için ödeme yapar. Planları satan taraf **Paddle**'dır (Paddle Billing). Kartları, faturaları ve vergileri Paddle tutar, bu yüzden Ansekai hiçbir zaman kart numarası görmez. Ansekai yalnızca Paddle HTTP API'si ile konuşur ve **webhook**'ları (Paddle'ın bir şey olduğunda bize gönderdiği HTTP çağrıları) alır.
 
-Bu bölüm, billing modülünün iki küçük `.cpp` dosyasını kapsar:
+Bu bölüm, billing modülünün küçük `.cpp` dosyalarını kapsar:
 
 - `money.cpp` saf aritmetiktir. Veritabanı, ağ ve saat kullanmaz. Bir aylık kullanımın ne kadar borç doğurduğunu, bir ay için hangi planın sayılacağını, ayın nerede başlayıp bittiğini, ön ödemeli bakiyenin eski borçları nasıl ödediğini ve bir tahsilat sonucunun ne anlama geldiğini belirler. Saf olduğu için her kuralın `backend/tests/billing_test.cpp` içinde bir birim testi vardır.
 - `paddle.cpp`, Paddle için ince HTTP istemcisidir (libcurl kullanır) ve webhook imzasının kontrolünü yapar. Daha büyük akışların hepsi (ödeme sayfası, abonelikler, haftalık aşım tahsilatı, webhook işleyicisi) `billing.cpp` içinde yaşar (bu kılavuzun başka bir bölümü) ve bu iki dosyayı çağırır.
+- `prices.cpp`, planların ne karşılığında satıldığını tutar: Paddle kodları, `site_settings.prices` içinde.
+- `plan_routes.cpp`, admin tarafının planları yapan ve satan Planlar sayfasının rotalarını ve kritik işlerinin sözlerini tutar.
 
 Burada kullanılan kelimeler: **aşım (overage)**, bir oyunun planın içerdiği kredinin üstünde harcadığı paradır. Hesabın kartından tahsil edilir. **Cent**, her tutarın birimidir ve `int64_t` tam sayı olarak tutulur. **Ay**, `YYYY-MM` biçiminde bir metindir. **Main**, hesapları ve ödemeleri elinde tutan tek sunucudur.
 
@@ -61,10 +63,10 @@ Bir ay için kredisi sayılacak planı seçer. `plans`, hesabın o ay içinde sa
 
 Kurallar, sırayla:
 1. Planlardan herhangi biri unlimited planıysa (`ansekai::auth::kUnlimited`, `find_plan` ile bulunur), hemen onu döndür. Unlimited plan her şeyi karşılar, dolayısıyla o ayın borcu olmaz.
-2. Aksi halde `included_cents` değeri en büyük olan planı döndür. `find_plan`'ın tanımadığı bir plan id'si atlanır.
+2. Aksi halde `included_cents` değeri en büyük olan planı döndür; kredisi aynı olanlardan en çok `included_runs` değeri olanı, sonra en pahalısını, sonra id'ye göre sonuncusunu. `find_plan`'ın tanımadığı bir plan id'si atlanır.
 3. Hiçbir şey seçilmediyse (liste boş ya da hiçbir id bilinmiyor), `now` döndür.
 
-Neden: daha pahalı bir planda başlayan ay, ay içinde sonradan geçilen daha ucuz plana göre tahsil edilmemelidir. Saf fonksiyondur; yan etkisi yoktur. Uç durum: `included_cents` eşitliğinde listedeki ilk plan kazanır (karşılaştırma kesin "büyüktür"dür). `now`'ın bilinmeyen olsa bile olduğu gibi döndürüldüğüne dikkat: çağıran sonuca `find_plan` uygular ve "bulunamadı" durumunu ele almalıdır (`billing.cpp` içindeki çağıran `auto plan = find_plan(...)` yapar).
+Neden: daha pahalı bir planda başlayan ay, ay içinde sonradan geçilen daha ucuz plana göre tahsil edilmemelidir. Saf fonksiyondur; yan etkisi yoktur. Uç durum: listenin sırası hiçbir zaman önemli değildir, böylece aynı aya iki bakış aynı faturayı verir. `now`'ın bilinmeyen olsa bile olduğu gibi döndürüldüğüne dikkat: çağıran sonuca `find_plan` uygular ve "bulunamadı" durumunu ele almalıdır (`billing.cpp` içindeki çağıran `auto plan = find_plan(...)` yapar).
 
 #### `month_range(const std::string &month)` döndürür `std::pair<std::string, std::string>`
 
@@ -110,7 +112,7 @@ Bir webhook imza zamanının bu sunucunun saatinden kaç saniye farklı olabilec
 
 #### Adsız namespace: `struct Endpoint`, `sandbox`, `production`, `fallback`, `collect`
 
-- `struct Endpoint { std::string base_url; std::string api_key; }`, bir ortamın ve anahtarının durduğu yerdir.
+- `struct Endpoint { std::string base_url; std::string api_key; bool keys; }`, bir ortamın, anahtarının ve webhook'unun secret'ının da var olup olmadığının durduğu yerdir.
 - `Endpoint sandbox;` ve `Endpoint production;`, `configure` tarafından doldurulan global değişkenlerdir. `std::string fallback = "sandbox";` varsayılan ortam adıdır.
 - `collect(char *data, size, count, void *output)`, libcurl yazma callback'idir. Alınan baytları `output`'un gösterdiği `std::string`'e ekler ve işlenen bayt sayısını döndürür (daha azını döndürmek curl'ün hatayla durmasına yol açar).
 
@@ -123,6 +125,9 @@ Endpoint'leri saklar. Sandbox URL'si `config.paddle_api_url`'dir, boşsa `https:
 #### `environment()` döndürür `std::string`
 
 Şu anda hangi ortamın kullanımda olduğunu verir: `"sandbox"` ya da `"production"`. `ansekai::site::settings()->paddle_environment` değerini okur (yöneticinin ayarlarda seçtiği). Boşsa `fallback` döndürür (env dosyası değeri, `ANSEKAI_PADDLE_ENVIRONMENT`, varsayılan `sandbox`; `core/config.cpp` başlangıçta başka her değeri reddeder). Metni önce kopyalar, çünkü ayarlar bu çalışırken yeniden yüklenebilir (ayarlar işaretçisi paylaşılan bir anlık görüntüdür). `call` tarafından ve `billing.cpp` içinde birkaç yerde çağrılır (örneğin hangi webhook secret'ının ve ayarların etkin olduğunu seçmek, ayrıca `environment` döndüren durum route'u).
+
+#### `has_keys(const std::string &environment)` döndürür `bool`
+Bir ortamın API anahtarı ve webhook'unun secret'ı var mı. Varsa satış yapabilir, fiyatları bunun üstüne gelir.
 
 #### `call(std::string_view method, const std::string &path, const json &body = nullptr)` döndürür `Answer`
 
@@ -145,7 +150,10 @@ Adımlar:
 Yan etkiler: tek bir engelleyen (blocking) HTTP isteği (20 sn'ye kadar), bu yüzden tutmayı göze alamayacağınız bir kilit tutarken ya da engellememesi gereken bir thread'de çağırmayın. API anahtarı hiçbir zaman loglanmaz. Uç durumlar: anahtar boş olabilir (yapılandırılmamış), bu durumda Paddle 401 ya da 403 cevaplar. JSON olmayan bir gövde, gerçek durumu koruyarak `body`'yi null bırakır. Path URL'ye olduğu gibi konur; çağıranlar kullanıcı girdisini yüzde-kodlamalıdır (billing.cpp içinde müşteri sorgusu için `percent_encode` vardır). Aynı path ve fiil logda göründüğü için path'e asla secret koymayın.
 
 #### `silent()` döndürür `bool`
-Son çağrı bir dakikadan kısa süre önce hiç cevap almadı mı. Tahsilat turları o zaman durur.
+Son çağrı bir dakikadan kısa süre önce hiç cevap almadı mı. Tahsilat turları ve `check_overdue` o zaman durur.
+
+#### `class Place`, `busy()`, `failed(answer)`
+Paddle'ı çağıran bir istek, herkese hizmet eden bir thread'i tutar; Paddle takılırsa 20 saniyeye kadar. Aynı anda `kPlaces` (3) tanesi bekler: müşterisi olmayan bir hesabın checkout'u, cancel, resume, portal, retry, top-up ve bir adminin yazdığı kodlar. Sonraki, `taken` değerini false bulur ve hesabın hiçbir sayacı artmadan `busy()` cevabını verir: `Retry-After` ile 503 `paddle_busy`. `failed`, `problem` sözleriyle 502 `paddle_error`'dur.
 
 #### `problem(const Answer &answer)` döndürür `std::string`
 
@@ -172,11 +180,75 @@ Adımlar:
 
 Önemli: `body`, alındığı gibi ham bayt olmalıdır, ayrıştırılıp yeniden yazılmış JSON olmamalıdır, yoksa HMAC eşleşmez. `billing.cpp` içinde webhook route'unda çağrılır: önce etkin ortamın secret'ıyla, başarısız olursa diğer ortamın secret'ıyla. Diğer secret eşleşirse route `{"ignored": <environment>}` ile cevap verir (Paddle yeniden denemeyi bıraksın diye duyulmuş sayılır, ama hiçbir şeyi değiştirmez). İkisi de eşleşmezse `why` metnini loglar ve 401 `invalid_signature` cevabı verir. `now_seconds` çağıran tarafından verilir (böylece testler saati ayarlayabilir).
 
+### `backend/src/billing/prices.cpp` — planların ne karşılığında satıldığı
+
+Bir Paddle fiyatı koduyla bilinir, `pri_01...` gibi. `site_settings.prices` içinde her ortam için bir **defter** vardır: `{"sandbox": {"sell": [...], "old": [...], "imported": true}, "production": {...}}`. `sell` bir plan ve aralık için en çok bir girdi tutar, `old` değiştirilenlerin hepsini, en yenisi başta. Bir girdi `{plan, interval, id, again, cents, currency, trial, replacedAt}` biçimindedir: `again` aynı fiyatın denemesiz hali, `cents`, `currency` ve `trial` Paddle'ın onun için söylediği, `replacedAt` en son ne zaman satıldığı. 1.25.0 öncesi sürümler aynı sütunu okuyup yazar ve bilmediklerini atlar.
+
+#### `book_from(prices, environment)`, `put_book(...)`, `book_of(environment)`
+Bir ortamın defterini okur ve yazar. `book_of` bellekteki ayarları kullanır. Fiyat olmayan bir girdi atlanır.
+
+#### `runs(environment)` ve `sells(environment)`
+Aynı olmayan iki soru. `runs`: anahtarlar orada ve satılan ya da eski herhangi bir girdi var. O zaman webhook, iptaller, kart sayfası ve tahsilatlar çalışır. `sells`: satılan bir planın fiyatı var. Ancak o zaman checkout vardır, site fiyat gösterir ve admin ödemeleri açabilir ya da oraya taşıyabilir.
+
+#### `sold(environment)`, `price_for(book, plan, interval)`, `price_with(book, code)`, `last_known(book, plan, interval)`
+Satılan planların fiyatları; bir planın ve aralığın `sell` içindeki girdisi, durdurulmuş bir planınki de; bir kodu taşıyan girdi, satılan ya da eski, kendisi ya da denemesiz hali olarak; tutarı bilinen en yeni girdi, beklenen gelir için. Defterin içine bir işaretçi verirler, defter o kadar yaşamalıdır.
+
+#### `still_sold(book, price, now)`
+Yeni bir abonelik bu fiyatla başlayabilir mi? Planı satılıyorsa ya da bir günden kısa süre önce durdurulduysa (`plan_store::kCheckoutFor`) ve fiyat `sell` içindeyse ya da bir günden kısa süre önce değiştirildiyse evet. O an açık duran bir checkout yine düzgün biter. Daha sonra plan verilmez: bir checkout'un proof'unda zaman yoktur, yani eski bir checkout'u bitiren tek şey budur.
+
+#### `owner_of(book, code, plan, interval)`
+Bu kod `id` ya da `again` olarak, satılan ya da eski, zaten kimin; bu plan ve aralık değilse. Bir kod ilk kaydedildiği yere kalıcı olarak aittir. Paddle bir aboneliğin yalnızca fiyatını söyler, bu yüzden başka bir plana geçen bir kod onu ödeyen herkesi taşırdı.
+
+#### `replace(book, plan, interval, next, now)`
+Bir planı başka bir fiyata ya da hiç fiyatsız satar. Önceki `old`'un başına gider, yeni olan oradaysa `old`'dan çıkar. `imported` değerini koyar: bundan sonra env dosyasının sözü geçmez.
+
+#### `listed(price)`, `valid_code(code)`, `offers(prices)`
+Bir Paddle fiyatı, bu sunucunun okuduğu haliyle; içindeki hiçbir şey exception fırlatamaz. Bir metin gerçekten bir kod mu: `pri_` arkasında harf, rakam ve alt çizgi, çünkü bir adresin parçası olur. Fiyatlar, sitenin istediği biçimde.
+
+#### `take_over(database, environment, list)`, `read_list(...)`
+1.25.0'a kadar fiyatlar env dosyasındaydı. Bir main başlarken, `imported` olmayan her ortam için: `sell` içinde girdi varsa yalnızca işaret konur, onları admin önceki bir sürümün sayfasında seçmiştir. Girdi yoksa env dosyasındaki liste `sell`'e gider ve `old` kalır. Boş bir liste için hiçbir şey olmaz. `read_list` satılamayacak olanı atlar ve log onu adıyla yazar: artık kimsenin bakmadığı bir satır bir sunucunun başlamasını asla engellemez. Burada Paddle'a sorulmaz.
+
+#### `learn(database, environment, read)`
+Paddle'ın fiyatlar için söylediğini, yeniyse yanlarına yazar. O sırada ayarların satırı tutulur.
+
+### `backend/src/billing/plan_routes.cpp` — admin tarafının Planlar sayfası
+
+| Method | Path | Ne yapar |
+|---|---|---|
+| GET | `/api/admin/plans` | sayfanın gösterdiği her şey |
+| GET | `/api/admin/plans/price` | Paddle'daki haliyle bir kod, sorguda `environment` ve `id`. 404 `price_not_found`, 409 `payments_not_configured`, 502 `paddle_error`, 503 `paddle_busy` |
+| POST | `/api/admin/plans/create` | kritik: `{revision, plan, prices?}`. `prices`, `{sandbox: {month, year}, production: {month, year}}` biçimindedir, her biri `{id, again}` ya da null. `sold` false değilse plan hemen satılır |
+| POST | `/api/admin/plans/save` | kritik: `{revision, id, limits?, cents?, budgets?, prices?}`, değişen her şey için tek onay. Adı verilmeyen olduğu gibi kalır. `limits`, `cents` ve `budgets` yalnızca plan hiç kimsede olmadıysa (409 `plan_used`). `prices`, `create`'teki gibidir: orada olmayan bir ortam olduğu gibi kalır, null fiyatı kaldırır, ve fiyatı olan bir aralığın adı verilmek zorundadır (400 `invalid_request`) |
+| POST | `/api/admin/plans/sell`, `/api/admin/plans/delete` | kritik: `{revision, id}` |
+| POST | `/api/admin/plans/change` | `{id, name, note, featured}` |
+| POST | `/api/admin/plans/stop`, `/api/admin/plans/trial` | `{id}` ve `{id, on}` |
+
+Her değişiklik `GET /api/admin/plans` cevabının tamamıyla yanıtlanır. Planların kontrolleri [`plan_store.cpp`](../backend-auth/part-1.md) içindedir, fiyatlarınki burada.
+
+#### `page()`
+Yaşayan her plan, `auth::plan_json` gibi, ve `stoppedAt`, `used` (hiç kimsede oldu mu), `accounts`, `subscriptions`, `budgets`, `trial` ve iki ortam için `prices`. Yanlarında `keys` (hangi ortamlara sorulabilir), `environment` (çalışan), `most` ve `revision`.
+
+#### `revision_of(standing)`
+Adminin karar verdiği durum, 16 harf olarak: her plan ve hangi kodun nereye ait olduğu. Paddle'ın bir fiyat için söylediği buna dahil değildir, o biri sayfayı açık tutarken öğrenilir. Her kritik gövde bunu taşır.
+
+#### `read_change(...)`, `carry_out(...)`, `run_change(...)`, `words_of(...)`
+Kritik bir değişiklik önce okunur ve denetlenir, Paddle'a bir transaction dışında sorulur. Sonra `carry_out` ayarları ve bütün planları tek bir transaction içinde tutar, revision'ı veritabanındakiyle karşılaştırır ve değişikliği yapar, ya da 409 `plans_changed` der ve her şeyi belleğe yeniden okur. `keep` olmadan değişikliği geri alır: `words_of`, bir kod postalanmadan önce işin olup olmayacağını böyle bilir. `run_change` rotadır, `words_of` ise `critical::describe`'ın aldığı fonksiyon; ikisi aynı okuyucudan geçer (`create_plan`, `save_plan`, `sell_plan`, `delete_plan`).
+
+#### `read_slot(environment, book, plan, interval, typed, place)`
+Adminin yazdığı bir kod, orada olan girdiye karşı. Aynısına dokunulmaz ve sorulmaz. Başkası için: Paddle'da olmayan, arşivlenmiş ya da her ay veya yıl yenilenmeyen bir kodda `price_not_sold` (400); `price_taken` (409, `plan` ve `interval` ile); dolar değilse `price_currency` (400); denemesi olan ya da başka tutan bir ikizde `price_not_same` (400). Her cevapta ilgili `price` vardır. Kaldırılan bir fiyat hiç sorulmaz. `read_codes` bunu bir değişikliğin bütün kodları için yapar, hepsi Paddle'da tek bir yer tutar.
+
+#### `month_differs(stored, plan, slots)`
+Gerçek parada ay, planın söylediği kadar tutar, yoksa `price`, `listed` ve `paddle` ile 409 `price_differs`. Değişikliğin tamamı bilindikten sonra bakılır, yani bir planın fiyatı ve kodu, önce orada ne olursa olsun, tek kayıtta birlikte değişir. İkisine de dokunmayan bir kayıt, env dosyasından gelen ve başka tutan bir fiyata takılmaz. Test ortamında fark yalnızca sözlerde bir satırdır.
+
+#### `limits_text`, `price_text`, `save_words`, `add_notes`
+Postaların İngilizce ve Türkçe sözleri: bir kaydın neyi değiştirdiği, her sayı ve her fiyat önceki ve sonraki haliyle, her limit, bir fiyat koduyla, Paddle'daki adıyla, tutarı ve denemesiyle, plan ve Paddle farklıysa ne dedikleri, ve çalışan ortamın ilk fiyatıysa, planı satılmıyorken de, ödemelerin bununla başladığı (`runs`).
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlamı |
 |---|---|---|
 | `kTimeoutSeconds` | 20 | Bir Paddle API çağrısının toplam zaman aşımı |
+| `kPlaces` | 3 | Aynı anda Paddle'ı bekleyen istekler |
 | `kSignatureTolerance` | 300 sn | Bir webhook imzası için kabul edilen en büyük saat farkı (her iki yönde) |
 | Sandbox temel URL'si | `https://sandbox-api.paddle.com` | `ANSEKAI_PADDLE_API_URL` ayarlanmadıkça kullanılır |
 | Production temel URL'si | `https://api.paddle.com` | `ANSEKAI_PADDLE_API_URL` ayarlanmadıkça kullanılır |

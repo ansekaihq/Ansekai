@@ -7,7 +7,7 @@ The page is a server component: it loads the user on the server. The cards that 
 
 ## Where it sits
 - Who calls it: Next's router for the URL `/dashboard/account`. Links to it come from `dashboard/dashboard-nav.tsx`, `dashboard/layout.tsx` (avatar link) and `components/billing/spend-limit.tsx`.
-- What it calls: `getCurrentUser`, `getBilling`, `getGames` from `@/lib/auth`; `siteOrigin` from `@/lib/site`; the shared `Notifications` and `SpendLimit` components; `plans` from `@/lib/site-data`; `initials` from `@/lib/initials`; `AppMark` from `@/components/ui/app-mark`; and the backend routes `/api/account/*` and `/api/oauth/apps*`.
+- What it calls: `getCurrentUser`, `getBilling`, `getGames` from `@/lib/auth`; `siteOrigin` from `@/lib/site`; the shared `Notifications` and `SpendLimit` components; `ownPlan` and `freePlan` from `@/lib/plans`; `initials` from `@/lib/initials`; `AppMark` from `@/components/ui/app-mark`; and the backend routes `/api/account/*` and `/api/oauth/apps*`.
 
 ## Files
 | File | What it holds | Where to read |

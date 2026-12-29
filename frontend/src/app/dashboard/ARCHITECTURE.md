@@ -74,5 +74,5 @@ Slow parts are wrapped in `<Suspense>` so the shell streams first. Repeated `/ap
 1. Nav link: add to `links` in `dashboard-nav.tsx`, add the label to `dashboard` in `@/lib/i18n` (English and Turkish), create the route folder.
 2. Create-game error: add the code to `errorMessages` in `games-panel.tsx`; backend must return `{ error: "code" }`.
 3. Banner: new async component in `layout.tsx` like `PlanNotice`, words in `@/lib/i18n`, place it in the `<Suspense>` in `DashboardLayout`.
-4. Plan card: edit `Overview` in `page.tsx`; names and prices come from `plans` in `@/lib/site-data`.
+4. Plan card: edit `Overview` in `page.tsx`; name and price come from `ownPlan(user)` in `@/lib/plans`, which is `planInfo` of the user.
 5. Dialog field: add state, input, JSON body field in `submit`, and backend handling.

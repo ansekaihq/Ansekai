@@ -127,10 +127,10 @@ Layout'un kendisi. Yapı: bir sayfa `div`'i, `Logo` (`/dashboard` adresine bağl
 Sayfa başlığı "Games · Ansekai".
 
 #### `Overview()`
-Async sunucu bileşeni. Kullanıcıyı alır; yoksa `redirect("/login")`. Sonra oyunları ve bölgeleri paralel yükler (`getGames()` backend OK olmayan bir cevap verirse hata fırlatır, `getRegions()` hata durumunda boş liste ve varsayılan "" döndürür). Şunları hesaplar: `unlimited` (plan "unlimited"); `@/lib/site-data` içindeki `plans` içinde bulunan `plan` (yedek: ilk plan, Solo); `used` = `games.length / user.gameLimit`, en çok 1 ile sınırlı (limit yoksa 0). Şunları çizer:
+Async sunucu bileşeni. Kullanıcıyı alır; yoksa `redirect("/login")`. Sonra oyunları, bölgeleri ve siteyi paralel yükler (`getGames()` backend OK olmayan bir cevap verirse hata fırlatır, `getRegions()` hata durumunda boş liste ve varsayılan "" döndürür). Şunları hesaplar: `unlimited` (plan "unlimited"); `plan` = `ownPlan(user, site.plans)`: adı ve fiyatı, artık kimse satın alamasa da; `used` = `games.length / user.gameLimit`, en çok 1 ile sınırlı (limit yoksa 0). Şunları çizer:
 - Karşılama: "Welcome, {displayName}" ve e-posta.
 - `games`, `user.gameLimit`, `regions.regions`, `regions.default` ile `GamesPanel`.
-- Bir plan kartı (`aside`): büyücü (mage) resmi (`priority`), "Your plan", plan adı ("Unlimited" veya plan.name), bir fiyat satırı (sınırsız için "Free every limit of this server is lifted", değilse fiyat ve not), kullanım metni ("N games, no limit" veya "N of L games used" ve `role="img"` taşıyan, genişliği `used * 100%` olan bir ölçer (meter) `div`'i) ve sınırsız olmayan kullanıcılar için `/dashboard/plans` adresine giden, canlı planda "Change plan", değilse "Upgrade plan" yazan bir düğme bağlantısı.
+- Bir plan kartı (`aside`): büyücü (mage) resmi (`priority`), "Your plan", plan adı ("Unlimited" veya plan.name), bir fiyat satırı (sınırsız için "Free every limit of this server is lifted", değilse fiyat ve not), kullanım metni ("N games, no limit" veya "N of L games used" ve `role="img"` taşıyan, genişliği `used * 100%` olan bir ölçer (meter) `div`'i) ve sınırsız olmayan kullanıcılar için `/dashboard/plans` adresine giden, daha pahalı bir plan satılıyorsa (`plan.dearer`) "Upgrade plan", değilse "Change plan" yazan bir düğme bağlantısı.
 
 #### `DashboardPage()` (varsayılan dışa aktarım)
 `Overview` bileşenini `<Suspense fallback={null}>` içine sarar.
@@ -175,5 +175,5 @@ Yukarıdaki her şeyin stilleri (sayfa, header, nav, oyun listesi, dialog, plan 
 1. Bir nav bağlantısı eklemek: `dashboard-nav.tsx` içinde `links` listesine bir girdi ekleyin (`plans` gibi koşullu olup olmayacağına karar verin); etiketini `@/lib/i18n` içinde hem `english` hem `turkish` altındaki `dashboard` bölümüne ekleyin; `app/dashboard` altında rota klasörünü oluşturun.
 2. Yeni bir oyun oluşturma hatası eklemek: kodu `games-panel.tsx` içindeki `errorMessages` listesine ekleyin ve backend `/api/games` rotasının bu kodu `{ error: "code" }` olarak döndürmesini sağlayın.
 3. Bir bant (banner) eklemek: `layout.tsx` içinde `PlanNotice` gibi başka bir async bileşen yazın, metinlerini her dil için `@/lib/i18n` içindeki `dashboard` bölümüne ekleyin ve `DashboardLayout` içinde `<Suspense>` içine yerleştirin.
-4. Plan kartının gösterdiğini değiştirmek: `page.tsx` içindeki `Overview` bileşenini düzenleyin; plan adları ve fiyatları `@/lib/site-data` içindeki `plans` listesinden gelir.
+4. Plan kartının gösterdiğini değiştirmek: `page.tsx` içindeki `Overview` bileşenini düzenleyin; planın adı ve fiyatı sunucudan kullanıcıyla birlikte gelir (`planInfo`).
 5. Oluşturma iletişim kutusuna bir alan eklemek: `GamesPanel` içine state ekleyin, forma bir girdi koyun, `submit` içinde JSON gövdesine dahil edin ve backend rotasında işleyin.

@@ -192,6 +192,39 @@ Hediyenin her alanı denetlenir. Sonra herkese, jam'de oyunu olanlara, tek kişi
 #### `test_jam_nodes(admin, path)`
 Başka sunucuda bir jam için açılan oyunun limitleri orada ilk andan vardır ve ayarları jam'leri bilir. Başka jam'e geçiş, yer değiştirme ve sahibinin çıkarılması kilitlerle birlikte sunucuya hemen ulaşır. Main ortada yokken limitleri kendisi bitirir ve planın üstündeki loop'lar durur.
 
+### `Ansekai/backend/tests/e2e/plans.py` — adminin planları
+
+`new_plan` veritabanına bir plan yazar, bazı sayıları değişmiş bir Studio kopyası, main de okumak için yeniden başlar.
+
+#### `test_plan_store(admin, path)`
+Derlemede sunucunun yanında duran `plan_store_test`'i çalışmanın veritabanında çalıştırır. Derlenmemişse atlanır.
+
+`own_plans` bir teste Planlar sayfasını verir ve testin yaptığı her şeyi kaldırır. `look_again`, SQL ile yapılan bir değişiklikten sonra sunucuya planları ve fiyatları yeniden okutur.
+
+#### `test_plan_page(admin, path)`
+`GET /api/admin/plans`'ın gösterdiği, başka herkese kapalı her rota, ve yeni bir planın, sözlerinin, limitlerinin ve fiyatının reddedildiği her kelime. Tek bir kaydetme limitleri, fiyatı ve kodları alır, adı verilmeyen olduğu gibi kalır. Eski bir revision üzerinde, revision'sız ve SQL ile yapılan bir değişiklikten sonra kritik bir iş 409 `plans_changed` alır ve hiçbir şey yapmaz. Aynı revision üzerinde aynı anda altı değişiklik: biri yapılır. Limitler, plan birinde olana kadar değişir. Durdurmak ve silmek, planın kimde olduğuyla.
+
+#### `test_plan_prices(admin, path)`
+Paddle'daki haliyle bir kod. Kodlarıyla yapılan bir plan, biri yanlışsa hiç yapılmaz. Yalnızca yeni bir kod sorulur, kaldırılan sorulmaz, Paddle takılıyken de. Bir koda karşı her neden. Bir kod başka bir plana ya da aralığa asla geçmez, silinmiş bir plandan da. Gerçek parada ay, planın söylediği kadar tutar, planın fiyatı da koduyla birlikte tek kaydetmede taşınır, ileri ve geri. Anahtarı olmayan bir ortam.
+
+#### `test_plan_checkouts(admin, path)`
+Açık duran bir checkout, planı durdurulduktan ya da fiyatı değiştikten sonra bir gün boyunca düzgün biter, daha sonra bitmez. Beklenen gelir her aboneliğin ödediğini sayar. Hiçbir planda olmayan bir fiyata taşınan abonelik planını korur, böyle bir fiyatla gelen yenisi hiçbir şey vermez, admin ikisini de bir kez duyar. Hiç fiyat kalmayınca webhook, iptal ve kart sayfası sürer, ödemeler açılamaz ve oraya taşınamaz.
+
+#### `test_plan_import(admin, path)`
+Main'i bir sunucunun olabileceği her durumla başlatır: fiyat yok, bir kez env dosyasına dönmüş, kendininkiler var, hepsini kaldırmış, satılamayacak satırları olan bir env dosyası, herkes sınırsız, env dosyasında hiçbir şey yok.
+
+#### `test_plan_gate()`
+İkinci adımı açık bir sunucu. Her kritik değişikliğin kodlara kadar sözleri, İngilizce ve Türkçe. Paddle'ın ya da sunucunun reddettiği, bir kod gitmeden önce bilinir. Bu arada planlar değiştiyse doğru bir kod hiçbir şey yapmaz. Her değişiklik için bir mail, fiyat, bir limit ve iki ortamın kodları tek kaydetmede değişse de.
+
+#### `test_plans(admin, path)`
+`/api/site` ve `/api/admin/state`'in verdiği haliyle üç plan, sonra satılan bir plan ve satılmayan bir plan daha. Bir hesap ikisini de kendi alamaz, daha pahalı planı olan da. Admin verir ve her limit tutar: oyunlar, loop'lar, tick'ler, odalar, bulut kayıtları, önbellek, kendi mail hesapları, mailler giderken de. Maillerde ve `planInfo`'da adı yazar; `planInfo`'da limitleri de vardır, kimsenin satın alamadığı bir planınkiler de. Başvuru yalnızca satılanı alır. Hiçbir tabloda olmayan bir id Solo sayılır ve hiçbir şeyi durdurmaz. Herkes sınırsızken admin planları yine olduğu gibi görür.
+
+#### `test_plans_nodes(admin, path)`
+Başka bir sunucudaki oyun: plan hesapla birlikte, aynı sayılarla oradadır ve limitleri tutar. Başka bir plan ve herkes sınırsız da oraya ulaşır. Test, main gibi imzaladığı bir ticket ile bir sunucunun tutamayacağı sayılarda planlar gönderir: 409, hesap olduğu gibi kalır.
+
+#### `test_plans_older_node(admin, path)`
+`E2E_OLDER_NODE` ister, planlar tablosundan önceki bir sürümün sunucusu. Bilmediği bir plan orada Live olur, hiçbir şey durmaz ve hesap teslim edilmemiş sayılır.
+
 ### `Ansekai/backend/tests/e2e/website.py` — site: kurulum, yönetici tarafı, dokümanlar, durum, ön kayıt, sayılar
 
 Birkaç test bir oturumu paylaşır: `test_setup` `(admin cookie, admin path)` döndürür ve çalıştırıcı bunları diğer testlere verir ("needs admin"). "Admin path", yöneticinin `X-Ansekai-Admin` başlığında göndermesi gereken gizli 16 onaltılık karakterlik bir dizgedir; onsuz yönetici yolları 404 cevaplar (yokmuş gibi görünürler). `X-Ansekai-Client` (ön yüzün bildirdiği ziyaretçi IP'si) ve `X-Ansekai-Frontend` (isteğin ön yüzden geldiğini kanıtlayan bir sır) başlıkları, testler tarafından internetten gelen bir yabancı gibi davranmak için sahte olarak gönderilir.

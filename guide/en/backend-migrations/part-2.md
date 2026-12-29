@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 210 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
+# backend-migrations — part 2: migrations 128 to 215 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 210, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 215, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -87,7 +87,7 @@ Adds `site_settings.trials` JSONB default `{}`. The admin turns the trial of eac
 
 ### `141_prices.sql` — Paddle prices per environment
 
-Adds `site_settings.prices` JSONB default `{}`, shape `{"sandbox": {"sell": [...], "old": [...]}}`. An environment without entries sells the prices of the env file. Old ones are not sold, but a subscription on one keeps its plan.
+Adds `site_settings.prices` JSONB default `{}`, shape `{"sandbox": {"sell": [...], "old": [...]}}`. Since 1.25.0 every price stands here, the env file is read once. Old ones are not sold, but a subscription on one keeps its plan.
 
 ### `142_google_link_docs.sql` — Google sign in and password registrations
 
@@ -364,6 +364,21 @@ Changes `admin-side` (how the admin gives a gift, and who is in at once) and `pl
 ### `210_ready_mail_docs.sql`: the docs of addresses from Ansekai
 Changes four pages with `replace`: `mail` (how a game gets an address, testers, the mails of a day, what keeps the address good, which proof of an email counts, what code hears), `plans-and-billing` (the numbers of the plans, the price, what stops at a limit, and that a plan that was given goes on from the balance), `admin-side` (the page **Mail**) and `configuration` (the six settings of Amazon SES). No table changes, those are in 206.
 
+### `211_plans.sql`: the plans in the database
+Makes the table `plans`: the id that is there for good, name and notes in both languages, the price in cents, every limit with its range as a CHECK, and when a plan was stopped and deleted. Solo is the only one without a price and is never stopped or deleted. Solo, Studio and Live are written with the numbers the build had. The CHECK of 002 on `users.plan` goes, an account may have any plan of the table. A node gets the other plans with the accounts that have them. See [`plans.cpp`](../backend-auth/part-1.md#srcauthplanscpp--the-plan-table).
+
+### `212_admin_gate.sql`: opening the admin side, and critical actions
+`sessions.admin_until` (until when this session may use the admin side) and `sessions.admin_ready_at` (when a sign in with the password and the second step made it). `second_factor_tickets.with_password`: the first step was the password. `users.admin_fails` and `admin_fails_since`: wrong passwords and codes on the admin side, apart from those of the sign in. Table `admin_confirms`: what waits for the code of a mail, one row for each ticket with hashes, the digest of the request, its words, the tries, and when it was used or runs out.
+
+### `213_plan_prices.sql`: what a subscription pays
+`billing_subscriptions` gets `price_id`, `price_cents` and `currency`, written with every event of Paddle. A plan gets other prices over time and a subscription keeps its own: the panel shows it, and the expected revenue counts with it. Rows from before are empty until the hourly check asked Paddle about them once, those in a free trial until the event that ends it. The prices of the plans stay in `site_settings.prices` of 141, the file says which fields their entries have now.
+
+### `214_plans_docs.sql`: the docs of plans, the codes of the admin side and the prices
+The page `admin-side` gets the page Plans, opening the admin side with password, app and mail, what asks again, and what to do when no mail arrives. `plans-and-billing` says that the three plans are what a new server starts with, that a plan somebody has never changes, and what it means that one isn't sold any more. `configuration` gets the settings of Paddle, where the prices went and `ansekai --admin-code`. Small changes in `installing`, `balance`, `mail`, `cluster`, `errors` and `rooms`.
+
+### `215_refused_trials.sql`: a trial that must end
+One column on `billing_subscriptions`: `trial_refused`. It is true for a trial that began while the admin had the trial of its plan turned off. The server decides it once, when it first keeps the subscription, so a trial that runs already is never ended by the switch. The billing thread ends the refused ones, also an hour later when Paddle was away.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -396,11 +411,11 @@ Changes four pages with `replace`: `mail` (how a game gets an address, testers, 
 - 139's trigger is the only place plan history is written; do not insert by hand.
 - 134 only touches descriptions equal to the old default.
 - 154 and 162 depend on the docs text containing the tag.
-- 198 depends on the text of the page `mail` from 196, and 199 on the text from 198. 210 depends on the texts these left in `mail`, and on 203 in `admin-side`.
+- 198 depends on the text of the page `mail` from 196, and 199 on the text from 198. 210 depends on the texts these left in `mail`, and on 203 in `admin-side`. 214 depends on the texts of 210 in `mail` and `admin-side`, and on 209.
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `211_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `215_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: a bytes column and a helper like in 143, triggers for each statement like in 177, a backfill, and update `leave_storage()`.
