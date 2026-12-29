@@ -19,7 +19,7 @@ namespace ansekai::http
     // Server code and its Kumi graph need more, only the routes under these paths take it: 64 KB of code and 512 KB of graph fit
     inline constexpr std::size_t kMaxLargeRequestSize = 640 * 1024;
     // Routes that take code or long text, a POST to them reaches the bigger limit
-    inline constexpr std::array<std::string_view, 12> kLargeRequestPaths = {
+    inline constexpr std::array<std::string_view, 13> kLargeRequestPaths = {
         "/api/game/plugins",
         "/api/game/loops",
         "/api/game/rooms",     // Room templates
@@ -31,6 +31,7 @@ namespace ansekai::http
         "/mcp",                // An AI assistant saves code through it like the panel does
         "/api/network/rooms",  // The code of a room and the writes of many, when a call between servers goes over HTTP
         "/api/network/data",
+        "/api/network/mail",   // A mail with its pictures on its way to the main
         "/api/admin/jams/logo",
     };
 

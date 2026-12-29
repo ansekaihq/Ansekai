@@ -54,30 +54,33 @@ namespace
 
     // The columns of usage_days in the order of the numbers below
     #define ANSEKAI_DAY_COLUMNS "read_bytes, write_bytes, download_bytes, runs, plugin_cpu_micros, plugin_byte_seconds, loop_ticks, loop_cpu_micros, loop_byte_seconds, " \
-                                "room_ticks, room_cpu_micros, room_byte_seconds"
+                                "room_ticks, room_cpu_micros, room_byte_seconds, mails"
 
-    std::array<int64_t, 12> numbers_of(const Traffic &traffic)
+    constexpr std::size_t kNumbers = 13;
+    constexpr std::size_t kNumbersBefore = 12; // Of a server that knows no mails yet
+
+    std::array<int64_t, kNumbers> numbers_of(const Traffic &traffic)
     {
         return {traffic.read, traffic.write, traffic.file_downloads, traffic.runs, traffic.cpu_micros, traffic.run_byte_seconds,
                 traffic.ticks - traffic.room_ticks, traffic.tick_cpu_micros - traffic.room_cpu_micros, traffic.loop_byte_seconds - traffic.room_byte_seconds,
-                traffic.room_ticks, traffic.room_cpu_micros, traffic.room_byte_seconds};
+                traffic.room_ticks, traffic.room_cpu_micros, traffic.room_byte_seconds, traffic.mails};
     }
 
-    Parts parts_of(const std::array<double, 12> &at)
+    Parts parts_of(const std::array<double, kNumbers> &at)
     {
         return {.use = {.read = at[0], .write = at[1], .downloads = at[2], .runs = at[3], .plugin_cpu_micros = at[4], .plugin_byte_seconds = at[5], .ticks = at[6], .loop_cpu_micros = at[7],
-                        .loop_byte_seconds = at[8]},
+                        .loop_byte_seconds = at[8], .mails = at[12]},
                 .room_ticks = at[9],
                 .room_cpu_micros = at[10],
                 .room_byte_seconds = at[11]};
     }
 
-    std::array<double, 12> numbers_of(const Parts &parts)
+    std::array<double, kNumbers> numbers_of(const Parts &parts)
     {
         const Use &use = parts.use;
 
         return {use.read, use.write, use.downloads, use.runs, use.plugin_cpu_micros, use.plugin_byte_seconds, use.ticks, use.loop_cpu_micros, use.loop_byte_seconds, parts.room_ticks,
-                parts.room_cpu_micros, parts.room_byte_seconds};
+                parts.room_cpu_micros, parts.room_byte_seconds, use.mails};
     }
 
     // What of the month no day is known of: it was used before days were counted
@@ -304,7 +307,7 @@ namespace
                 json services = ansekai::usage::costs::services_json(parts, runs[*row[0]][day]);
 
                 days.push_back({day, fine(dollars_in(services, "rooms")), fine(dollars_in(services, "plugins")), fine(dollars_in(services, "realtime")), fine(dollars_in(services, "files")),
-                                fine(dollars_in(services, "loops"))});
+                                fine(dollars_in(services, "loops")), fine(dollars_in(services, "mails"))});
                 dated += all_dollars(services);
                 paid += runs[*row[0]][day];
                 whole = whole + parts;
@@ -407,13 +410,13 @@ void ansekai::usage::costs::add_day(Database &database, const std::string &game_
     }
 
     database.query("INSERT INTO usage_days AS d (game_id, day, " ANSEKAI_DAY_COLUMNS ") SELECT id, (now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint, $4::bigint, $5::bigint, $6::bigint, "
-                   "$7::bigint, $8::bigint, $9::bigint, $10::bigint, $11::bigint, $12::bigint, $13::bigint FROM games WHERE id = $1 ON CONFLICT (game_id, day) DO UPDATE SET "
+                   "$7::bigint, $8::bigint, $9::bigint, $10::bigint, $11::bigint, $12::bigint, $13::bigint, $14::bigint FROM games WHERE id = $1 ON CONFLICT (game_id, day) DO UPDATE SET "
                    "read_bytes = d.read_bytes + EXCLUDED.read_bytes, write_bytes = d.write_bytes + EXCLUDED.write_bytes, download_bytes = d.download_bytes + EXCLUDED.download_bytes, "
                    "runs = d.runs + EXCLUDED.runs, plugin_cpu_micros = d.plugin_cpu_micros + EXCLUDED.plugin_cpu_micros, "
                    "plugin_byte_seconds = d.plugin_byte_seconds + EXCLUDED.plugin_byte_seconds, loop_ticks = d.loop_ticks + EXCLUDED.loop_ticks, "
                    "loop_cpu_micros = d.loop_cpu_micros + EXCLUDED.loop_cpu_micros, loop_byte_seconds = d.loop_byte_seconds + EXCLUDED.loop_byte_seconds, "
                    "room_ticks = d.room_ticks + EXCLUDED.room_ticks, room_cpu_micros = d.room_cpu_micros + EXCLUDED.room_cpu_micros, "
-                   "room_byte_seconds = d.room_byte_seconds + EXCLUDED.room_byte_seconds",
+                   "room_byte_seconds = d.room_byte_seconds + EXCLUDED.room_byte_seconds, mails = d.mails + EXCLUDED.mails",
                    values);
 }
 
@@ -435,7 +438,7 @@ std::map<std::string, GameUse> ansekai::usage::costs::use_of(Database &database,
             games[id].month = use;
 
             // What waits in the meter belongs to today
-            if (Parts waits = *clock[0] == month ? parts_of([&] { std::array<double, 12> at{}; std::ranges::copy(numbers_of(ansekai::usage::meter().pending(id)), at.begin()); return at; }()) : Parts{}; waits.any())
+            if (Parts waits = *clock[0] == month ? parts_of([&] { std::array<double, kNumbers> at{}; std::ranges::copy(numbers_of(ansekai::usage::meter().pending(id)), at.begin()); return at; }()) : Parts{}; waits.any())
             {
                 games[id].days[std::stoi(*clock[1])] = waits;
             }
@@ -446,7 +449,7 @@ std::map<std::string, GameUse> ansekai::usage::costs::use_of(Database &database,
                                           "AND d.day >= to_date($2 || '-01', 'YYYY-MM-DD') AND d.day < to_date($2 || '-01', 'YYYY-MM-DD') + interval '1 month'",
                                           {account, month}))
     {
-        std::array<double, 12> at{};
+        std::array<double, kNumbers> at{};
 
         for (std::size_t index = 0; index < at.size(); index++)
         {
@@ -508,14 +511,14 @@ std::map<std::string, GameUse> ansekai::usage::costs::use_from(const json &body)
         for (const auto &[name, numbers] : (told.contains("days") && told["days"].is_object() ? told["days"] : json::object()).items())
         {
             int day = name.size() <= 2 && std::ranges::all_of(name, [](char sign) { return sign >= '0' && sign <= '9'; }) && !name.empty() ? std::stoi(name) : 0;
-            std::array<double, 12> at{};
+            std::array<double, kNumbers> at{};
 
-            if (day < 1 || day > 31 || !numbers.is_array() || numbers.size() < at.size() || !std::ranges::all_of(numbers, [](const json &number) { return number.is_number(); }))
+            if (day < 1 || day > 31 || !numbers.is_array() || numbers.size() < kNumbersBefore || !std::ranges::all_of(numbers, [](const json &number) { return number.is_number(); }))
             {
                 continue;
             }
 
-            for (std::size_t index = 0; index < at.size(); index++)
+            for (std::size_t index = 0; index < std::min(at.size(), numbers.size()); index++)
             {
                 at[index] = safe(numbers[index].get<double>());
             }
@@ -557,6 +560,11 @@ json ansekai::usage::costs::services_json(const Parts &parts, double paid_runs)
     if (use.downloads > 0)
     {
         services["files"] = {{"downloadBytes", use.downloads}, {"dollars", use.downloads / kGigabyte * kFileDownloadDollarsPerGb}};
+    }
+
+    if (use.mails > 0)
+    {
+        services["mails"] = {{"count", use.mails}, {"dollars", use.mails / 1e3 * kDollarsPerThousandMails}};
     }
 
     if (use.ticks > 0 || use.loop_cpu_micros > 0 || use.loop_byte_seconds > 0)

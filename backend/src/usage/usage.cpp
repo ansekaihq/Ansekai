@@ -69,6 +69,7 @@ namespace
         double loop_memory = 0;
         double loop_cpu = 0;
         double ticks = 0;
+        double mails = 0;
 
         double plugins() const
         {
@@ -82,7 +83,7 @@ namespace
 
         double total() const
         {
-            return traffic + downloads + plugins() + loops();
+            return traffic + downloads + plugins() + loops() + mails;
         }
     };
 
@@ -111,24 +112,28 @@ namespace
         costs.loop_memory = megabyte_minutes(month.loop_byte_seconds) * ansekai::usage::kDollarsPerMegabyteMinute;
         costs.loop_cpu = month.loop_cpu_micros / 1000000.0 * ansekai::usage::kDollarsPerCpuSecond;
         costs.ticks = month.ticks / 1000000.0 * ansekai::usage::kDollarsPerMillionTicks;
+        costs.mails = month.mails / 1000.0 * ansekai::usage::kDollarsPerThousandMails;
 
         return costs;
     }
 
     // The columns that local_month and the usage of one game read, after the id of the game
     #define ANSEKAI_MONTH_COLUMNS "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), COALESCE(f.download_bytes, 0), COALESCE(p.runs, 0), " \
-                                  "COALESCE(p.cpu_micros, 0), COALESCE(p.byte_seconds, 0), COALESCE(l.ticks, 0), COALESCE(l.cpu_micros, 0), COALESCE(l.byte_seconds, 0)"
+                                  "COALESCE(p.cpu_micros, 0), COALESCE(p.byte_seconds, 0), COALESCE(l.ticks, 0), COALESCE(l.cpu_micros, 0), COALESCE(l.byte_seconds, 0), " \
+                                  "COALESCE(m.mails, 0)"
 
     #define ANSEKAI_MONTH_JOINS "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
                                 "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
                                 "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
-                                "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
+                                "LEFT JOIN mail_usage m ON m.game_id = g.id AND m.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
 
     // The same joins for a month that is over, the first day of it is $2
     #define ANSEKAI_CLOSED_MONTH_JOINS "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = $2::date " \
                                        "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = $2::date " \
                                        "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = $2::date " \
-                                       "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = $2::date "
+                                       "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = $2::date " \
+                                       "LEFT JOIN mail_usage m ON m.game_id = g.id AND m.month = $2::date "
 
     // The month of one game from the columns above that start at first, with what is still in the meter
     Month month_from(const ansekai::db::Row &row, std::size_t first, const Traffic &pending)
@@ -143,7 +148,8 @@ namespace
                 at(5) + static_cast<double>(pending.run_byte_seconds),
                 at(6) + static_cast<double>(pending.ticks),
                 at(7) + static_cast<double>(pending.tick_cpu_micros),
-                at(8) + static_cast<double>(pending.loop_byte_seconds)};
+                at(8) + static_cast<double>(pending.loop_byte_seconds),
+                at(9) + static_cast<double>(pending.mails)};
     }
 
     // Every game of the account on this server, deleted ones too since their use stays on the bill
@@ -371,7 +377,8 @@ namespace
                           ahead(used.plugin_byte_seconds),
                           here.ticks + running.ticks * remaining + ahead(elsewhere.ticks),
                           here.loop_cpu_micros + running.micros * remaining + ahead(elsewhere.loop_cpu_micros),
-                          here.loop_byte_seconds + running.bytes * remaining + ahead(elsewhere.loop_byte_seconds)};
+                          here.loop_byte_seconds + running.bytes * remaining + ahead(elsewhere.loop_byte_seconds),
+                          ahead(used.mails)};
 
         Costs spent_account = costs_of(used, plan.included_runs);
         Costs estimate = costs_of(expected, plan.included_runs);
@@ -399,13 +406,14 @@ namespace
                        {"gameDollars", spent.total()},
                        {"spentDollars", spent_account.total()},
                        {"estimatedDollars", estimate.total()}, // Use only, the plan is shown on its own
-                       {"estimate", {{"traffic", estimate.traffic}, {"plugins", estimate.plugins()}, {"loops", estimate.loops()}, {"downloads", estimate.downloads}}},
+                       {"estimate", {{"traffic", estimate.traffic}, {"plugins", estimate.plugins()}, {"loops", estimate.loops()}, {"downloads", estimate.downloads}, {"mails", estimate.mails}}},
                        {"monthEnd", std::format("{:%F}", month_end - std::chrono::days(1))}}},
                      {"prices",
                       {{"cpuSecond", ansekai::usage::kDollarsPerCpuSecond},
                        {"megabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute},
                        {"millionTicks", ansekai::usage::kDollarsPerMillionTicks},
-                       {"millionRuns", kDollarsPerMillionRuns}}},
+                       {"millionRuns", kDollarsPerMillionRuns},
+                       {"thousandMails", ansekai::usage::kDollarsPerThousandMails}}},
                      {"realtime",
                       {{"month", *row[4]},
                        {"readBytes", game.read},
@@ -445,7 +453,8 @@ namespace
                        {"downloadBytes", game.downloads},
                        {"uploadBytes", std::stoll(*row[9]) + pending.file_uploads},
                        {"dollars", spent.downloads},
-                       {"dollarsPerGb", ansekai::usage::kFileDownloadDollarsPerGb}}}};
+                       {"dollarsPerGb", ansekai::usage::kFileDownloadDollarsPerGb}}},
+                     {"mails", {{"count", game.mails}, {"dollars", spent.mails}}}};
 
         return {.body = body.dump()};
     }
@@ -534,6 +543,16 @@ void Meter::add_files(const std::string &game_id, int64_t downloaded, int64_t up
 }
 
 /**
+ * Count a mail over an address of ours
+ */
+void Meter::add_mail(const std::string &game_id)
+{
+    std::scoped_lock lock(mutex_);
+
+    games_[game_id].mails++;
+}
+
+/**
  * Count the memory that a loop or a room held for some time
  */
 void Meter::add_loop_memory(const std::string &game_id, int64_t byte_seconds, bool room)
@@ -612,6 +631,15 @@ void Meter::flush(Database &database)
                            "ON CONFLICT (game_id, month) DO UPDATE SET download_bytes = storage_usage.download_bytes + EXCLUDED.download_bytes, "
                            "upload_bytes = storage_usage.upload_bytes + EXCLUDED.upload_bytes",
                            {game->first, std::to_string(game->second.file_downloads), std::to_string(game->second.file_uploads)});
+
+            // Few games send any
+            if (game->second.mails > 0)
+            {
+                database.query("INSERT INTO mail_usage (game_id, month, mails) SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint FROM games WHERE id = $1 "
+                               "ON CONFLICT (game_id, month) DO UPDATE SET mails = mail_usage.mails + EXCLUDED.mails",
+                               {game->first, std::to_string(game->second.mails)});
+            }
+
             ansekai::usage::costs::add_day(database, game->first, game->second);
             transaction.commit();
         }
@@ -641,6 +669,7 @@ void Meter::flush(Database &database)
                 kept.room_byte_seconds += game->second.room_byte_seconds;
                 kept.file_downloads += game->second.file_downloads;
                 kept.file_uploads += game->second.file_uploads;
+                kept.mails += game->second.mails;
             }
 
             throw;
@@ -684,7 +713,8 @@ bool Use::any() const
 json ansekai::usage::use_json(const Use &use)
 {
     return {{"readBytes", use.read}, {"writeBytes", use.write}, {"downloadBytes", use.downloads}, {"runs", use.runs}, {"pluginCpuMicros", use.plugin_cpu_micros},
-            {"pluginByteSeconds", use.plugin_byte_seconds}, {"ticks", use.ticks}, {"loopCpuMicros", use.loop_cpu_micros}, {"loopByteSeconds", use.loop_byte_seconds}};
+            {"pluginByteSeconds", use.plugin_byte_seconds}, {"ticks", use.ticks}, {"loopCpuMicros", use.loop_cpu_micros}, {"loopByteSeconds", use.loop_byte_seconds},
+            {"mails", use.mails}};
 }
 
 Use ansekai::usage::use_from(const json &numbers)
@@ -692,7 +722,7 @@ Use ansekai::usage::use_from(const json &numbers)
     using ansekai::usage::shared::number;
 
     return {number(numbers, "readBytes"), number(numbers, "writeBytes"), number(numbers, "downloadBytes"), number(numbers, "runs"), number(numbers, "pluginCpuMicros"),
-            number(numbers, "pluginByteSeconds"), number(numbers, "ticks"), number(numbers, "loopCpuMicros"), number(numbers, "loopByteSeconds")};
+            number(numbers, "pluginByteSeconds"), number(numbers, "ticks"), number(numbers, "loopCpuMicros"), number(numbers, "loopByteSeconds"), number(numbers, "mails")};
 }
 
 /**
@@ -721,7 +751,7 @@ Measured ansekai::usage::measure(Database &database, const std::vector<std::stri
 
         if (game.any())
         {
-            Told &told = measured.accounts[*row[10]][""];
+            Told &told = measured.accounts[*row[11]][""];
 
             told = {told.use + game, at, Life::Present, 0, true};
         }

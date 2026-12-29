@@ -2,6 +2,7 @@
 
 #include "ansekai/core/config.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/game_mail/ready.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -31,7 +32,7 @@ namespace ansekai::game_mail
     std::optional<TestState> test_state(db::Database &database, const std::string &game_id, int64_t id);
 
     // The account the codes of a game go out with: the main one, tested, within the plan and not resting for longer than a code lives. Empty when there is none
-    std::optional<std::string> code_account(db::Database &database, const std::string &game_id);
+    std::optional<Sending> code_account(db::Database &database, const std::string &game_id);
 
     // Put the mail with a code in line, in the transaction of its ticket. The code itself is written into the mail when it goes out and nowhere else
     void add_code(db::Database &database, const std::string &account_id, const std::string &game_id, const std::string &player_id, const std::string &type,

@@ -1,11 +1,11 @@
 #include "ansekai/site/operations.hpp"
 
-#include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/site/alerts.hpp"
+#include "ansekai/site/aws.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
@@ -413,42 +413,13 @@ namespace
         }
     }
 
-    std::string bytes_of(const std::string &hex)
-    {
-        std::string bytes;
-
-        for (std::size_t at = 0; at + 1 < hex.size(); at += 2)
-        {
-            bytes.push_back(static_cast<char>(std::stoi(hex.substr(at, 2), nullptr, 16)));
-        }
-
-        return bytes;
-    }
-
-    std::string hmac(const std::string &key, const std::string &text)
-    {
-        return bytes_of(ansekai::auth::hmac_sha256_hex(key, text));
-    }
-
-    // One call of Cost Explorer signed with Signature Version 4 of AWS
+    // One call of Cost Explorer
     Fetched ask_costs(const json &request)
     {
-        auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-        std::string stamp = std::format("{:%Y%m%dT%H%M%SZ}", now);
-        std::string day = stamp.substr(0, 8);
-        std::string body = request.dump();
-        std::string scope = day + "/us-east-1/ce/aws4_request";
-        std::string signed_headers = "content-type;host;x-amz-date;x-amz-target";
-        std::string canonical = "POST\n/\n\ncontent-type:application/x-amz-json-1.1\nhost:" + std::string(kCostsHost) + "\nx-amz-date:" + stamp +
-                                "\nx-amz-target:" + kCostsTarget + "\n\n" + signed_headers + "\n" + ansekai::auth::sha256_hex(body);
-        std::string to_sign = "AWS4-HMAC-SHA256\n" + stamp + "\n" + scope + "\n" + ansekai::auth::sha256_hex(canonical);
-        std::string key = hmac(hmac(hmac(hmac("AWS4" + options.secret, day), "us-east-1"), "ce"), "aws4_request");
-        std::string signature = ansekai::auth::hmac_sha256_hex(key, to_sign);
+        ansekai::site::aws::Call call{.service = "ce", .region = "us-east-1", .host = kCostsHost, .type = "application/x-amz-json-1.1", .target = kCostsTarget, .body = request.dump()};
 
-        return fetch(std::string("https://") + kCostsHost + "/",
-                     {"Content-Type: application/x-amz-json-1.1", "X-Amz-Date: " + stamp, std::string("X-Amz-Target: ") + kCostsTarget,
-                      "Authorization: AWS4-HMAC-SHA256 Credential=" + options.key_id + "/" + scope + ", SignedHeaders=" + signed_headers + ", Signature=" + signature},
-                     &body);
+        return fetch("https://" + call.host + "/",
+                     ansekai::site::aws::signed_headers({options.key_id, options.secret}, call, std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())), &call.body);
     }
 
     // What the whole AWS account cost each day of this month and the last one, by region; the days of the answer replace the ones kept.

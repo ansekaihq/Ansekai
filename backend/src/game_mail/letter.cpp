@@ -6,6 +6,7 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <array>
 #include <ctime>
 #include <stdexcept>
 
@@ -76,8 +77,16 @@ std::string ansekai::game_mail::write_letter(const Letter &letter)
     std::string mail = "Date: " + date_of(std::time(nullptr)) + "\r\nFrom: " + sender + "<" + letter.from + ">\r\nTo: <" + letter.to + ">\r\nSubject: " + header_words(*subject) +
                        "\r\nMessage-ID: <" + letter.token + letter.from.substr(letter.from.find('@')) + ">\r\nAuto-Submitted: auto-generated\r\n";
 
+    constexpr auto kHeaders = std::to_array<std::string_view>({"List-Unsubscribe", "List-Unsubscribe-Post", "Reply-To"});
+
     for (const auto &[field, value] : letter.headers)
     {
+        // A mail from an address of ours came from another server in its parts: one more line in a header would be a header of its own
+        if (!std::ranges::contains(kHeaders, std::string_view(field)) || std::ranges::any_of(value, [](unsigned char sign) { return sign < 0x20 || sign > 0x7e; }))
+        {
+            throw std::runtime_error("a header of a mail isn't in its form");
+        }
+
         mail += field + ": " + value + "\r\n";
     }
 
@@ -146,9 +155,16 @@ ansekai::game_mail::CodeWords ansekai::game_mail::code_words(const std::string &
  * The mail with a code
  */
 Letter ansekai::game_mail::code_letter(const std::string &type, const std::string &from, const std::string &sender_name, const std::string &to, const std::string &game, const std::string &code, bool tr,
-                                       const Template &design, const std::map<std::string, std::string> &names)
+                                       const Template &design, const std::map<std::string, std::string> &names, bool to_stranger)
 {
     CodeWords words = code_words(type, game, code, tr);
+
+    // Whoever typed the address may have typed the one of somebody else, and the name of a game is a text of its developer
+    if (to_stranger)
+    {
+        words.subject = words.subject.substr(game.size() + 2);
+    }
+
     Written written = write_code(design, words.words, words.subject, tr ? "tr" : "en", names);
 
     return {.from = from, .sender_name = sender_name, .to = to, .subject = std::move(words.subject), .text = std::move(written.text), .html = std::move(written.html),

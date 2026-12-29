@@ -139,6 +139,13 @@ ansekai::core::Config ansekai::core::load_config()
     config.mail_from = env_or("ANSEKAI_MAIL_FROM", "Ansekai <no-reply@ansekai.app>");
     config.mail_reply_to = env_or("ANSEKAI_MAIL_REPLY_TO", "");
     config.mail_test_server = env_or("ANSEKAI_MAIL_TEST", "");
+    config.ses_region = env_or("ANSEKAI_SES_REGION", "");
+    config.ses_key_id = env_or("ANSEKAI_SES_KEY_ID", "");
+    config.ses_secret = env_or("ANSEKAI_SES_SECRET", "");
+    config.ses_domain = env_or("ANSEKAI_SES_DOMAIN", "");
+    config.ses_set = env_or("ANSEKAI_SES_SET", "");
+    config.ses_queue = env_or("ANSEKAI_SES_QUEUE", "");
+    config.ses_url = env_or("ANSEKAI_SES_URL", "");
     config.paddle_environment = env_or("ANSEKAI_PADDLE_ENVIRONMENT", "sandbox");
     config.paddle_api_url = env_or("ANSEKAI_PADDLE_API_URL", "");
 

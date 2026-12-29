@@ -41,6 +41,10 @@ namespace ansekai::mail
         inline constexpr const char *kAlert = "alert"; // A problem of the servers, to the admins // A game or the account used what its overage limit allows // The admin moved payments between the sandbox and production
         inline constexpr const char *kAccountHeld = "account_held";
         inline constexpr const char *kAccountReleased = "account_released";
+        inline constexpr const char *kTesterInvited = "tester_invited";           // A developer wants to send tests of a game to somebody
+        inline constexpr const char *kMailLimitRequested = "mail_limit_requested"; // An account asked for more mails a day, to the admins
+        inline constexpr const char *kMailLimitDecided = "mail_limit_decided";     // It got them, or not
+        inline constexpr const char *kReadyMailStopped = "ready_mail_stopped";     // Mails from an address of ours wait, and why
         inline constexpr const char *kNotice = "notice"; // An event of the account the developer asked to hear of, like a balance that runs low
     } // namespace templates
 

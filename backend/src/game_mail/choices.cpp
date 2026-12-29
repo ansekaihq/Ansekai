@@ -1,6 +1,7 @@
 #include "ansekai/game_mail/choices.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/game_mail/small_page.hpp"
 #include "ansekai/game_mail/template.hpp"
 #include "ansekai/limits/limits.hpp"
 #include "ansekai/network/network.hpp"
@@ -75,41 +76,11 @@ namespace
                             : std::optional(Choice{*rows.front()[0], *rows.front()[1], *rows.front()[2], *rows.front()[3], *rows.front()[4], *rows.front()[5]});
     }
 
-    Response page_response(int status, std::string body)
-    {
-        return {.status = status,
-                .content_type = "text/html; charset=utf-8",
-                .body = std::move(body),
-                .headers = {{"Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"},
-                            {"X-Content-Type-Options", "nosniff"},
-                            {"Referrer-Policy", "same-origin"},
-                            {"X-Robots-Tag", "noindex"},
-                            {"Cache-Control", "no-store"}}};
-    }
-
-    std::string page(bool tr, std::string_view title, std::string_view inside)
-    {
-        return std::format("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>"
-                           "body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f3ee;color:#17151f;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif}}"
-                           "main{{box-sizing:border-box;width:100%;max-width:520px;padding:20px}}h1{{margin:0 0 6px;font-size:26px;line-height:1.2}}p{{margin:0;color:#5d5966}}"
-                           "form{{display:flex;gap:16px;align-items:center;justify-content:space-between;margin:14px 0 0;padding:18px 20px;border-radius:20px;background:#fff}}"
-                           "form div{{min-width:0;overflow-wrap:anywhere}}b{{display:block}}small{{color:#5d5966;font-size:14px}}"
-                           "button{{flex:none;min-height:44px;padding:0 20px;border:0;border-radius:999px;background:#17151f;color:#fff;font:inherit;font-weight:600;cursor:pointer}}"
-                           "button.back{{background:#ece7de;color:#17151f}}button:focus-visible{{outline:3px solid #5b4bff;outline-offset:2px}}.note{{margin:16px 4px 0;font-size:14px}}"
-                           "</style></head><body><main>{}</main></body></html>",
-                           tr ? "tr" : "en", ansekai::game_mail::html_text(title), inside);
-    }
-
-    bool in_turkish(const Request &request)
-    {
-        return request.header("Accept-Language").starts_with("tr");
-    }
-
     Response unknown(bool tr)
     {
-        return page_response(404, page(tr, tr ? "Bu link çalışmıyor" : "This link doesn't work",
-                                       tr ? "<h1>Bu link çalışmıyor</h1><p>Eksik kopyalanmış olabilir. Maildeki linki yeniden aç.</p>"
-                                          : "<h1>This link doesn't work</h1><p>Maybe a part of it is missing. Open it from the mail again.</p>"));
+        return ansekai::game_mail::small_page(404, tr, tr ? "Bu link çalışmıyor" : "This link doesn't work",
+                          tr ? "<h1>Bu link çalışmıyor</h1><p>Eksik kopyalanmış olabilir. Maildeki linki yeniden aç.</p>"
+                             : "<h1>This link doesn't work</h1><p>Maybe a part of it is missing. Open it from the mail again.</p>");
     }
 
     // One of the two choices with its button. The state is in words too, not only in a color
@@ -127,28 +98,28 @@ namespace
 
     Response sample(bool tr)
     {
-        return page_response(200, page(tr, tr ? "Bu bir deneme maili" : "This was a test mail",
-                                       tr ? "<h1>Bu bir deneme maili</h1><p>Oyunculara giden maillerde bu link, artık istemedikleri mailleri kapattıkları sayfayı açar.</p>"
-                                          : "<h1>This was a test mail</h1><p>In the mails to players this link opens the page where they turn off mails they don't want.</p>"));
+        return ansekai::game_mail::small_page(200, tr, tr ? "Bu bir deneme maili" : "This was a test mail",
+                          tr ? "<h1>Bu bir deneme maili</h1><p>Oyunculara giden maillerde bu link, artık istemedikleri mailleri kapattıkları sayfayı açar.</p>"
+                             : "<h1>This was a test mail</h1><p>In the mails to players this link opens the page where they turn off mails they don't want.</p>");
     }
 
     Response show(Database &database, const Request &request, const std::string &token, const Choice &choice, bool address_first)
     {
-        bool tr = in_turkish(request);
+        bool tr = ansekai::game_mail::wants_turkish(request);
         auto games = database.query("SELECT name FROM games WHERE id = $1 AND deleted_at IS NULL", {choice.game});
 
         // The mailbox has no account there any more, so nothing comes to it
         if (!games.empty() && choice.player.empty())
         {
-            return page_response(200, page(tr, tr ? "Bu adrese mail gelmiyor" : "This address gets no mails",
-                                           tr ? "<h1>Bu adrese mail gelmiyor</h1><p>Oyunda bu mail adresiyle bir hesap yok.</p>"
-                                              : "<h1>This address gets no mails</h1><p>No account of the game has this email.</p>"));
+            return ansekai::game_mail::small_page(200, tr, tr ? "Bu adrese mail gelmiyor" : "This address gets no mails",
+                              tr ? "<h1>Bu adrese mail gelmiyor</h1><p>Oyunda bu mail adresiyle bir hesap yok.</p>"
+                                 : "<h1>This address gets no mails</h1><p>No account of the game has this email.</p>");
         }
 
         if (games.empty())
         {
-            return page_response(200, page(tr, tr ? "Bu oyun artık yok" : "This game is gone",
-                                           tr ? "<h1>Bu oyun artık yok</h1><p>Sana mail de göndermiyor.</p>" : "<h1>This game is gone</h1><p>It sends you no mails either.</p>"));
+            return ansekai::game_mail::small_page(200, tr, tr ? "Bu oyun artık yok" : "This game is gone",
+                              tr ? "<h1>Bu oyun artık yok</h1><p>Sana mail de göndermiyor.</p>" : "<h1>This game is gone</h1><p>It sends you no mails either.</p>");
         }
 
         bool address = false;
@@ -165,7 +136,7 @@ namespace
         std::string second = row(tr, token, choice, !address_first, address_first ? kind : address);
         std::string note = tr ? "Şifren ve mail adresin için istediğin kodlar her zaman gelir." : "The codes you ask for, for your password and your email, always come.";
 
-        return page_response(200, page(tr, title, "<h1>" + title + "</h1><p>" + game + "</p>" + first + second + "<p class=\"note\">" + note + "</p>"));
+        return ansekai::game_mail::small_page(200, tr, title, "<h1>" + title + "</h1><p>" + game + "</p>" + first + second + "<p class=\"note\">" + note + "</p>");
     }
 
     Response open_page(const Request &request)
@@ -175,13 +146,13 @@ namespace
 
         if (key == kSample)
         {
-            return sample(in_turkish(request));
+            return sample(ansekai::game_mail::wants_turkish(request));
         }
 
         auto &database = ansekai::db::thread_connection();
         auto choice = choice_of(database, key);
 
-        return choice ? show(database, request, token, *choice, request.query_value("c") == "address") : unknown(in_turkish(request));
+        return choice ? show(database, request, token, *choice, request.query_value("c") == "address") : unknown(ansekai::game_mail::wants_turkish(request));
     }
 
     Response press(const Request &request)
@@ -191,7 +162,7 @@ namespace
 
         if (key == kSample)
         {
-            return sample(in_turkish(request));
+            return sample(ansekai::game_mail::wants_turkish(request));
         }
 
         // Counted by the key: only who has the mail comes this far
@@ -209,7 +180,7 @@ namespace
 
         if ((what != "address" && what != "template") || (wish != "stop" && wish != "allow"))
         {
-            return unknown(in_turkish(request));
+            return unknown(ansekai::game_mail::wants_turkish(request));
         }
 
         auto &database = ansekai::db::thread_connection();
@@ -217,7 +188,7 @@ namespace
 
         if (!choice)
         {
-            return unknown(in_turkish(request));
+            return unknown(ansekai::game_mail::wants_turkish(request));
         }
 
         if (choice->player.empty())

@@ -3,6 +3,7 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/game_mail/forms.hpp"
+#include "ansekai/game_mail/ready.hpp"
 #include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/wire/wire.hpp"
@@ -104,18 +105,23 @@ std::vector<Account> ansekai::game_mail::accounts(Database &database, const std:
                                "CASE WHEN a.rest_until > now() THEN to_char(a.rest_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') END, a.last_stage, a.last_code, "
                                "to_char(a.last_error_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), to_char(a.last_sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), "
                                "(SELECT count(*) FROM game_mails m WHERE m.account_id = a.id AND m.done_at > now() - interval '1 day' AND m.state <> 'failed'), "
-                               "(SELECT count(*) FROM game_mails m WHERE m.account_id = a.id AND m.state = 'waiting'), u.plan "
+                               "(SELECT count(*) FROM game_mails m WHERE m.account_id = a.id AND m.state = 'waiting'), u.plan, a.kind, a.reply_to, "
+                               "CASE WHEN a.texts_rest_until > now() THEN to_char(a.texts_rest_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') END "
                                "FROM game_mail_accounts a JOIN games g ON g.id = a.game_id JOIN users u ON u.id = g.owner_id "
                                "WHERE a.game_id = $1 ORDER BY a.is_main DESC, a.created_at, a.id",
                                {game_id});
     std::vector<Account> found;
+    int own = 0; // An address of ours takes no place of the plan
 
     for (const auto &row : rows)
     {
+        bool ready = *row[17] == "ready";
+
         found.push_back({.id = *row[0], .address = *row[1], .sender_name = *row[2], .host = *row[3], .port = std::stoi(*row[4]), .username = *row[5], .per_day = std::stoi(*row[6]),
-                         .main = *row[7] == "t", .tested = *row[8] == "t", .over_plan = static_cast<int>(found.size()) >= most_accounts(*row[16]), .rest_until = text(row[9]),
+                         .main = *row[7] == "t", .tested = *row[8] == "t", .over_plan = !ready && own >= most_accounts(*row[16]), .rest_until = text(row[9]),
                          .last_stage = text(row[10]), .last_code = row[11] ? std::stoi(*row[11]) : 0, .last_error_at = text(row[12]), .last_sent_at = text(row[13]),
-                         .sent_today = std::stoll(*row[14]), .waiting = std::stoll(*row[15])});
+                         .sent_today = std::stoll(*row[14]), .waiting = std::stoll(*row[15]), .ready = ready, .reply_to = *row[18], .texts_rest_until = text(row[19])});
+        own += ready ? 0 : 1;
     }
 
     return found;
@@ -167,7 +173,7 @@ std::string ansekai::game_mail::save_account(Database &database, const std::stri
         return "no_key_file";
     }
 
-    if (of_the_site(database, form.address))
+    if (of_the_site(database, form.address) || below_ours(form.address))
     {
         return "address_of_site";
     }
@@ -176,7 +182,7 @@ std::string ansekai::game_mail::save_account(Database &database, const std::stri
     one_at_a_time(database, game_id);
 
     bool fresh = form.id.empty();
-    auto before = fresh ? ansekai::db::Rows{} : database.query("SELECT address, host, port, username FROM game_mail_accounts WHERE id = $1 AND game_id = $2", {form.id, game_id});
+    auto before = fresh ? ansekai::db::Rows{} : database.query("SELECT address, host, port, username FROM game_mail_accounts WHERE id = $1 AND game_id = $2 AND kind = 'own'", {form.id, game_id});
 
     if (!fresh && before.empty())
     {
@@ -190,7 +196,7 @@ std::string ansekai::game_mail::save_account(Database &database, const std::stri
 
     if (fresh)
     {
-        auto count = database.query("SELECT (SELECT count(*) FROM game_mail_accounts WHERE game_id = g.id), u.plan, "
+        auto count = database.query("SELECT (SELECT count(*) FROM game_mail_accounts WHERE game_id = g.id AND kind = 'own'), u.plan, "
                                     "EXISTS (SELECT 1 FROM game_mail_accounts WHERE game_id = g.id AND is_main) FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1",
                                     {game_id});
 
@@ -213,6 +219,13 @@ std::string ansekai::game_mail::save_account(Database &database, const std::stri
 
         std::string sealed = ansekai::site::secrets::seal(locked_text(form.id, form.host, form.port, form.username, form.password));
         bool main = *count.front()[2] == "f";
+
+        // One of ours that does the work without being the main one, since its plan got better, keeps it: a new account has no test yet and sends nothing
+        if (auto sends = main ? sending_account(database, game_id) : std::nullopt; sends && sends->ready)
+        {
+            database.query("UPDATE game_mail_accounts SET is_main = true WHERE id = $1", {sends->id});
+            main = false;
+        }
 
         database.query("INSERT INTO game_mail_accounts (id, game_id, address, sender_name, host, port, username, password, per_day, is_main) "
                        "VALUES ($1, $2, $3, $4, $5, $6::int, $7, $8, $9::int, $10)",
@@ -292,11 +305,18 @@ std::string ansekai::game_mail::make_main(Database &database, const std::string 
     ansekai::db::Transaction transaction(database);
     one_at_a_time(database, game_id);
 
-    auto rows = database.query("SELECT 1 FROM game_mail_accounts WHERE id = $1 AND game_id = $2", {id, game_id});
+    auto rows = database.query(std::string("SELECT a.kind, ") + kStandingColumns + " FROM game_mail_accounts a JOIN games g ON g.id = a.game_id JOIN users u ON u.id = g.owner_id WHERE a.id = $1 AND a.game_id = $2",
+                               {id, game_id});
 
     if (rows.empty())
     {
         return "account_not_found";
+    }
+
+    // On a plan that only sends tests the codes of the players would go nowhere
+    if (*rows.front()[0] == "ready" && mail_day(standing_from(rows.front(), 1)) == 0)
+    {
+        return "only_tests";
     }
 
     database.query("UPDATE game_mail_accounts SET is_main = false WHERE game_id = $1 AND is_main", {game_id});

@@ -28,6 +28,9 @@ namespace ansekai::players::codes
         std::string locale;
     };
 
+    // Does a player who proved the address prove it once more: the game writes from an address of ours now, and that proof came over the server of its developer
+    bool again(db::Database &database, const Player &player);
+
     // A ticket for a code, with a mail when there is room for one. Without room it opens with the code of a mail that is in the inbox already, so nobody
     // closes the way of a player by asking again and again. Empty when the game has no mail account that can send
     std::string ask(db::Database &database, const Wish &wish);

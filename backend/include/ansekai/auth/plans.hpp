@@ -25,6 +25,7 @@ namespace ansekai::auth
         int max_room_regions;          // Regions a game picks for its rooms
         int64_t included_cents;        // Use in a month the plan pays for, above it only what the developer allows in the overage limits
         std::optional<int> mail_accounts; // Own mail accounts one game connects, empty means no limit
+        int mail_day;                  // Mails a day over addresses of ours, for all games together. 0 sends only tests
     };
 
     // A server of its own owner can give everyone the unlimited plan, Ansekai is open source

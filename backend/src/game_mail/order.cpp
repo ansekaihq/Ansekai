@@ -6,7 +6,9 @@
 #include "ansekai/game_mail/accounts.hpp"
 #include "ansekai/game_mail/choices.hpp"
 #include "ansekai/game_mail/forms.hpp"
+#include "ansekai/game_mail/ready.hpp"
 #include "ansekai/game_mail/templates.hpp"
+#include "ansekai/usage/spend.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -28,6 +30,7 @@ constexpr int kPlayerADay = 10;
 constexpr int kWaitingSolo = 1000; // Of a customer, with all games
 constexpr int kWaiting = 10000;
 constexpr std::size_t kMaxKey = 100;
+constexpr int kLifeDays = 3;
 constexpr const char *kLife = "3 days"; // A gift that comes later than this is a riddle, and a provider that is away for so long isn't coming back by itself
 
 namespace
@@ -58,11 +61,14 @@ Placed ansekai::game_mail::place(Database &database, const std::string &game_id,
         return refuse("unknown_sender", order.from);
     }
 
-    auto accounts = database.query("SELECT a.id, a.tested_at IS NOT NULL AND a.password <> '', u.plan, (SELECT count(*) FROM game_mail_accounts b WHERE b.game_id = a.game_id AND "
-                                   "(b.is_main > a.is_main OR (b.is_main = a.is_main AND (b.created_at, b.id) < (a.created_at, a.id)))), a.address "
-                                   "FROM game_mail_accounts a JOIN games g ON g.id = a.game_id JOIN users u ON u.id = g.owner_id "
-                                   "WHERE a.game_id = $1 AND CASE WHEN $2 = '' THEN a.is_main ELSE a.address = $2 END",
-                                   {game_id, from});
+    // Without a name it is the main address, or the one that helps out while an address of ours only sends tests
+    auto sending = from.empty() ? sending_account(database, game_id) : std::nullopt;
+
+    auto accounts = database.query(std::string("SELECT a.id, a.tested_at IS NOT NULL AND (a.kind = 'ready' OR a.password <> ''), u.plan, (SELECT count(*) FROM game_mail_accounts b WHERE b.game_id = a.game_id AND b.kind = 'own' AND "
+                                   "(b.is_main > a.is_main OR (b.is_main = a.is_main AND (b.created_at, b.id) < (a.created_at, a.id)))), a.address, a.kind, ") + kStandingColumns +
+                                       " FROM game_mail_accounts a JOIN games g ON g.id = a.game_id JOIN users u ON u.id = g.owner_id "
+                                       "WHERE a.game_id = $1 AND CASE WHEN $3 <> '' THEN a.id::text = $3 WHEN $2 = '' THEN a.is_main ELSE a.address = $2 END",
+                                   {game_id, from, sending ? sending->id : ""});
 
     // An address that isn't connected is a slip in the code, one without any account is a game that has no mail yet
     if (accounts.empty())
@@ -72,9 +78,28 @@ Placed ansekai::game_mail::place(Database &database, const std::string &game_id,
 
     const auto &account = accounts.front();
 
-    if (*account[1] != "t" || std::stoi(*account[3]) >= most_accounts(*account[2]))
+    bool ready = *account[5] == "ready";
+    int day = ready ? mail_day(standing_from(account, 6)) : 0;
+
+    // An address of ours says why, only its developer can do something about it
+    if (ready && (day == 0 || !account[9]->empty()))
+    {
+        Placed refusal = refuse("mail_off");
+
+        refusal.reason = !account[9]->empty() ? "the mails of your Ansekai address are stopped, look at Mail of the settings" : "the Ansekai address of this plan only sends tests, look at Mail of the settings";
+
+        return refusal;
+    }
+
+    if (*account[1] != "t" || (!ready && std::stoi(*account[3]) >= most_accounts(*account[2])))
     {
         return refuse("mail_off", order.from);
+    }
+
+    // Each of its mails costs a little, like everything else that stops there
+    if (ready && ansekai::usage::over_limit(game_id))
+    {
+        return refuse("over_limit");
     }
 
     auto found = template_by_name(database, game_id, order.template_name);
@@ -115,7 +140,7 @@ Placed ansekai::game_mail::place(Database &database, const std::string &game_id,
         return refuse("mail_too_large");
     }
 
-    auto players = core::is_uuid(order.player) ? database.query("SELECT COALESCE(email, ''), email_verified_at IS NOT NULL FROM players WHERE id = $1 AND game_id = $2", {order.player, game_id}) : db::Rows{};
+    auto players = core::is_uuid(order.player) ? database.query("SELECT COALESCE(email, ''), email_verified_at IS NOT NULL, email_sure_at IS NOT NULL FROM players WHERE id = $1 AND game_id = $2", {order.player, game_id}) : db::Rows{};
 
     if (players.empty())
     {
@@ -133,6 +158,16 @@ Placed ansekai::game_mail::place(Database &database, const std::string &game_id,
     if (*players.front()[1] != "t")
     {
         return refuse("not_verified");
+    }
+
+    // The code of that proof went over the mail server of the developer. Below our domain nobody but the player may have read it
+    if (ready && *players.front()[2] != "t")
+    {
+        Placed refusal = refuse("not_verified");
+
+        refusal.reason = "the player proved the email over your own mail account, an address from Ansekai needs a code that came from it. Let the player verify once more";
+
+        return refusal;
     }
 
     // The player said so below an earlier mail. Code hears it, a game can show the same thing in the game then
@@ -154,13 +189,27 @@ Placed ansekai::game_mail::place(Database &database, const std::string &game_id,
 
     auto plan = ansekai::auth::find_plan(*account[2]); // A server without limits gives everybody its own plan
     int most = plan && plan->id == "solo" ? kWaitingSolo : kWaiting;
+
+    // A mail nobody can send within its life would only be told as sent. An address of ours has a known day, for all games of the developer
+    if (ready)
+    {
+        most = std::min(kWaiting, texts_a_day(day) * kLifeDays);
+    }
+
     auto waiting = database.query("SELECT count(*) FROM (SELECT 1 FROM game_mails m WHERE m.account_id IN (SELECT a.id FROM game_mail_accounts a JOIN games g ON g.id = a.game_id "
-                                  "WHERE g.owner_id = (SELECT owner_id FROM games WHERE id = $1)) AND m.state = 'waiting' LIMIT $2::int) w",
-                                  {game_id, std::to_string(most)});
+                                  "WHERE g.owner_id = (SELECT owner_id FROM games WHERE id = $1) AND a.kind = $3) AND m.state = 'waiting' LIMIT $2::int) w",
+                                  {game_id, std::to_string(most), ready ? "ready" : "own"});
 
     if (std::stoi(*waiting.front()[0]) >= most)
     {
-        return refuse("queue_full");
+        Placed refusal = refuse("queue_full");
+
+        if (ready)
+        {
+            refusal.reason = "your Ansekai addresses send " + std::to_string(texts_a_day(day)) + " mails of code a day and " + std::to_string(most) + " wait already, ask for more in Mail of the settings";
+        }
+
+        return refusal;
     }
 
     // Held until this is saved: an address that is taken out at this moment either has the mail or refuses it
@@ -190,6 +239,11 @@ std::string ansekai::game_mail::log_line(const Placed &placed)
 
     auto because = [&placed]() -> std::string
     {
+        if (!placed.reason.empty())
+        {
+            return placed.reason;
+        }
+
         if (placed.word == "unknown_sender")
         {
             return "\"" + placed.detail + "\" isn't connected to this game, look at Mail in its settings";
@@ -216,6 +270,7 @@ std::string ansekai::game_mail::log_line(const Placed &placed)
                : placed.word == "player_not_found" ? "there is no such player"
                : placed.word == "too_many"         ? "the player got ten mails today"
                : placed.word == "queue_full"       ? "too many mails wait already"
+               : placed.word == "over_limit"       ? "the use of this month reached the limit you set"
                : placed.word == "mail_too_large"   ? "it is too large with these parameters in it"
                                                    : "the key is too long or not a text";
     }();

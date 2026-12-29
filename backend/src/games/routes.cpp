@@ -11,6 +11,7 @@
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/game_mail/accounts.hpp"
+#include "ansekai/game_mail/post.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/limits/limits.hpp"
@@ -331,6 +332,9 @@ namespace
             ansekai::cache::drop_game(ansekai::db::id(id));
             ansekai::game_mail::forget_logins(database, ansekai::db::id(id));
         }
+
+        // Its address of ours rests, or is free when nobody ever got a mail from it. Only the main knows the names, wherever the game lived
+        ansekai::game_mail::post::release_name(database, ansekai::db::id(id));
 
         // The place of its jam is free for another one
         database.query("UPDATE jam_members SET game_id = NULL WHERE game_id = $1", {id});

@@ -7,6 +7,7 @@
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/auth/second_factor.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/game_mail/post.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/http/server.hpp"
 #include "ansekai/limits/limits.hpp"
@@ -105,6 +106,7 @@ namespace
                 {"unlimited", settings.unlimited},
                 {"preRegistration", settings.pre_registration},
                 {"planRequests", settings.plan_requests},
+                {"readyMail", ansekai::game_mail::post::open()},
                 {"docsUrl", settings.docs_url},
                 {"legal", ansekai::core::parse_json(settings.legal)},
                 {"content", ansekai::core::parse_json(settings.content)},
@@ -623,7 +625,8 @@ std::optional<Response> ansekai::site::gate(const Request &request)
     auto current = settings();
     bool game = std::ranges::any_of(kGamePaths, [&request](std::string_view path) { return request.path.starts_with(path); });
     bool network = request.path.starts_with("/api/network/");
-    bool choices = request.path == "/api/mail/choices"; // The link below a mail of a game, whoever got the mail opens it on the home of the game
+    // The links in mails: whoever got one opens it, also while the site itself is closed
+    bool choices = request.path == "/api/mail/choices" || request.path == "/api/mail/tester";
 
     // /metrics asks for a token or for this machine itself, on every role
     if (request.path == "/metrics")

@@ -75,6 +75,13 @@ namespace ansekai::core
         std::string smtp_password;
         std::string mail_from;       // Like Ansekai <no-reply@ansekai.app>
         std::string mail_reply_to;   // Where answers go, empty leaves them at the sender
+        std::string ses_region;       // Amazon SES for the addresses of ours, only the main reads these. All of them or none
+        std::string ses_key_id;
+        std::string ses_secret;
+        std::string ses_domain;       // Of the addresses, like ansekai.games
+        std::string ses_set;          // The configuration set, it tells the queue what became of the mails
+        std::string ses_queue;        // The address of that queue
+        std::string ses_url;          // Only the tests: their own Amazon
         std::string mail_test_server; // The mail server of the tests for the mails of games, a name below .test that leads to this machine
         std::string paddle_environment;    // The one in use until the admin picks one on the admin side: sandbox or production
         std::string paddle_api_url;        // Empty means the API of the environment, the tests give a fake one

@@ -8,13 +8,19 @@
 #include "ansekai/game_mail/accounts.hpp"
 #include "ansekai/game_mail/choices.hpp"
 #include "ansekai/game_mail/letter.hpp"
+#include "ansekai/game_mail/post.hpp"
+#include "ansekai/game_mail/ready.hpp"
+#include "ansekai/game_mail/ses.hpp"
 #include "ansekai/game_mail/smtp.hpp"
 #include "ansekai/game_mail/templates.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/players/codes.hpp"
 #include "ansekai/site/site.hpp"
+#include "ansekai/usage/spend.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
 
 #include <algorithm>
 #include <array>
@@ -39,6 +45,7 @@
  */
 using ansekai::db::Database;
 using ansekai::game_mail::Connection;
+using ansekai::game_mail::Handed;
 using ansekai::game_mail::Letter;
 using ansekai::game_mail::MailServer;
 using ansekai::game_mail::Outcome;
@@ -53,12 +60,17 @@ using json = nlohmann::json;
  */
 constexpr unsigned kFastThreads = 48;
 constexpr unsigned kSlowThreads = 16;      // For servers nobody knows yet and for those that took their time: they wait for each other and for nobody else
+constexpr unsigned kReadyThreads = 6;      // For mails from addresses of ours. A node has two: they wait for the main, and its rooms use the same threads there
+constexpr unsigned kReadyThreadsOfNode = 2;
 constexpr unsigned kTestThreads = 8;       // Only for tests: whoever connects an account never stands behind the slow ones of others
 constexpr int kOfGame = 2;                 // Accounts of one game that send at once
 constexpr int kOfOwner = 6;                // And of one customer, with all games
 constexpr int kBatch = 5;                  // Mails over one connection, providers don't like a login for every mail. A slow one gets one, the others wait for its place
 constexpr int kCandidates = 200;
 constexpr int kLeaseMinutes = 15;          // Longer than a batch can take. A mail that was taken is free again after it, a server that died sends it then
+constexpr int kReadyLeaseMinutes = 1;      // The main knows every one it had, so the next try can come soon
+constexpr int kTestPatience = 60;          // Seconds a test from an address of ours may be put off, somebody stands at the page
+constexpr int kOnceMore = 20;     // Seconds until a code goes again that Amazon may have taken
 constexpr int kMaxTries = 8;
 constexpr int kMaxTextTries = 3;           // Of a mail whose text was refused for good, the server may only have had a bad moment
 constexpr int kTextsInRow = 3;             // Different mails that are refused so: what code sends rests then, the codes of players go on
@@ -68,6 +80,7 @@ constexpr int kRefusedLogins = 5;          // An hour, of one customer: more wou
 constexpr std::chrono::seconds kSlow(5);
 constexpr std::chrono::seconds kRound(1);
 constexpr std::chrono::seconds kNothing(10);
+constexpr std::chrono::seconds kReadyNothing(3);
 constexpr std::chrono::seconds kLastMails(8); // Of a server that stops
 constexpr std::chrono::minutes kCleanEvery(1);
 constexpr ansekai::db::Limits kPatience{.statement = std::chrono::seconds(5), .lock = std::chrono::seconds(1)}; // Of the one thread that sends for everybody
@@ -109,7 +122,22 @@ namespace
         bool slow = true;
         bool test = false;   // A test of its owner and nothing else
         bool broken = false; // This server couldn't even try
+        bool ready = false;  // From an address of ours
         std::vector<Item> items;
+    };
+
+    // One mail from an address of ours. The main writes it, so it stays in its parts
+    struct ReadyJob
+    {
+        std::string account;
+        std::string game;
+        std::string mail;
+        std::string type;
+        std::string main; // Its name, empty when this server is the main
+        json body;        // Everything but the pictures
+        Letter letter;
+        std::function<std::vector<std::pair<std::string, std::string>>()> draw = {}; // The pictures, on the thread that sends
+        Handed handed;
     };
 
     // The account can't send now, whichever mail it is
@@ -245,6 +273,11 @@ namespace
         ansekai::core::ThreadPool fast_pool{kFastThreads, kFastThreads};
         ansekai::core::ThreadPool slow_pool{kSlowThreads, kSlowThreads};
         ansekai::core::ThreadPool test_pool{kTestThreads, kTestThreads};
+        std::vector<std::unique_ptr<ReadyJob>> ready_done; // Under done_mutex too
+        std::map<std::string, int> ready_games;
+        int ready = 0;
+        int ready_texts = 0;
+        ansekai::core::ThreadPool ready_pool{kReadyThreads, kReadyThreads};
     };
 
     bool login_locked(Sender &sender, const std::string &owner, Clock::time_point now)
@@ -479,8 +512,9 @@ namespace
         else
         {
             // Everything about the player is read now: the address, whether it is proven, and what the player said no to while the mail waited
-            auto rows = database.query("SELECT COALESCE(p.email, ''), p.email_verified_at IS NOT NULL, t.name FROM players p, mail_templates t WHERE p.id = $1 AND p.game_id = $2 AND t.id = $3",
-                                       {player, job.game, template_id});
+            auto rows = database.query("SELECT COALESCE(p.email, ''), CASE WHEN $4 THEN p.email_sure_at ELSE p.email_verified_at END IS NOT NULL, t.name FROM players p, mail_templates t "
+                                       "WHERE p.id = $1 AND p.game_id = $2 AND t.id = $3",
+                                       {player, job.game, template_id, job.ready ? "t" : "f"});
 
             if (rows.empty() || rows.front()[0]->empty() || *rows.front()[1] != "t")
             {
@@ -530,13 +564,24 @@ namespace
 
     // A mail with a code in the design of the game. The designs and the pictures of a job are read once
     Letter code_mail(Database &database, const Job &job, const std::string &type, const std::string &to, const std::string &sender_name, const std::string &game_name, const std::string &code, bool tr,
-                     std::map<std::string, ansekai::game_mail::Template> &looks, const std::shared_ptr<Images> &pictures, Drawing &drawing)
+                     std::map<std::string, ansekai::game_mail::Template> &looks, const std::shared_ptr<Images> &pictures, Drawing &drawing, bool to_stranger = false)
     {
         auto look = looks.find(type);
 
         if (look == looks.end())
         {
             look = looks.emplace(type, ansekai::game_mail::code_look(database, job.game, type)).first;
+
+            // A poster above a code would reach every mailbox somebody types into the game
+            if (to_stranger)
+            {
+                for (auto &row : look->second.rows)
+                {
+                    std::erase_if(row, [](const ansekai::game_mail::Part &part) { return part.type == ansekai::game_mail::Part::Type::Image || part.type == ansekai::game_mail::Part::Type::Qr; });
+                }
+
+                std::erase_if(look->second.rows, [](const auto &row) { return row.empty(); });
+            }
         }
 
         for (const std::string &id : ansekai::game_mail::images_of(look->second))
@@ -549,7 +594,7 @@ namespace
 
         drawing = {.content = look->second, .values = {}, .images = pictures};
 
-        return ansekai::game_mail::code_letter(type, job.from, sender_name, to, game_name, code, tr, look->second, names_in(drawing));
+        return ansekai::game_mail::code_letter(type, job.from, sender_name, to, game_name, code, tr, look->second, names_in(drawing), to_stranger);
     }
 
     // Which of the mails with codes a test shows, empty is another test
@@ -558,6 +603,44 @@ namespace
         auto kind = ansekai::core::parse_json(params);
 
         return kind.is_object() && kind.contains("codes") && kind["codes"].is_string() && std::ranges::contains(ansekai::game_mail::kCodeKinds, kind["codes"].get<std::string>()) ? kind["codes"].get<std::string>() : "";
+    }
+
+    // The mail of one row of the queue: id, type, address, token, attempts, language, priority, ticket, player, template, its version and the values
+    Letter letter_of(Database &database, const Job &job, Item &item, const ansekai::db::Row &mail, const std::string &sender_name, const std::string &game_name,
+                     std::map<std::string, ansekai::game_mail::Template> &looks, const std::shared_ptr<Images> &pictures, Drawing &drawing, bool to_stranger)
+    {
+        bool tr = *mail[5] == "tr";
+        Letter letter;
+
+        if (mail[9])
+        {
+            letter = template_letter(database, job, item, sender_name, game_name, mail[8].value_or(""), *mail[9], std::stoi(*mail[10]), *mail[11], *mail[5], pictures, drawing);
+        }
+        else if (std::string kind = item.type == "test" ? kind_of(*mail[11]) : ""; !kind.empty())
+        {
+            letter = code_mail(database, job, kind, item.to, sender_name, game_name, "ABCDEFGH", tr, looks, pictures, drawing);
+        }
+        else if (item.type == "test")
+        {
+            letter = ansekai::game_mail::test_letter(job.from, sender_name, item.to, game_name, tr);
+        }
+        else
+        {
+            // Read now and not when it was asked for: a ticket that was used or closed meanwhile sends nothing
+            auto ticket = database.query("SELECT purpose, address, COALESCE(from_address, '') FROM player_codes WHERE ticket_hash = $1 AND expires_at > now()", {mail[7].value_or("")});
+
+            if (ticket.empty())
+            {
+                throw NotSent{"late"};
+            }
+
+            item.to = item.type == "move" ? *ticket.front()[2] : *ticket.front()[1];
+            letter = code_mail(database, job, item.type, item.to, sender_name, game_name, ansekai::players::codes::code_of(item.type, *mail[7], item.to), tr, looks, pictures, drawing, to_stranger);
+        }
+
+        letter.token = *mail[3];
+
+        return letter;
     }
 
     void drop_mail(Database &database, const std::string &id, const char *stage)
@@ -636,36 +719,8 @@ namespace
 
                 try
                 {
-                    Letter letter;
                     Drawing drawing;
-
-                    if (mail[9])
-                    {
-                        letter = template_letter(database, *job, item, sender_name, game_name, mail[8].value_or(""), *mail[9], std::stoi(*mail[10]), *mail[11], *mail[5], pictures, drawing);
-                    }
-                    else if (std::string kind = item.type == "test" ? kind_of(*mail[11]) : ""; !kind.empty())
-                    {
-                        letter = code_mail(database, *job, kind, item.to, sender_name, game_name, "ABCDEFGH", *mail[5] == "tr", looks, pictures, drawing);
-                    }
-                    else if (item.type == "test")
-                    {
-                        letter = ansekai::game_mail::test_letter(job->from, sender_name, item.to, game_name, *mail[5] == "tr");
-                    }
-                    else
-                    {
-                        // Read now and not when it was asked for: a ticket that was used or closed meanwhile sends nothing
-                        auto ticket = database.query("SELECT purpose, address, COALESCE(from_address, '') FROM player_codes WHERE ticket_hash = $1 AND expires_at > now()", {mail[7].value_or("")});
-
-                        if (ticket.empty())
-                        {
-                            throw NotSent{"late"};
-                        }
-
-                        item.to = item.type == "move" ? *ticket.front()[2] : *ticket.front()[1];
-                        letter = code_mail(database, *job, item.type, item.to, sender_name, game_name, ansekai::players::codes::code_of(item.type, *mail[7], item.to), *mail[5] == "tr", looks, pictures, drawing);
-                    }
-
-                    letter.token = *mail[3];
+                    Letter letter = letter_of(database, *job, item, mail, sender_name, game_name, looks, pictures, drawing, false);
 
                     // One that isn't in its form is found out here, where it can be written down. Drawing is for the thread that sends it: this one works for every
                     // game, and the codes of the others don't wait for the pictures of one
@@ -799,7 +854,7 @@ namespace
         {
             rows = database.query(std::format("SELECT {} FROM (SELECT DISTINCT m.account_id FROM game_mails m WHERE m.state = 'waiting' AND m.type = 'test' AND m.next_at <= now() "
                                               "AND m.expires_at > now()) w JOIN game_mail_accounts a ON a.id = w.account_id JOIN games g ON g.id = a.game_id JOIN users u ON u.id = g.owner_id "
-                                              "WHERE NOT (a.id = ANY($1::uuid[])) AND NOT (a.id = ANY($2::uuid[])) AND NOT (g.id = ANY($3::uuid[])) AND NOT (g.owner_id = ANY($4::uuid[])) "
+                                              "WHERE a.kind = 'own' AND NOT (a.id = ANY($1::uuid[])) AND NOT (a.id = ANY($2::uuid[])) AND NOT (g.id = ANY($3::uuid[])) AND NOT (g.owner_id = ANY($4::uuid[])) "
                                               "AND NOT (g.owner_id = ANY($5::uuid[])) AND g.deleted_at IS NULL ORDER BY a.served_at NULLS FIRST LIMIT {}",
                                               columns, kCandidates),
                                   {busy, later, games, owners, locked});
@@ -811,11 +866,11 @@ namespace
                                               "CROSS JOIN LATERAL (SELECT min(priority) AS first FROM (SELECT priority FROM game_mails m WHERE m.account_id = a.id AND m.state = 'waiting' "
                                               "AND m.type <> 'test' AND (m.type <> 'custom' OR a.texts_rest_until IS NULL OR a.texts_rest_until <= now()) "
                                               "AND m.next_at <= now() AND m.expires_at > now() ORDER BY priority, id LIMIT 1) one) w "
-                                              "WHERE w.first IS NOT NULL AND a.tested_at IS NOT NULL AND (a.rest_until IS NULL OR a.rest_until <= now()) AND NOT " ANSEKAI_GAME_STOPPED("g", "u") " "
+                                              "WHERE a.kind = 'own' AND w.first IS NOT NULL AND a.tested_at IS NOT NULL AND (a.rest_until IS NULL OR a.rest_until <= now()) AND NOT " ANSEKAI_GAME_STOPPED("g", "u") " "
                                               "AND NOT (a.id = ANY($1::uuid[])) AND NOT (a.id = ANY($2::uuid[])) AND NOT (g.id = ANY($3::uuid[])) AND NOT (g.owner_id = ANY($4::uuid[])) "
                                               "AND NOT (g.owner_id = ANY($5::uuid[]) AND COALESCE(a.last_stage, '') = 'login') AND g.deleted_at IS NULL "
                                               "AND NOT (COALESCE(a.slow_until > now(), false) AND $6::boolean) AND (COALESCE(a.slow_until > now(), false) OR NOT $7::boolean) "
-                                              "AND (SELECT count(*) FROM game_mail_accounts b WHERE b.game_id = a.game_id AND "
+                                              "AND (SELECT count(*) FROM game_mail_accounts b WHERE b.game_id = a.game_id AND b.kind = 'own' AND "
                                               "(b.is_main > a.is_main OR (b.is_main = a.is_main AND (b.created_at, b.id) < (a.created_at, a.id)))) < {} "
                                               "ORDER BY w.first, a.served_at NULLS FIRST LIMIT {}",
                                               columns, places_of_plans(), kCandidates),
@@ -959,6 +1014,323 @@ namespace
         }
     }
 
+    std::string base64(const std::string &bytes)
+    {
+        std::string text(4 * ((bytes.size() + 2) / 3), '\0');
+        int written = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(text.data()), reinterpret_cast<const unsigned char *>(bytes.data()), static_cast<int>(bytes.size()));
+
+        text.resize(static_cast<std::size_t>(written));
+
+        return text;
+    }
+
+    // Hands one mail to the main, on a thread that knows no database of its own
+    void hand_one(ReadyJob &job)
+    {
+        ansekai::core::crashes::Running running(job.game, "");
+
+        try
+        {
+            json pictures = json::array();
+
+            for (const auto &[id, data] : job.draw ? job.draw() : job.letter.pictures)
+            {
+                pictures.push_back({{"id", id}, {"data", base64(data)}});
+            }
+
+            job.body["pictures"] = std::move(pictures);
+            job.handed = ansekai::game_mail::hand_over(job.main, job.body);
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "a mail of game " << job.game << " couldn't be handed over: " << reason(error) << std::endl;
+            job.handed = {"later", "main_away", 20, "all"};
+        }
+    }
+
+    // One mail of an address of ours, whichever may go now: codes first, then tests, and mails of code when nothing holds them back
+    void take_ready(Sender &sender, Database &database, const ansekai::db::Row &row, bool texts, bool others, const std::string &main, Clock::time_point now)
+    {
+        Job about; // Only what the letters read from it
+
+        about.account = *row[0];
+        about.game = *row[1];
+        about.from = *row[2];
+        about.ready = true;
+
+        bool rests = *row[5] == "t";
+        bool custom = texts && !rests && *row[6] != "t" && !ansekai::usage::over_limit(about.game) && sender.paces.left("game " + about.game, kPace, now) > 0;
+        auto taken = database.query(std::format("WITH next AS (SELECT id FROM game_mails WHERE account_id = $1 AND state = 'waiting' AND next_at <= now() AND expires_at > now() "
+                                                "AND CASE type WHEN 'test' THEN $2::boolean WHEN 'custom' THEN $3::boolean ELSE $4::boolean END ORDER BY priority, id LIMIT 1 FOR UPDATE SKIP LOCKED) "
+                                                "UPDATE game_mails m SET attempts = attempts + 1, stage = 'sending', next_at = now() + interval '{} minutes' FROM next WHERE m.id = next.id "
+                                                "RETURNING m.id, m.type, m.to_address, m.token, m.attempts, m.locale, m.priority, m.ticket_hash, m.player_id, m.template_id, COALESCE(m.template_version, 0), "
+                                                "COALESCE(m.params::text, '{{}}'), m.proven",
+                                                kReadyLeaseMinutes),
+                                    {about.account, others ? "t" : "f", custom ? "t" : "f", rests ? "f" : "t"});
+
+        if (taken.empty())
+        {
+            sender.nothing[about.account] = now + kReadyNothing;
+            return;
+        }
+
+        const auto &mail = taken.front();
+        auto job = std::make_unique<ReadyJob>();
+
+        job->account = about.account;
+        job->game = about.game;
+        job->mail = *mail[0];
+        job->type = *mail[1];
+        job->main = main;
+
+        try
+        {
+            Item item{.id = job->mail, .type = job->type, .to = mail[2].value_or(""), .message = "", .draw = {}, .attempts = std::stoi(*mail[4]), .outcome = std::nullopt};
+            std::map<std::string, ansekai::game_mail::Template> looks;
+            auto pictures = std::make_shared<Images>();
+            Drawing drawing;
+            bool proven = job->type == "custom" || job->type == "test" || *mail[12] == "t";
+            Letter letter = letter_of(database, about, item, mail, *row[3], *row[7], looks, pictures, drawing, !proven);
+            auto leave = std::ranges::find(letter.headers, "List-Unsubscribe", &std::pair<std::string, std::string>::first);
+
+            job->body = {{"game", job->game},
+                         {"token", letter.token},
+                         {"kind", job->type == "custom" ? "text" : job->type == "test" ? "test" : "code"},
+                         {"proven", proven},
+                         {"senderName", letter.sender_name},
+                         {"to", item.to},
+                         {"subject", letter.subject},
+                         {"text", letter.text},
+                         {"html", letter.html},
+                         {"unsubscribe", leave == letter.headers.end() || leave->second.size() < 3 ? "" : leave->second.substr(1, leave->second.size() - 2)},
+                         {"replyTo", *row[4]}};
+
+            if (drawing.images)
+            {
+                job->draw = [drawing]
+                {
+                    auto drawn = ansekai::game_mail::drawn(drawing.content, drawing.values, *drawing.images);
+
+                    return std::vector<std::pair<std::string, std::string>>(std::make_move_iterator(drawn.begin()), std::make_move_iterator(drawn.end()));
+                };
+            }
+        }
+        catch (const NotSent &why)
+        {
+            drop_mail(database, job->mail, why.stage);
+            return;
+        }
+        catch (const std::exception &error)
+        {
+            if (auto *trouble = dynamic_cast<const ansekai::db::DatabaseError *>(&error); trouble && trouble->passes())
+            {
+                sender.give_back.push_back(job->mail);
+                throw;
+            }
+
+            std::cerr << "mail " << job->mail << " of game " << job->game << " can't be written: " << reason(error) << std::endl;
+            drop_mail(database, job->mail, "written");
+            return;
+        }
+
+        database.query("UPDATE game_mail_accounts SET served_at = now() WHERE id IN (SELECT id FROM game_mail_accounts WHERE id = $1 FOR NO KEY UPDATE SKIP LOCKED)", {job->account});
+
+        if (job->type == "custom")
+        {
+            sender.paces.add("game " + job->game, now);
+        }
+
+        bool code = job->type != "custom" && job->type != "test";
+        std::shared_ptr<ReadyJob> shared = std::move(job);
+
+        sender.ready++;
+        sender.ready_texts += code ? 0 : 1;
+        sender.ready_games[shared->game]++;
+        sender.ready_pool.submit([&sender, shared]
+        {
+            hand_one(*shared);
+
+            {
+                std::scoped_lock lock(sender.done_mutex);
+
+                sender.ready_done.push_back(std::make_unique<ReadyJob>(std::move(*shared)));
+            }
+
+            ansekai::game_mail::wake();
+        });
+    }
+
+    // Addresses of ours with something to send. Their mails go to the main one by one, it knows what everybody may
+    void look_for_ready(Sender &sender, Database &database)
+    {
+        auto now = Clock::now();
+        bool node = ansekai::site::settings()->role == "node";
+        int places = static_cast<int>(node ? kReadyThreadsOfNode : kReadyThreads);
+        int text_places = node ? 1 : 4;
+
+        // While they are turned off only codes are looked at: one that waits hears it and goes over an own address of the game
+        bool closed = !node && !ansekai::game_mail::post::open();
+
+        if (sender.ready >= places)
+        {
+            return;
+        }
+
+        std::string later = array_of(sender.nothing, [](const auto &entry) { return entry.first; });
+        std::string games = array_of(sender.ready_games, [](const auto &entry) { return entry.second >= kOfGame ? entry.first : std::string(); });
+        auto rows = database.query(std::format("SELECT a.id, a.game_id, a.address, a.sender_name, a.reply_to, COALESCE(a.rest_until > now(), false), COALESCE(a.texts_rest_until > now(), false), g.name "
+                                               "FROM game_mail_accounts a JOIN games g ON g.id = a.game_id JOIN users u ON u.id = g.owner_id "
+                                               "CROSS JOIN LATERAL (SELECT priority FROM game_mails m WHERE m.account_id = a.id AND m.state = 'waiting' AND m.next_at <= now() AND m.expires_at > now() "
+                                               "AND (m.type = 'test' OR ((a.rest_until IS NULL OR a.rest_until <= now()) AND (m.type <> 'custom' OR a.texts_rest_until IS NULL OR a.texts_rest_until <= now()))) "
+                                               "ORDER BY priority, id LIMIT 1) w WHERE a.kind = 'ready' AND NOT " ANSEKAI_GAME_STOPPED("g", "u") " AND NOT (a.id = ANY($1::uuid[])) AND NOT (g.id = ANY($2::uuid[])) "
+                                               "ORDER BY w.priority, a.served_at NULLS FIRST LIMIT {}",
+                                               kCandidates),
+                                   {later, games});
+
+        if (rows.empty())
+        {
+            return;
+        }
+
+        std::string main = ansekai::game_mail::main_of(database);
+
+        for (const auto &row : rows)
+        {
+            if (sender.ready >= places)
+            {
+                return;
+            }
+
+            bool room = !closed && sender.ready_texts < text_places;
+
+            take_ready(sender, database, row, room, room, main, now);
+        }
+    }
+
+    // What the main said about a mail. An address of ours never rests longer than it said: the reason is there and not here
+    void settle_ready(Database &database, const ReadyJob &job)
+    {
+        const Handed &handed = job.handed;
+        bool test = job.type == "test";
+
+        {
+            ansekai::db::Transaction transaction(database, kPatience);
+
+            database.query("SELECT 1 FROM game_mail_accounts WHERE id = $1 FOR NO KEY UPDATE NOWAIT", {job.account});
+
+            // Somebody stands at the page and waits for a test, it says why it doesn't go now
+            bool put_off = handed.result == "later" && !(test && handed.seconds > kTestPatience);
+
+            // Nobody knows whether this code arrived. Somebody waits for it and the same one twice does no harm, so it goes once more
+            bool once_more = handed.result == "unsure" && !test && job.type != "custom" &&
+                             !database.query("UPDATE game_mails SET stage = NULL, next_at = now() + make_interval(secs => $2::int) WHERE id = $1::bigint AND state = 'waiting' AND attempts < 2 RETURNING 1",
+                                             {job.mail, std::to_string(ansekai::game_mail::ses::faked() ? 1 : kOnceMore)})
+                                  .empty();
+
+            if (once_more)
+            {
+                transaction.commit();
+                return;
+            }
+
+            if (put_off)
+            {
+                database.query("UPDATE game_mails SET attempts = greatest(attempts - 1, 0), stage = NULL, next_at = now() + make_interval(secs => $2::int) WHERE id = $1::bigint AND state = 'waiting'",
+                               {job.mail, std::to_string(std::max(handed.seconds, 1))});
+            }
+            else
+            {
+                database.query("UPDATE game_mails SET state = $2, stage = $3, code = NULL, done_at = now(), to_address = NULL, ticket_hash = NULL, params = NULL "
+                               "WHERE id = $1::bigint AND (state = 'waiting' OR (state = 'unsure' AND stage = 'account'))",
+                               {job.mail, handed.result == "sent" ? "sent" : handed.result == "unsure" ? "unsure" : "failed", handed.result == "sent" ? "sent" : handed.why});
+            }
+
+            if (handed.result == "sent")
+            {
+                database.query("UPDATE game_mail_accounts SET last_sent_at = now(), rest_until = NULL, last_stage = NULL, last_code = NULL, "
+                               "texts_rest_until = CASE WHEN $2::boolean THEN NULL ELSE texts_rest_until END WHERE id = $1",
+                               {job.account, job.type == "custom" ? "t" : "f"});
+            }
+            else if (handed.result == "later" && !test && handed.what != "mail")
+            {
+                database.query("UPDATE game_mail_accounts SET texts_rest_until = CASE WHEN $2::boolean THEN texts_rest_until ELSE now() + make_interval(secs => $3::int) END, "
+                               "rest_until = CASE WHEN $2::boolean THEN now() + make_interval(secs => $3::int) ELSE rest_until END, last_stage = $4, last_code = NULL, last_error_at = now() WHERE id = $1",
+                               {job.account, handed.what == "all" ? "t" : "f", std::to_string(std::max(handed.seconds, 1)), handed.why});
+            }
+
+            // Ours is turned off or lost its name. Players wait for this code and the others in line, so they go over an own address when the game has one, and prove
+            // nothing to us then
+            if (put_off && !test && job.type != "custom" && (handed.why == "off" || handed.why == "no_address"))
+            {
+                if (auto other = ansekai::game_mail::sending_account(database, job.game); other && !other->ready)
+                {
+                    // One that somebody hands over at this moment hears the same in a moment, and moves then
+                    database.query("WITH moved AS (UPDATE game_mails SET account_id = $3, next_at = now() WHERE account_id = $2 AND state = 'waiting' AND type NOT IN ('custom', 'test') "
+                                   "AND (id = $1::bigint OR stage IS NULL) RETURNING ticket_hash) UPDATE player_codes c SET ours = false FROM moved m WHERE c.ticket_hash = m.ticket_hash",
+                                   {job.mail, job.account, other->id});
+                }
+            }
+
+            never_left(database, "{" + job.mail + "}");
+            transaction.commit();
+        }
+
+        // Once, and only after it is written down. What goes out above the limit of the developer is on us: only codes do
+        if (handed.result == "sent" && !ansekai::usage::over_limit(job.game))
+        {
+            ansekai::usage::meter().add_mail(job.game);
+        }
+    }
+
+    void write_ready(Sender &sender, Database &database)
+    {
+        std::vector<std::unique_ptr<ReadyJob>> done;
+
+        {
+            std::scoped_lock lock(sender.done_mutex);
+
+            done.swap(sender.ready_done);
+        }
+
+        for (std::size_t place = 0; place < done.size(); place++)
+        {
+            auto &job = done[place];
+
+            try
+            {
+                settle_ready(database, *job);
+            }
+            catch (const ansekai::db::DatabaseError &error)
+            {
+                if (error.passes() || error.unavailable())
+                {
+                    std::scoped_lock lock(sender.done_mutex);
+
+                    sender.ready_done.push_back(std::move(job));
+
+                    if (error.unavailable())
+                    {
+                        std::move(done.begin() + static_cast<std::ptrdiff_t>(place) + 1, done.end(), std::back_inserter(sender.ready_done));
+                        throw;
+                    }
+
+                    continue;
+                }
+
+                // It comes again after its time, and the main says what became of it
+                std::cerr << "a mail of game " << job->game << " can't be written down: " << reason(error) << std::endl;
+            }
+
+            sender.ready--;
+            sender.ready_texts -= job->type == "custom" || job->type == "test" ? 1 : 0;
+
+            if (--sender.ready_games[job->game] <= 0)
+            {
+                sender.ready_games.erase(job->game);
+            }
+        }
+    }
+
     // Mails nobody wants any more, and what was only kept to count it
     void clean(Database &database)
     {
@@ -1038,13 +1410,9 @@ std::optional<int64_t> ansekai::game_mail::add_test(Database &database, const st
 /**
  * The account for the codes of a game
  */
-std::optional<std::string> ansekai::game_mail::code_account(Database &database, const std::string &game_id)
+std::optional<ansekai::game_mail::Sending> ansekai::game_mail::code_account(Database &database, const std::string &game_id)
 {
-    auto rows = database.query("SELECT a.id, u.plan FROM game_mail_accounts a JOIN games g ON g.id = a.game_id JOIN users u ON u.id = g.owner_id WHERE a.game_id = $1 AND a.is_main "
-                               "AND a.tested_at IS NOT NULL AND a.password <> '' AND (a.rest_until IS NULL OR a.rest_until < now() + interval '10 minutes')",
-                               {game_id});
-
-    return rows.empty() || most_accounts(*rows.front()[1]) < 1 ? std::nullopt : rows.front()[0];
+    return sending_account(database, game_id);
 }
 
 /**
@@ -1136,9 +1504,11 @@ void ansekai::game_mail::run(std::stop_token stop)
             auto &database = db::thread_connection();
 
             write_down(sender, database);
+            write_ready(sender, database);
             give_back(sender, database);
             look_for_mails(sender, database, true);
             look_for_mails(sender, database, false);
+            look_for_ready(sender, database);
 
             if (Clock::now() - cleaned >= kCleanEvery)
             {
@@ -1160,11 +1530,12 @@ void ansekai::game_mail::run(std::stop_token stop)
     // What is on its way gets a moment and is written down, the rest waits in its rows for the next start
     auto wait = [&sender](std::chrono::seconds most)
     {
-        for (auto until = Clock::now() + most; !sender.accounts.empty() && Clock::now() < until; std::this_thread::sleep_for(std::chrono::milliseconds(50)))
+        for (auto until = Clock::now() + most; (!sender.accounts.empty() || sender.ready > 0) && Clock::now() < until; std::this_thread::sleep_for(std::chrono::milliseconds(50)))
         {
             try
             {
                 write_down(sender, db::thread_connection());
+                write_ready(sender, db::thread_connection());
                 give_back(sender, db::thread_connection());
             }
             catch (const std::exception &)
@@ -1183,7 +1554,7 @@ void ansekai::game_mail::run(std::stop_token stop)
     clock.join();
     cleaner.join();
 
-    if (!sender.accounts.empty())
+    if (!sender.accounts.empty() || sender.ready > 0)
     {
         held.release();
     }

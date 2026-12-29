@@ -313,9 +313,9 @@ std::optional<Player> ansekai::players::google_player(Database &database, const 
         {
             Player player = player_from(rows.front());
 
-            if (account.authority && !player.verified && player.email == account.email)
+            if (account.authority && player.email == account.email && !sure_of(database, player.id))
             {
-                player.verified = !database.query("UPDATE players SET email_verified_at = now() WHERE id = $1 AND email = $2 RETURNING 1", {player.id, account.email}).empty();
+                player.verified = !database.query("UPDATE players SET email_verified_at = now(), email_sure_at = now() WHERE id = $1 AND email = $2 RETURNING 1", {player.id, account.email}).empty();
             }
 
             return player;
@@ -327,7 +327,8 @@ std::optional<Player> ansekai::players::google_player(Database &database, const 
         {
             Transaction transaction(database);
 
-            rows = database.query("UPDATE players SET google_id = $3, password_hash = NULL, email_verified_at = CASE WHEN $4::boolean THEN COALESCE(email_verified_at, now()) ELSE email_verified_at END "
+            rows = database.query("UPDATE players SET google_id = $3, password_hash = NULL, email_verified_at = CASE WHEN $4::boolean THEN COALESCE(email_verified_at, now()) ELSE email_verified_at END, "
+                                  "email_sure_at = CASE WHEN $4::boolean THEN COALESCE(email_sure_at, now()) ELSE email_sure_at END "
                                   "WHERE game_id = $1 AND email = $2 AND google_id IS NULL AND (email_verified_at IS NULL OR $4::boolean) RETURNING id",
                                   {game_id, account.email, account.id, account.authority ? "t" : "f"});
 
@@ -345,7 +346,7 @@ std::optional<Player> ansekai::players::google_player(Database &database, const 
 
         try
         {
-            rows = database.query("INSERT INTO players (game_id, email, google_id, email_verified_at) VALUES ($1, $2, $3, CASE WHEN $4::boolean THEN now() END) RETURNING " ANSEKAI_PLAYER,
+            rows = database.query("INSERT INTO players (game_id, email, google_id, email_verified_at, email_sure_at) VALUES ($1, $2, $3, CASE WHEN $4::boolean THEN now() END, CASE WHEN $4::boolean THEN now() END) RETURNING " ANSEKAI_PLAYER,
                                   {game_id, account.email, account.id, account.authority ? "t" : "f"});
             created = true;
 
@@ -371,7 +372,7 @@ ansekai::players::Upgrade ansekai::players::upgrade_guest_google(Database &datab
 {
     try
     {
-        auto rows = database.query("UPDATE players SET email = $3, google_id = $4, email_verified_at = CASE WHEN $5::boolean THEN now() END "
+        auto rows = database.query("UPDATE players SET email = $3, google_id = $4, email_verified_at = CASE WHEN $5::boolean THEN now() END, email_sure_at = CASE WHEN $5::boolean THEN now() END "
                                    "WHERE id = $1 AND game_id = $2 AND email IS NULL RETURNING " ANSEKAI_PLAYER,
                                    {player_id, game_id, account.email, account.id, account.authority ? "t" : "f"});
 
@@ -393,6 +394,16 @@ ansekai::players::Upgrade ansekai::players::upgrade_guest_google(Database &datab
 
         throw;
     }
+}
+
+/**
+ * Did a mail of ours or Google prove the address
+ */
+bool ansekai::players::sure_of(Database &database, const std::string &player_id)
+{
+    auto rows = database.query("SELECT 1 FROM players WHERE id = $1 AND email_sure_at IS NOT NULL", {player_id});
+
+    return !rows.empty();
 }
 
 /**
@@ -640,7 +651,7 @@ ansekai::players::Upgrade ansekai::players::set_email(Database &database, const 
 
         // The Google account goes too: whoever took the account over may have linked one, and it would open it again and again. An account that only had Google
         // gets a new password with a code to the new address, or from the developer
-        if (database.query("UPDATE players SET email = $3, email_verified_at = NULL, google_id = NULL, password_hash = COALESCE(password_hash, '') WHERE id = $1 AND game_id = $2 "
+        if (database.query("UPDATE players SET email = $3, email_verified_at = NULL, email_sure_at = NULL, google_id = NULL, password_hash = COALESCE(password_hash, '') WHERE id = $1 AND game_id = $2 "
                            "AND email IS NOT NULL RETURNING 1",
                            {player_id, game_id, email})
                 .empty())

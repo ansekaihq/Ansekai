@@ -243,6 +243,13 @@ namespace
                                     std::stoll(*row[6]), std::stoll(*row[7])});
         }
 
+        // Mails are in no table of the months of before, only servers that know them price them
+        for (const auto &row : database.query("SELECT g.owner_id, to_char(m.month, 'YYYY-MM'), sum(m.mails) FROM mail_usage m JOIN games g ON g.id = m.game_id "
+                                              "WHERE m.month >= (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month')::date GROUP BY g.owner_id, m.month"))
+        {
+            months[{*row[0], *row[1]}].update({{"mails", std::stoll(*row[2])}});
+        }
+
         for (const auto &[key, numbers] : months)
         {
             told = shared::tell(key.first, key.second, numbers) && told;

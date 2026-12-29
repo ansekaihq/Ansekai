@@ -6,6 +6,7 @@
 #include "ansekai/cache/routes.hpp"
 #include "ansekai/content/routes.hpp"
 #include "ansekai/game_mail/choices.hpp"
+#include "ansekai/game_mail/post.hpp"
 #include "ansekai/game_mail/routes.hpp"
 #include "ansekai/game_mail/sender.hpp"
 #include "ansekai/core/config.hpp"
@@ -300,6 +301,7 @@ int main(int argc, char **argv)
         ansekai::content::add_routes(server.router());
         ansekai::game_mail::add_routes(server.router());
         ansekai::game_mail::add_choice_routes(server.router());
+        ansekai::game_mail::post::add_routes(server.router());
 
         ansekai::usage::add_routes(server.router());
         ansekai::usage::costs::add_routes(server.router());
@@ -467,6 +469,10 @@ int main(int argc, char **argv)
             ansekai::game_mail::configure(config);
             auto &mail_thread = background(std::jthread([](std::stop_token stop) { ansekai::game_mail::run(stop); }));
 
+            // Those from addresses of ours go to Amazon, only from the main
+            ansekai::game_mail::post::configure(config);
+            background(std::jthread([](std::stop_token stop) { ansekai::game_mail::post::run(stop); }));
+
             // Problems of the servers reach the admins, a node tells the main
             background(std::jthread([](std::stop_token stop) { ansekai::site::alerts::run(stop); }));
 
@@ -563,6 +569,7 @@ int main(int argc, char **argv)
                 // It takes no new mails from here on. The ones on their way have the time the rooms need, what became of them is written down before the end:
                 // a mail that nobody knows about would go out once more after the next start
                 mail_thread.request_stop();
+                ansekai::game_mail::post::close_door();
 
                 // Rooms end like they would on their own: their code saves what it holds in stop, the homes hear that they ended
                 ansekai::rooms::stop_all(kRoomsStopFor);
@@ -603,6 +610,17 @@ int main(int argc, char **argv)
                 ansekai::rooms::network::send_beats_now();
                 ansekai::site::alerts::stopping();
                 mail_thread.join();
+                ansekai::game_mail::post::wait_until_quiet();
+
+                // The mails that were still on their way cost something too
+                try
+                {
+                    ansekai::usage::meter().flush(ansekai::db::thread_connection());
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "the last mails couldn't be counted: " << error.what() << std::endl;
+                }
 
                 // The other threads still run, so the process goes without destructors, a sanitizer looks for leaks before that
                 if (__lsan_do_recoverable_leak_check != nullptr)

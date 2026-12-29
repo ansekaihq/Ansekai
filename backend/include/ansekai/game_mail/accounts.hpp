@@ -29,6 +29,9 @@ namespace ansekai::game_mail
         std::string last_sent_at;
         int64_t sent_today = 0; // In the last 24 hours
         int64_t waiting = 0;
+        bool ready = false;     // An address of ours: no server, no login, and everything about its day is on the main
+        std::string reply_to;
+        std::string texts_rest_until; // Its mails of code wait, codes go on
     };
 
     // What the owner typed. An empty password keeps the one that is there, as long as it goes to the same server with the same name

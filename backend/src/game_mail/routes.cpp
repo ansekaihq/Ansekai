@@ -1,5 +1,6 @@
 #include "ansekai/game_mail/routes.hpp"
 
+#include "ansekai/auth/accounts.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/content/content.hpp"
 #include "ansekai/core/ids.hpp"
@@ -8,6 +9,7 @@
 #include "ansekai/game_mail/accounts.hpp"
 #include "ansekai/game_mail/forms.hpp"
 #include "ansekai/game_mail/letter.hpp"
+#include "ansekai/game_mail/ready.hpp"
 #include "ansekai/game_mail/sender.hpp"
 #include "ansekai/game_mail/templates.hpp"
 #include "ansekai/games/modules.hpp"
@@ -15,6 +17,7 @@
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/site/site.hpp"
+#include "ansekai/usage/spend.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -43,6 +46,7 @@ using json = nlohmann::json;
  */
 // A test connects to a machine that somebody typed in: enough to get a login right, too few to look around with
 constexpr ansekai::limits::Rule kTests{ansekai::limits::Scope::AnyIp, 3600, 10, 0};
+constexpr ansekai::limits::Rule kReadyTests{ansekai::limits::Scope::AnyIp, 3600, 100, 0};
 constexpr ansekai::limits::Rule kSaves{ansekai::limits::Scope::AnyIp, 3600, 60, 0};
 constexpr ansekai::limits::Rule kDesigns{ansekai::limits::Scope::AnyIp, 60, 240, 0}; // The preview follows the typing
 constexpr ansekai::limits::Rule kDrawings{ansekai::limits::Scope::AnyIp, 60, 60, 0}; // A preview with a QR code is drawn by this server
@@ -119,7 +123,10 @@ namespace
         auto &database = ansekai::db::thread_connection();
         json list = json::array();
 
-        for (const auto &account : ansekai::game_mail::accounts(database, caller.game))
+        auto accounts = ansekai::game_mail::accounts(database, caller.game);
+        auto sends = std::ranges::contains(accounts, true, &ansekai::game_mail::Account::main) ? std::nullopt : ansekai::game_mail::sending_account(database, caller.game);
+
+        for (const auto &account : accounts)
         {
             auto or_null = [](const std::string &text) { return text.empty() ? json(nullptr) : json(text); };
 
@@ -130,7 +137,7 @@ namespace
                             {"port", account.port},
                             {"username", account.username},
                             {"perDay", account.per_day},
-                            {"main", account.main},
+                            {"main", account.main || (sends && sends->id == account.id)},
                             {"tested", account.tested},
                             {"overPlan", account.over_plan},
                             {"restUntil", or_null(account.rest_until)},
@@ -139,13 +146,17 @@ namespace
                             {"lastErrorAt", or_null(account.last_error_at)},
                             {"lastSentAt", or_null(account.last_sent_at)},
                             {"sentToday", account.sent_today},
-                            {"waiting", account.waiting}});
+                            {"waiting", account.waiting},
+                            {"kind", account.ready ? "ready" : "own"},
+                            {"replyTo", account.reply_to},
+                            {"textsRestUntil", or_null(account.texts_rest_until)}});
         }
 
         auto plan = database.query("SELECT plan FROM users WHERE id = $1", {caller.user});
         int most = plan.empty() ? 0 : ansekai::game_mail::most_accounts(*plan.front()[0]);
 
-        return {{"accounts", list}, {"most", most}, {"testTo", caller.email}};
+        // The panel may be newer than the home of a game while a network gets an update, this one knows the addresses of ours
+        return {{"accounts", list}, {"most", most}, {"testTo", caller.email}, {"ready", true}};
     }
 
     Response show(const Request &request)
@@ -178,7 +189,9 @@ namespace
 
         if (!wrong.empty())
         {
-            return error_response(wrong == "account_not_found" ? 404 : wrong == "too_many_accounts" ? 403 : wrong == "address_taken" ? 409 : 400, wrong);
+            bool taken = wrong == "address_taken" || wrong == "name_taken" || wrong == "only_tests";
+
+            return error_response(wrong == "account_not_found" ? 404 : wrong == "too_many_accounts" ? 403 : wrong == "main_away" ? 503 : taken ? 409 : 400, wrong);
         }
 
         // On another server the main does it, only that one has the mails of the site
@@ -197,6 +210,20 @@ namespace
                          .per_day = number_field(body, "perDay")};
 
         return !form.id.empty() && !is_uuid(form.id) ? "account_not_found" : ansekai::game_mail::save_account(ansekai::db::thread_connection(), caller.game, form);
+    }
+
+    // An address of ours: a name before the @, who the mail is from and where answers go
+    std::string save_one_of_ours(const Caller &caller, const json &body)
+    {
+        std::string name = text_field(body, "name");
+        std::string reply_to = text_field(body, "replyTo");
+
+        for (std::string *text : {&name, &reply_to})
+        {
+            std::ranges::transform(*text, text->begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+        }
+
+        return ansekai::game_mail::save_ready(ansekai::db::thread_connection(), caller.game, {.name = name, .sender_name = text_field(body, "senderName"), .reply_to = reply_to});
     }
 
     std::string delete_one(const Caller &caller, const json &body)
@@ -234,14 +261,31 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
 
-        if (!is_uuid(account) || database.query("SELECT 1 FROM game_mail_accounts WHERE id = $1 AND game_id = $2", {account, caller->game}).empty())
+        auto row = is_uuid(account) ? database.query("SELECT kind FROM game_mail_accounts WHERE id = $1 AND game_id = $2", {account, caller->game}) : ansekai::db::Rows{};
+
+        if (row.empty())
         {
             return error_response(404, "account_not_found");
         }
 
-        if (too_often(kTests, "tests", *caller, refusal))
+        // One of ours reaches nobody but testers, and the main counts them. An own one connects to a machine that somebody typed in
+        bool ready = *row.front()[0] == "ready";
+
+        if (too_often(ready ? kReadyTests : kTests, ready ? "ready tests" : "tests", *caller, refusal))
         {
             return refusal;
+        }
+
+        std::string to = ready && !text_field(body, "to").empty() ? ansekai::auth::normalize_email(text_field(body, "to")) : caller->email;
+
+        if (!ansekai::game_mail::strict_address(to))
+        {
+            return error_response(400, "invalid_address");
+        }
+
+        if (ready && ansekai::usage::over_limit(caller->game))
+        {
+            return error_response(402, "over_limit");
         }
 
         std::string shown = text_field(body, "templateId");
@@ -259,7 +303,7 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        auto id = ansekai::game_mail::add_test(database, caller->game, account, caller->email, ansekai::content::valid_language(language) ? language : "en", shown, shown.empty() ? codes : "");
+        auto id = ansekai::game_mail::add_test(database, caller->game, account, to, ansekai::content::valid_language(language) ? language : "en", shown, shown.empty() ? codes : "");
 
         return id ? Response{.status = 201, .body = json{{"test", std::to_string(*id)}}.dump()} : error_response(409, "test_waits");
     }
@@ -312,7 +356,9 @@ namespace
             feet[language] = {{"why", foot.why}, {"kind", foot.kind}, {"address", foot.address}};
         }
 
-        auto reach = database.query("SELECT count(*) FILTER (WHERE email_verified_at IS NOT NULL), count(*) FROM players WHERE game_id = $1 AND email IS NOT NULL", {caller.game});
+        auto sending = ansekai::game_mail::sending_account(database, caller.game);
+        auto reach = database.query("SELECT count(*) FILTER (WHERE CASE WHEN $2 THEN email_sure_at ELSE email_verified_at END IS NOT NULL), count(*) FROM players WHERE game_id = $1 AND email IS NOT NULL",
+                                    {caller.game, sending && sending->ready ? "t" : "f"});
 
         // The fonts say too that this server knows QR codes: while a network gets an update the panel may be newer than the home of a game
         json fonts = json::array();
@@ -632,9 +678,9 @@ namespace
  */
 void ansekai::game_mail::tell_owner(const Request &request, const std::string &user_id, const std::string &game_id, int status)
 {
-    bool changes = request.method == "POST" && (request.path == "/api/game/mail/save" || request.path == "/api/game/mail/delete" || request.path == "/api/game/mail/main");
+    bool changes = request.method == "POST" && (request.path == "/api/game/mail/save" || request.path == "/api/game/mail/ready" || request.path == "/api/game/mail/delete" || request.path == "/api/game/mail/main");
 
-    std::string action = request.path == "/api/game/mail/save" ? "saved" : request.path == "/api/game/mail/delete" ? "deleted" : "main";
+    std::string action = request.path == "/api/game/mail/save" || request.path == "/api/game/mail/ready" ? "saved" : request.path == "/api/game/mail/delete" ? "deleted" : "main";
 
     // Each kind of change has its own count, and only what says something is counted: nobody fills it up with one to hide another
     if (!changes || (status >= 400 && status < 500) || limiter.check("game mail tells " + action + " " + game_id, {.rules = {kTells}, .allow = {}, .block = {}}, "").status != 0)
@@ -662,6 +708,7 @@ void ansekai::game_mail::add_routes(Router &router)
 {
     router.add("GET", "/api/game/mail", [](const Request &request) { return show(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/mail/save", [](const Request &request) { return change(request, save); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/mail/ready", [](const Request &request) { return change(request, save_one_of_ours); }, RouteMode::Blocking);
     router.add("POST", "/api/game/mail/delete", [](const Request &request) { return change(request, delete_one); }, RouteMode::Blocking);
     router.add("POST", "/api/game/mail/main", [](const Request &request) { return change(request, main_one); }, RouteMode::Blocking);
     router.add("POST", "/api/game/mail/test", [](const Request &request) { return test(request); }, RouteMode::Blocking);

@@ -61,6 +61,7 @@ namespace
         std::string button;
         std::string link;
         std::string note; // Smaller, under the button
+        std::string why;  // Why somebody gets it who has no account here
     };
 
     std::string escape(const std::string &text)
@@ -283,8 +284,8 @@ namespace
             content.subject = tr ? "Aşım limitine ulaşıldı" : "An overage limit was reached";
             content.title = game.empty() ? (tr ? "Hesabın aşım limitine ulaştı" : "Your account reached its overage limit")
                                          : (tr ? game + " aşım limitine ulaştı" : game + " reached its overage limit");
-            content.lines.push_back(tr ? "Ücretli kullanım ay sonuna kadar duruyor: eklentiler, döngüler, odalar, Realtime Database, önbellek ve dosya indirmeleri. Giriş ve Player Data çalışmaya devam ediyor."
-                                       : "Use that costs stops until the month ends: plugins, loops, rooms, the Realtime Database, the cache and file downloads. Sign in and Player Data go on.");
+            content.lines.push_back(tr ? "Ücretli kullanım ay sonuna kadar duruyor: eklentiler, döngüler, odalar, Realtime Database, önbellek, dosya indirmeleri ve kodunun Ansekai adresinden attığı mailler. Giriş, Player Data ve kod mailleri çalışmaya devam ediyor."
+                                       : "Use that costs stops until the month ends: plugins, loops, rooms, the Realtime Database, the cache, file downloads and mails of your code from an address from Ansekai. Sign in, Player Data and mails with codes go on.");
             content.lines.push_back(tr ? "Devam etmesi için limitini ayarlardan yükseltebilirsin; döngüleri sonra yeniden başlat."
                                        : "Raise the limit in the settings to go on, then start the loops again.");
             content.button = tr ? "Panele git" : "Open the panel";
@@ -625,6 +626,58 @@ namespace
                                        : "An account asked for a plan without paying. Approve or reject it on the Plan requests page of the admin side.");
             content.facts = {{tr ? "Hesap" : "Account", text_of(values, "account")}, {tr ? "Tür" : "Kind", text_of(values, "kind")}, {"Plan", plan}};
         }
+        else if (template_name == ansekai::mail::templates::kTesterInvited)
+        {
+            // To somebody who may have no account here and asked for nothing. No word in it is of the developer
+            content.lines.front() = tr ? "Merhaba," : "Hello,";
+            content.subject = tr ? "Bir oyunun maillerini denemen isteniyor" : "Somebody asks you to try the mails of a game";
+            content.title = tr ? "Deneme maillerini almak ister misin?" : "Do you want to get test mails?";
+            content.lines.push_back(tr ? "Hesabı " + text_of(values, "account") + " olan geliştirici, oyununun oyunculara göndereceği mailleri sana deneyerek görmek istiyor."
+                                       : "The developer with the account " + text_of(values, "account") + " wants to see how the mails of a game look by sending tests to you.");
+            content.lines.push_back(tr ? "Kabul edersen günde en çok 5 deneme maili gelir ve istediğin an durdurursun. Kişiyi tanımıyorsan bu maili silmen yeterli, onayın olmadan hiçbir şey gelmez."
+                                       : "If you agree you get at most 5 of them a day, and you can stop them whenever you like. If you don't know who that is, delete this mail: nothing comes without your yes.");
+            content.button = tr ? "Bak ve karar ver" : "Look and decide";
+            content.link = text_of(values, "link");
+            content.why = tr ? "Bu maili, adresini yazan bir geliştirici olduğu için aldın." : "You get this mail because a developer typed your address.";
+        }
+        else if (template_name == ansekai::mail::templates::kMailLimitRequested)
+        {
+            content.subject = tr ? "Daha çok mail isteyen bir hesap var" : "An account asks for more mails a day";
+            content.title = content.subject;
+            content.lines.push_back(tr ? "Ne için istediğini admin panelinin Mail sayfasında görür, onaylar ya da reddedersin." : "What it is for stands on the page Mail of the admin side, where you approve or reject it.");
+            content.facts = {{tr ? "Hesap" : "Account", text_of(values, "account")}, {tr ? "Günlük mail" : "Mails a day", text_of(values, "wanted")}};
+        }
+        else if (template_name == ansekai::mail::templates::kMailLimitDecided)
+        {
+            std::string granted = text_of(values, "granted");
+
+            content.subject = granted.empty() ? (tr ? "Mail sınırın hakkında" : "About your mail limit") : (tr ? "Mail sınırın yükseldi" : "You can send more mails now");
+            content.title = content.subject;
+            content.lines.push_back(granted.empty() ? (tr ? "Üzgünüz, daha yüksek bir sınırı şu an onaylayamadık. Ansekai adresin eskisi gibi çalışıyor, kendi mail hesabını da istediğin an bağlayabilirsin."
+                                                          : "We're sorry, we couldn't approve a higher limit for now. Your Ansekai address works like before, and you can connect a mail account of your own at any time.")
+                                                    : (tr ? "Ansekai adreslerinden artık günde " + granted + " mail gönderebilirsin, bütün oyunların için toplam. Dörtte biri oyuncularının kodlarına ayrılır."
+                                                          : "Your Ansekai addresses can send " + granted + " mails a day now, for all of your games together. A quarter of them is kept for the codes of your players."));
+            content.button = tr ? "Panele git" : "Open the panel";
+            content.link = dashboard;
+        }
+        else if (template_name == ansekai::mail::templates::kReadyMailStopped)
+        {
+            std::string why = text_of(values, "why");
+            bool all = text_of(values, "level") == "all";
+
+            content.subject = tr ? "Ansekai adresinden giden mailler durdu" : "Mails from your Ansekai address are stopped";
+            content.title = content.subject;
+            content.lines.push_back(why == "bounces"      ? (tr ? "Son günlerde gönderdiğin maillerin çok fazlası geri döndü. Var olmayan adreslere giden mailler, bu adresleri kullanan herkesin maillerini spam'e düşürür."
+                                                                : "Too many of the mails you sent in the last days came back. Mails to addresses that don't exist send the mails of everybody who uses these addresses to spam.")
+                                    : why == "complaints" ? (tr ? "Son günlerde birkaç oyuncu maillerini spam olarak işaretledi." : "Some players marked your mails as spam in the last days.")
+                                    : why == "amazon"     ? (tr ? "Mailleri taşıyan Amazon, çok fazla mail geri döndüğü ya da spam sayıldığı için gönderimini durdurdu." : "Amazon, which carries the mails, stopped them because too many came back or were marked as spam.")
+                                                          : (tr ? "Yöneticimiz gönderimini durdurdu." : "Our admin stopped them."));
+            content.lines.push_back(all ? (tr ? "Şifre ve doğrulama kodları da bu adresten gitmiyor. Kendi mail hesabını bağlarsan kodlar oradan gider." : "Codes for passwords and emails don't go from this address either. Connect a mail account of your own and they go from there.")
+                                        : (tr ? "Şifre ve doğrulama kodları gitmeye devam ediyor, sadece kodunun gönderdiği mailler bekliyor." : "Codes for passwords and emails go on, only the mails of your code wait."));
+            content.lines.push_back(tr ? "Ne olduğunu düzeltince bu maile yaz, birlikte bakalım." : "Once you know what happened and changed it, answer this mail and we look at it together.");
+            content.button = tr ? "Panele git" : "Open the panel";
+            content.link = dashboard;
+        }
         else if (template_name == ansekai::mail::templates::kPlanRequestRejected)
         {
             content.subject = tr ? "Plan başvurun hakkında" : "About your plan request";
@@ -722,7 +775,7 @@ namespace
 
         std::string mark = !logo ? "" : "<td style=\"vertical-align:middle;padding-right:9px\"><img src=\"cid:logo@ansekai\" width=\"28\" height=\"28\" alt=\"\" style=\"display:block;border:0\"></td>";
 
-        std::string footer = tr ? "Bu maili Ansekai hesabınla ilgili olduğu için aldın." : "You get this mail because it is about your Ansekai account.";
+        std::string footer = !content.why.empty() ? content.why : tr ? "Bu maili Ansekai hesabınla ilgili olduğu için aldın." : "You get this mail because it is about your Ansekai account.";
         std::string host = site.substr(site.find("://") == std::string::npos ? 0 : site.find("://") + 3);
         std::string help = reply_to.empty() ? "" : " &middot; <a href=\"mailto:" + escape(reply_to) + "\" style=\"color:#7a7585;text-decoration:underline\">" + (tr ? "Destek" : "Support") + "</a>";
 

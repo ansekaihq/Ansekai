@@ -99,23 +99,33 @@ namespace
                               {sha256_hex(ticket), game_id});
     }
 
+    enum class Match
+    {
+        None,
+        Right,
+        Ours // It came with a mail of ours, no developer could read it on the way
+    };
+
     // Any code of a mail that is still good is the right one, whichever of them the player opened
-    bool right_code(Database &database, const std::string &player_id, const std::string &purpose, const std::string &address, std::string_view what, const std::string &to,
+    Match right_code(Database &database, const std::string &player_id, const std::string &purpose, const std::string &address, std::string_view what, const std::string &to,
                     const std::string &typed)
     {
-        bool right = false;
+        Match match = Match::None;
         std::string letters = letters_of(typed);
 
-        for (const auto &row : database.query("SELECT ticket_hash FROM player_codes WHERE player_id = $1 AND purpose = $2 AND address = $3 AND mailed AND expires_at > now() "
+        for (const auto &row : database.query("SELECT ticket_hash, ours FROM player_codes WHERE player_id = $1 AND purpose = $2 AND address = $3 AND mailed AND expires_at > now() "
                                               "ORDER BY created_at DESC LIMIT 20",
                                               {player_id, purpose, address}))
         {
             std::string code = ansekai::players::codes::code_of(what, *row[0], to);
 
-            right = (!code.empty() && same_text(code, letters)) || right;
+            if (!code.empty() && same_text(code, letters))
+            {
+                match = *row[1] == "t" ? Match::Ours : match == Match::Ours ? match : Match::Right;
+            }
         }
 
-        return right;
+        return match;
     }
 } // namespace
 
@@ -145,6 +155,16 @@ std::string ansekai::players::codes::code_of(std::string_view purpose, std::stri
 }
 
 /**
+ * Is another proof of the address worth something
+ */
+bool ansekai::players::codes::again(Database &database, const Player &player)
+{
+    auto account = ansekai::game_mail::code_account(database, player.game_id);
+
+    return account && account->ready && !sure_of(database, player.id);
+}
+
+/**
  * A ticket for a code
  */
 std::string ansekai::players::codes::ask(Database &database, const Wish &wish)
@@ -171,19 +191,22 @@ std::string ansekai::players::codes::ask(Database &database, const Wish &wish)
     // An address that is none for a mail gets none and says nothing about it, a player may have registered with one long ago
     bool mail = wish.player && ansekai::game_mail::strict_address(wish.address) && room_for(database, wish);
 
-    database.query("INSERT INTO player_codes (ticket_hash, game_id, player_id, purpose, address, from_address, both_codes, access_epoch, mailed, expires_at) "
-                   "VALUES ($1, $2, NULLIF($3, '')::uuid, $4, $5, NULLIF($6, ''), $7, $8::bigint, $9, now() + $10::int * interval '1 minute')",
+    // For a mail of ours only a proof counts that no developer could make alone
+    bool proven = wish.player && wish.player->verified && (!account->ready || sure_of(database, wish.player->id));
+
+    database.query("INSERT INTO player_codes (ticket_hash, game_id, player_id, purpose, address, from_address, both_codes, access_epoch, mailed, ours, expires_at) "
+                   "VALUES ($1, $2, NULLIF($3, '')::uuid, $4, $5, NULLIF($6, ''), $7, $8::bigint, $9, $10, now() + $11::int * interval '1 minute')",
                    {hash, wish.game_id, wish.player ? wish.player->id : "", wish.purpose, wish.address, change ? wish.player->email : "",
-                    change && wish.player->verified ? "t" : "f", wish.player ? std::to_string(wish.player->access_epoch) : "0", mail ? "t" : "f", std::to_string(kLife)});
+                    change && wish.player->verified ? "t" : "f", wish.player ? std::to_string(wish.player->access_epoch) : "0", mail ? "t" : "f", mail && account->ready ? "t" : "f", std::to_string(kLife)});
 
     if (mail)
     {
         // The last part of the day of the provider is for players who proved their address: nobody else can use it up
-        ansekai::game_mail::add_code(database, *account, wish.game_id, wish.player->id, wish.purpose, hash, wish.locale, wish.player->verified && !change, kLife);
+        ansekai::game_mail::add_code(database, account->id, wish.game_id, wish.player->id, wish.purpose, hash, wish.locale, proven && !change, kLife);
 
         if (change && wish.player->verified && ansekai::game_mail::strict_address(wish.player->email))
         {
-            ansekai::game_mail::add_code(database, *account, wish.game_id, wish.player->id, "move", hash, wish.locale, true, kLife);
+            ansekai::game_mail::add_code(database, account->id, wish.game_id, wish.player->id, "move", hash, wish.locale, proven, kLife);
         }
     }
 
@@ -212,7 +235,9 @@ Done ansekai::players::codes::reset(Database &database, const std::string &game_
     const std::string player_id = *rows.front()[0];
     const std::string address = *rows.front()[2];
 
-    if (player_id.empty() || !right_code(database, player_id, kReset, address, kReset, address, code))
+    Match match = player_id.empty() ? Match::None : right_code(database, player_id, kReset, address, kReset, address, code);
+
+    if (match == Match::None)
     {
         return {.answer = Answer::Wrong, .player_id = ""};
     }
@@ -231,10 +256,11 @@ Done ansekai::players::codes::reset(Database &database, const std::string &game_
     }
 
     // Whoever reads the mail has the address. A Google account that was linked before anybody proved it may be of somebody else, it opens nothing any more
-    auto changed = database.query("UPDATE players p SET password_hash = $2, email_verified_at = COALESCE(p.email_verified_at, now()), google_id = CASE WHEN b.first THEN NULL ELSE p.google_id END "
+    auto changed = database.query("UPDATE players p SET password_hash = $2, email_verified_at = COALESCE(p.email_verified_at, now()), "
+                                  "email_sure_at = CASE WHEN $5::boolean THEN COALESCE(p.email_sure_at, now()) ELSE p.email_sure_at END, google_id = CASE WHEN b.first THEN NULL ELSE p.google_id END "
                                   "FROM (SELECT id, email_verified_at IS NULL AS first FROM players WHERE id = $1 FOR UPDATE) b WHERE p.id = b.id AND p.email = $3 AND p.access_epoch = $4::bigint "
                                   "RETURNING b.first",
-                                  {player_id, hash, address, *taken.front()[0]});
+                                  {player_id, hash, address, *taken.front()[0], match == Match::Ours ? "t" : "f"});
 
     if (changed.empty())
     {
@@ -266,10 +292,10 @@ Confirmed ansekai::players::codes::confirm(Database &database, const Player &pla
     const std::string from = *rows.front()[3];
     bool both = *rows.front()[4] == "t";
 
-    bool right = right_code(database, player.id, purpose, address, purpose, address, code);
-    bool agreed = !both || right_code(database, player.id, purpose, address, "move", from, current_code);
+    Match match = right_code(database, player.id, purpose, address, purpose, address, code);
+    bool agreed = !both || right_code(database, player.id, purpose, address, "move", from, current_code) != Match::None;
 
-    if (!right || !agreed)
+    if (match == Match::None || !agreed)
     {
         return {.answer = Answer::Wrong, .player = {}};
     }
@@ -285,14 +311,15 @@ Confirmed ansekai::players::codes::confirm(Database &database, const Player &pla
 
         Player now = player;
         auto changed = purpose == kVerify
-                           ? database.query("UPDATE players p SET email_verified_at = COALESCE(p.email_verified_at, now()) FROM (SELECT id, email_verified_at IS NULL AS first FROM players "
+                           ? database.query("UPDATE players p SET email_verified_at = COALESCE(p.email_verified_at, now()), email_sure_at = CASE WHEN $4::boolean THEN COALESCE(p.email_sure_at, now()) "
+                                            "ELSE p.email_sure_at END FROM (SELECT id, email_verified_at IS NULL AS first FROM players "
                                             "WHERE id = $1 FOR UPDATE) b WHERE p.id = b.id AND p.email = $2 AND p.access_epoch = $3::bigint RETURNING b.first",
-                                            {player.id, address, *rows.front()[5]})
+                                            {player.id, address, *rows.front()[5], match == Match::Ours ? "t" : "f"})
                            // An address that was proven since this was asked for agrees too, or it goes nowhere
-                           : database.query("UPDATE players p SET email = $2, email_verified_at = now(), google_id = CASE WHEN b.first AND p.password_hash <> '' THEN NULL ELSE p.google_id END "
+                           : database.query("UPDATE players p SET email = $2, email_verified_at = now(), email_sure_at = CASE WHEN $6::boolean THEN now() END, google_id = CASE WHEN b.first AND p.password_hash <> '' THEN NULL ELSE p.google_id END "
                                             "FROM (SELECT id, email_verified_at IS NULL AS first FROM players WHERE id = $1 FOR UPDATE) b "
                                             "WHERE p.id = b.id AND p.email = $4 AND p.access_epoch = $3::bigint AND (b.first OR $5::boolean) RETURNING b.first",
-                                            {player.id, address, *rows.front()[5], from, both ? "t" : "f"});
+                                            {player.id, address, *rows.front()[5], from, both ? "t" : "f", match == Match::Ours ? "t" : "f"});
 
         if (changed.empty())
         {

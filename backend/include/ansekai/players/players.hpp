@@ -128,6 +128,10 @@ namespace ansekai::players
     Upgrade upgrade_guest_google(db::Database &database, const std::string &game_id, const std::string &player_id, const GoogleAccount &account,
                                  Player &player);
 
+    // Did a mail of ours or Google prove the address of this player. A code over the mail account of a developer proves it to the developer alone, and only then
+    // mails with words of the developer go there from an address of ours
+    bool sure_of(db::Database &database, const std::string &player_id);
+
     // Check a password, empty means that the email or the password is wrong
     std::optional<Player> verify_player(db::Database &database, const std::string &game_id, const std::string &email,
                                         const std::string &password);

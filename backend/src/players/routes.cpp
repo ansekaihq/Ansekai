@@ -443,7 +443,8 @@ namespace
             return error_response(409, "no_email");
         }
 
-        if (player->verified)
+        // Once more for a game that writes from an address of ours, when the code of before came over the mail account of its developer
+        if (player->verified && !ansekai::players::codes::again(ansekai::db::thread_connection(), *player))
         {
             return error_response(409, "already_verified");
         }

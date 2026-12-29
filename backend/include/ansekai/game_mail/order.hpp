@@ -25,6 +25,7 @@ namespace ansekai::game_mail
         std::string word;   // already_sent when done, else why not
         std::string detail; // The name of a parameter, a template, a language or the sender that was asked for
         bool quiet = false; // The developer wants no line about it in the logs
+        std::string reason = {}; // For the logs, when the word alone doesn't say what to do
     };
 
     // Put a mail in line, inside of the transaction of the code: a run that fails or that only is a test sends nothing. It reads the row of the player and

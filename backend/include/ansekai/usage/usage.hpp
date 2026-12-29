@@ -38,6 +38,9 @@ namespace ansekai::usage
     // Only runs above what the plan includes
     inline constexpr double kDollarsPerMillionRuns = 0.20;
 
+    // Mails over an address of ours. One over a mail server of the developer costs nothing
+    inline constexpr double kDollarsPerThousandMails = 0.20;
+
     struct Traffic
     {
         int64_t read = 0;
@@ -57,6 +60,7 @@ namespace ansekai::usage
         int64_t room_byte_seconds = 0;
         int64_t file_downloads = 0; // Bytes of files that went to game clients
         int64_t file_uploads = 0;
+        int64_t mails = 0; // Only those over an address of ours
     };
 
     // Counts in memory, a change reaches many listeners and each of them can't cost a database write
@@ -80,6 +84,9 @@ namespace ansekai::usage
 
         // Count bytes of files that game clients moved
         void add_files(const std::string &game_id, int64_t downloaded, int64_t uploaded);
+
+        // Count a mail that went out over an address of ours
+        void add_mail(const std::string &game_id);
 
         // Count the memory that a loop or a room held for some time
         void add_loop_memory(const std::string &game_id, int64_t byte_seconds, bool room = false);
@@ -115,6 +122,7 @@ namespace ansekai::usage
         double ticks = 0;
         double loop_cpu_micros = 0;
         double loop_byte_seconds = 0;
+        double mails = 0;
 
         // Put one next to another number by number
         template <typename Pair>
@@ -128,7 +136,8 @@ namespace ansekai::usage
                     pair(plugin_byte_seconds, other.plugin_byte_seconds),
                     pair(ticks, other.ticks),
                     pair(loop_cpu_micros, other.loop_cpu_micros),
-                    pair(loop_byte_seconds, other.loop_byte_seconds)};
+                    pair(loop_byte_seconds, other.loop_byte_seconds),
+                    pair(mails, other.mails)};
         }
 
         Use operator+(const Use &other) const;
