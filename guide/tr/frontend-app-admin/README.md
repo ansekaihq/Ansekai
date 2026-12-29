@@ -53,18 +53,19 @@ Mimari: [ARCHITECTURE.tr.md](../../../frontend/src/app/%5Badmin%5D/ARCHITECTURE.
 | `[admin]/jams.tsx`, `jam-details.tsx`, `jam-editor.tsx`, `jam-give.tsx`, `jam-gifts.tsx`, `jam-parts.tsx`, `jam-tools.ts`, `copy-button.tsx` | Game Jams sayfası: ekleme, düzenleme, link, üyeler, hediyeler | [frontend-jams](../frontend-jams/part-1.md#adminin-sayfası) |
 | `[admin]/pre-registrations.tsx` | Kayıt kapalıyken insanları içeri alma | [bölüm](part-2.md#ansekaifrontendsrcappadminpre-registrationstsx--kayıt-kapalıyken-insanları-içeri-al) |
 | `[admin]/revenue.tsx` | Paddle ile alınan para | [bölüm](part-2.md#ansekaifrontendsrcappadminrevenuetsx--paddle-ile-alınan-para) |
-| `[admin]/*/page.tsx` | On üç ince `page.tsx` dosyası (sekme başına bir URL) | [bölüm](part-2.md#ince-sekme-sayfaları-pagetsx) |
+| `[admin]/admin-mail.tsx` | Mail sayfası: oyunların mailleri için bizim adreslerimiz, kontrolleri, kimin gönderdiği ve kimin fazlasını istediği | [bölüm](part-2.md#ansekaifrontendsrcappadminadmin-mailtsx--oyunların-mailleri-için-bizim-adreslerimiz) |
+| `[admin]/*/page.tsx` | On dört ince `page.tsx` dosyası (sekme başına bir URL) | [bölüm](part-2.md#ince-sekme-sayfaları-pagetsx) |
 | `*.module.css` | Bu klasörün CSS modülleri | [bölüm](part-2.md#css-modülleri-bu-klasörde-yukarıdaki-dosyalar-tarafından-kullanılır) |
 
 ## Temel kavramlar
 
 - **Admin path**: gizli URL parçası. Her admin çağrısında `X-Ansekai-Admin` başlığıyla da gönderilir.
-- **Sekme (tab)**: bir admin sayfası (`site`, `setup`, `landing`, `network`, `users`, `observe`, `stats`, `docs`, `incidents`, `operations`, `plan-requests`, `pre-registrations`). `AdminPanel`, aldığı `tab` değerine göre doğru bileşeni gösterir.
+- **Sekme (tab)**: bir admin sayfası (`site`, `setup`, `landing`, `network`, `users`, `observe`, `stats`, `docs`, `incidents`, `operations`, `plan-requests`, `pre-registrations`, `mail`, `jams`). `AdminPanel`, aldığı `tab` değerine göre doğru bileşeni gösterir.
 - **Words**: çeviri sözlüğünün dilimi `dictionaries[language].admin`, `words` prop'u olarak verilir. Diller: en ve tr.
 - **Kart**: setup sekmesindeki (alerts, email, legal, payments, prices, security) ya da landing sekmesindeki (hero) küçük bileşen.
 - **Sahne**: açılış sayfasının başlığının arkasındaki bir resim ve videosu.
 - **Yazılır ama okunmaz sırlar**: token ve webhook'lar geri gösterilmez; boş bırakmak "değiştirme" demektir.
-- **Yoklama (polling)**: bazı sekmeler zamanlayıcıyla yenilenir (network 3 sn, observe 5 sn, stats 60 sn).
+- **Yoklama (polling)**: bazı sekmeler zamanlayıcıyla yenilenir (network 3 sn, observe 5 sn, stats 60 sn), mail yalnızca bir kontrol sürerken (2 sn).
 - **İyimser güncelleme**: ekranı önce değiştir, sunucu hayır derse geri al (`pickTransport`, `openRequests`, `turnTrial`).
 
 ## Yeni gelen için okuma sırası

@@ -103,7 +103,7 @@ Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice)
 - The globe has 110000 points, built only when the section is one screen away (`rootMargin: "100% 0px"`); pixel ratio capped at 1.75; the frame loop pauses off screen.
 - `TiltCard` writes CSS variables, no React re-render per move.
 - `ScrollWorld` uses a ref for progress, state only when the stop changes.
-- `Select` and `ColorPicker` render their list and their panel through a portal into `document.body`.
+- `Select` and `ColorPicker` render their list and their panel through a portal into `document.body`, `Select` inside an open `<dialog>` into that.
 - The pages of `lib/pages` cost no work of the server but the question of the proxy. Their wide picture comes in three sizes, the one that fits is asked for with high priority; the closer ones go through the optimizer of Next and load when they come near.
 
 ## Tests

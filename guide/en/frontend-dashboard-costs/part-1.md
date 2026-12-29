@@ -21,7 +21,7 @@ GET /dashboard/costs                         GET /dashboard/games/<id>/settings?
 ### `Ansekai/frontend/src/lib/costs.ts`
 
 - `Costs`, `CostsGame`, `Services`: the answer of `GET /api/costs`. `days` of a game holds the day and then the dollars in the order of `dated`.
-- `services`: id, name and color of each service. `dated` is the first five, the ones that have days. Their order is the order of the server.
+- `services`: id, name and color of each service. `dated` is the first six, the ones that have days. `mails` are the mails from an address of Ansekai, a server of an older version sends none. Their order is the order of the server.
 - `costOf`, `sumOf`: the dollars of a service of a game, and a sum.
 - `usd`: `$1,234.50`, and `< $0.01` for what is not nothing but less than a cent.
 - `monthName`, `monthOnly`: "December 2026" and "December", in UTC.

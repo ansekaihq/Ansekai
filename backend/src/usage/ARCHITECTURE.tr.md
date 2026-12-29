@@ -22,13 +22,13 @@ Nasıl konuşurlar: diğer modüller `meter().add_*` çağırır -> `Meter`. `sh
 ## Veri akışları
 
 ```
-çağıranlar (players, plugins, loops, rooms, storage, realtime, cache, content)
-   | meter().add_read/add_write/add_run/add_tick/add_ticks/add_files/add_loop_memory
+çağıranlar (players, plugins, loops, rooms, storage, realtime, cache, content, game_mail)
+   | meter().add_read/add_write/add_run/add_tick/add_ticks/add_files/add_mail/add_loop_memory
    v
 Meter.games_ (bellek)  <--- hold_flush() okuyucuları: month_spend, game_usage
    | flush(db), main.cpp "usage" tick'i ve kapanışta
    v
-PostgreSQL realtime_usage / plugin_usage / loop_usage / storage_usage  (oyun, ay)
+PostgreSQL realtime_usage / plugin_usage / loop_usage / storage_usage / mail_usage  (oyun, ay)
            usage_days  (oyun, gün; aynı transaction içinde, odalar loop'lardan ayrı)
 ```
 
@@ -64,7 +64,7 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 ## Durum
 
 - Bellek: `Meter::games_` (`mutex_` korur), `spend.cpp` içinde `blocked` ve `stopped` kümeleri (shared mutex), `accounts.cpp` içinde `elsewhere` ve `shared_at` (atomic), `cpu.cpp` içinde pencere haritası ve `thread_local` `Running`.
-- PostgreSQL: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `usage_days` (13 ay tutulur), `overage_notices`, `users.spend_rules`, `users.storage_bytes`, `file_bytes`.
+- PostgreSQL: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `mail_usage`, `usage_days` (13 ay tutulur), `overage_notices`, `users.spend_rules`, `users.storage_bytes`, `file_bytes`.
 - ScyllaDB: `signed_usage`; ondan önceki üyeler için `account_usage`, `monthly_usage` ve `monthly_compute`.
 - `shared.cpp` belleği: üyelerin anahtarları (10 sn), denetlenmiş imzalar ve her sunucunun en son satırı (her biri en çok 200000).
 - Dosya: yok.
@@ -88,13 +88,14 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 - `parse_rules` asla fırlatmaz; bozuk JSON uygulanmayan kural verir.
 - Kümeler her denetimde baştan kurulur; oyun denetim onu listelemeyince blocked'dan çıkar. Durdurulan loop'ları sistem kendisi yeniden başlatmaz.
 - `GET /api/costs` sorusuna cevap vermeyen sunucu: bölgesi `silent` içinde durur, oyunları boş gelir, diğerleri tamdır.
+- Eski sürümdeki bir sunucu mailleri bilmez: Costs sayfası için yolladığı günde 13 değil 12 sayı vardır, mailleri yok sayılır. Biçim 3'ten önceki üyelerin imzasız tablolarında da mail yoktur.
 - `usage_days` yokken kullanılan sadece aylarda vardır: oyunun `undatedDollars` alanı, artık ayrılamayan loop ve odalar için de `mixed`.
 
 ## Güvenlik sınırları
 
 - `game_usage` giriş yapmış kullanıcı ister (`auth::request_user`), id'nin UUID olduğunu ve oyunun o kullanıcıya ait olduğunu denetler (`games::find_game`). Yoksa 401 `not_signed_in` veya 404 `game_not_found`.
 - `show_costs` giriş yapmış kullanıcı ister ve sadece o hesabın oyunlarını okur, dakikada 60 kez. `member_costs` sadece amacı `costs` olan üye biletine, biletteki hesap için cevap verir. Başka bir sunucunun söylediği sadece onda yaşayan oyunlar için geçerlidir, her sayı sınırlanır (`use_from`).
-- Harcama kuralları main'den `users.spend_rules` ile gelir; dikkatli ayrıştırılır (tipler denetlenir, `multiplier` en az 1, `hard` en az `account`).
+- Harcama kuralları main'den `users.spend_rules` ile gelir; dikkatli ayrıştırılır (tipler denetlenir, `multiplier` en az 1, `hard` en az `account`). Ayın kredisi ve ücretsiz çalıştırmaları (`runs`) da içindedir: ayın en iyi planı sayılır, bir sunucu ise yalnızca şimdiki planı bilir.
 - Aşım maili sadece main'den gider ve hesap/oyun/ay başına bir kez (`overage_notices`).
 - ScyllaDB'den gelen veri yalnızca ağın bir üyesi yazdıysa sayılır: her satır, kendi sunucusunun anahtarıyla ağ, hesap, ay, sunucu ve sayılar üzerinde imzalıdır. Sıfırın altında hiçbir şey sayılmaz, yenisinin yerindeki eski bir satır hiçbir şey söylemez, 5 dakikadan fazla gelecekten gelen bir satır da. Çıkmış bir sunucunun ayları faturada kalır, sakladığı artık sayılmaz. İmzasız satırlar yalnızca biçimi 3'ün altında olan üyeler için sayılır; aynı sunucunun en son yazdığı imzalı satırın yerine geçer, hiçbir zaman üstüne eklenmez: ikisi de saydığı her şeyi söyler.
 - Admin onu unuttuktan sonra aynı adla yeniden katılan bir sunucunun veritabanı yenidir ve sıfırdan sayar. `shared::Row`, bir satırın bitmiş bir üyeliğe ait olup olmadığını ve şimdikinin ne zaman başladığını söyler; yenisi bir şey söylediğinde eski satır artık bir şey söylemez. Eskisinin kullandığı faturada kalır (`overage_use`). İmzasız bir satır kendi zamanıyla ölçülür: iki tablodan biri, adı önce taşıyan sunucudan kalmış olabilir. Gossip bir sunucunun sürümünü söyleyene kadar (`known_builds`) hangi satırlarının sayıldığını kimse bilmez, `Told::sure` bunu söyler.
@@ -102,7 +103,7 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 
 ## Performans sınırları
 
-- Sayma bellekte olur; sadece flush PostgreSQL'e yazar (oyun başına bir transaction).
+- Sayma bellekte olur; sadece flush PostgreSQL'e yazar (oyun başına bir transaction). `mail_usage` yalnızca mail atan oyun için yazılır, bunlar azdır.
 - `over_limit` bir shared kilit ve küme araması; her istemci isteğinde çalışır.
 - `learn` hesapları 100'erli okur (`kAccountsPerQuery`).
 - `check_limits` her enforced sahip için `month_spend` çağırır (birkaç sorgu). Sıklık: `config.spend_check_seconds` (env `ANSEKAI_SPEND_CHECK_EVERY`, varsayılan 30, en az 1).
@@ -119,7 +120,8 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 
 ## Nasıl eklenir veya değiştirilir
 
-- **Yeni fiyatlı kaynak:** fiyat sabiti; `Traffic`, `Month` (ve `operator+`), `Costs` alanları; `costs_of`; `Meter::add_x`, `flush` içindeki geri koyma bloğu ve upsert; yeni migration (eskisini asla düzenleme); `ANSEKAI_MONTH_*` makroları ve `month_from` birlikte güncellenir; node'lar paylaşacaksa `remote_month` ve `tell_months`; `game_usage` JSON'u.
+- **Mailin fiyatı:** sadece bizim adreslerimizden gidenler para tutar (`kDollarsPerThousandMails`). Oyunun home'u, main mailin gittiğini söyleyip bu yazıldıktan sonra sayar. Aşım limitini geçen oyunun kodları yine gider ve sayılmaz.
+- **Yeni fiyatlı kaynak** (en yenisi `add_mail`, her yeri gösterir): fiyat sabiti; `Traffic`, `Month` (ve `operator+`), `Costs` alanları; `costs_of`; `Meter::add_x`, `flush` içindeki geri koyma bloğu ve upsert; yeni migration (eskisini asla düzenleme); `ANSEKAI_MONTH_*` makroları ve `month_from` birlikte güncellenir; node'lar paylaşacaksa `remote_month` ve `tell_months`; `game_usage` JSON'u.
 - **Günlere yeni sayı:** `costs.cpp` içinde `numbers_of`, `parts_of`, `services_json`, hepsi `ANSEKAI_DAY_COLUMNS` ile aynı sırada; yeni migration.
 - **Fiyat değiştirmek:** `usage.hpp` içindeki sabiti ve `frontend/src/lib/costs.ts` içinde `factsOf`'taki aynı fiyatın yazısını düzenle. Bir oyunun Home sayfası `prices`'ı kendi route'undan okur ve onu izler.
 - **Aşım paylaşımı veya limit davranışı:** `spend.cpp` içinde `check_limits`. Yeni kural alanı: `parse_rules` ve `SpendRules`.

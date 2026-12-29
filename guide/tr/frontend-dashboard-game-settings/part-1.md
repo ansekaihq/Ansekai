@@ -2,7 +2,7 @@
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun backend'idir: geliştiriciler bir web panelinde (dashboard) bir "oyun" oluşturur, Ansekai da o oyun için sunucuları, kayıtları (save), odaları ve script'leri çalıştırır. Bu bölüm, o panelde **tek bir oyunun Settings sayfasıdır**; URL'si `/dashboard/games/<gameId>/settings`. Dört sekmeli bir Next.js (React) sayfasıdır. Klasörün üç dosyası burada anlatılır, Mail sekmesi [bölüm 2'dedir](part-2.md):
+Ansekai bir oyun backend'idir: geliştiriciler bir web panelinde (dashboard) bir "oyun" oluşturur, Ansekai da o oyun için sunucuları, kayıtları (save), odaları ve script'leri çalıştırır. Bu bölüm, o panelde **tek bir oyunun Settings sayfasıdır**; URL'si `/dashboard/games/<gameId>/settings`. Altı sekmeli bir Next.js (React) sayfasıdır. Klasörün üç dosyası burada anlatılır, Mail sekmesi [bölüm 2'dedir](part-2.md):
 
 - `page.tsx` sayfanın kendisidir. Sunucuda çalışır, oyunu yükler ve açık sekmenin kartlarını gösterir.
 - `room-regions.tsx` oyunun **odalarının** hangi **bölgelerde** (region) açılabileceğini seçtiğiniz karttır. (Bölge, tek bir yerdeki sunucu grubudur, örneğin Frankfurt. Oda, oyuncuların katıldığı canlı bir maç ya da oturumdur. Oyunun kayıtları kalıcı olarak "home" (ana) bölgesinde kalır.)

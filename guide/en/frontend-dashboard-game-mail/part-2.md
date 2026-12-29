@@ -23,6 +23,7 @@ A mail is a list of known parts with plain texts. Nobody writes HTML: the server
          GET /api/game/mail?id=G              -> the account a test goes through
          GET /api/game/mail/templates?id=G    -> the mails with codes, the last lines of the server
          GET /api/game/mail/template?id=G&template=T    only for a saved template
+         GET /api/mail/ready?game=G           -> the testers, only when that account is an address from Ansekai
          T = "new": the starters, the one that is pressed is the draft
          '-- Editor  (client)
                typing in a text        -> MailText   \
@@ -33,7 +34,7 @@ A mail is a list of known parts with plain texts. Nobody writes HTML: the server
                                 -> { subject, html, text } -> framed(html) -> <iframe sandbox="">
                Save          -> POST template/save { gameId, templateId, name, content } -> { template }
                                 POST codes/save    { gameId, kinds, content }            a mail with a code
-               Send it to me -> save when something changed, then POST test { gameId, accountId, language, templateId or codes }
+               Send it to me -> save when something changed, then POST test { gameId, accountId, language, templateId or codes, to }
                                 -> GET test?id=G&test=N every 700 ms
                a picture, a logo -> pictureOf(file) -> POST image { gameId, data } -> { image }
 ```
@@ -56,12 +57,12 @@ Wraps `Template` in `<Suspense fallback={null}>`.
 ### `open-editor.tsx`: what comes before the editor
 
 #### `type Ready`, `draftOf(name, content)` (private)
-`Ready` is everything the editor needs: the page of the server, the account for tests, the draft (null while no start is picked) and, for a mail with a code, its kind and words. `draftOf` makes a draft of a content.
+`Ready` is everything the editor needs: the page of the server, the account for tests, the testers, the draft (null while no start is picked) and, for a mail with a code, its kind and words. `draftOf` makes a draft of a content.
 
 #### `OpenEditor({ gameId, templateId })`
 A client component. State: `ready` (null until loaded) and `error`.
 
-- Load effect: asks for the accounts, the list and, for a saved template, the template, all at the same time. When one of them is refused, or the answer is the one of an older server, a text says so with a way back to Mail. The account for tests is the main one, or the first when there is no main one.
+- Load effect: asks for the accounts, the list and, for a saved template, the template, all at the same time. When one of them is refused, or the answer is the one of an older server, a text says so with a way back to Mail. The account for tests is the main one, or the first when there is no main one. When it is an address from Ansekai, `askReady` gives the testers who said yes.
 - A mail with a code becomes a draft too: with the languages `en` and `tr`, no subject and no parameters.
 - The editor gets `today` when the answer has `fonts`. Without them the server of the game is an older one.
 - For `new` it shows "Start with" and the starters as small pictures. The one that is pressed is copied (`structuredClone`) and opens in the editor.
@@ -107,7 +108,7 @@ The draft with its steps. Returns `draft`, `change(update, group)`, `undo`, `red
 A client component.
 
 #### `type Codes`, `type EditorProps`, `type Note`
-`Codes` is the kind and the words of a mail with a code. The props are `gameId`, `start` (the first draft), `id` (empty while the template is new), `codes`, `feet`, `today` (the server of the game knows fonts, QR codes, and addresses and heights of pictures) and `account` (null when none is connected). `Note` is a text at the bottom, `bad` makes it red.
+`Codes` is the kind and the words of a mail with a code. The props are `gameId`, `start` (the first draft), `id` (empty while the template is new), `codes`, `feet`, `today` (the server of the game knows fonts, QR codes, and addresses and heights of pictures) , `account` (null when the game has none) and `testers` (who may get a test from an address of Ansekai, empty for an account of the owner). `Note` is a text at the bottom, `bad` makes it red.
 
 #### Constants
 `sheetBelow` is 1060: in a smaller window the components come up from below. `drawerNames` are the titles of the drawers. `offered` are all types of parts, without `today` the QR code is left out. `offeredForCodes` are only picture, line and space.
@@ -115,8 +116,8 @@ A client component.
 #### `hidesViolet(color)`, `isTyping(target)` (private)
 Whether the violet of a parameter would be lost on a color, then it takes the color of the letters. Whether the cursor is in a field.
 
-#### `Editor({ gameId, start, id, codes, feet, today, account })`
-State: the draft from `useDraft`, `saved` (id and draft as the server has them), `language` (the one that is shown), `picked` (the key of a part), `drawer`, `phone`, `looking` (the eye is open), `real` (the HTML of the server), `note`, `pending` and `leaving` (where to go once it is sure). `dirty` compares what would be sent with what was saved.
+#### `Editor({ gameId, start, id, codes, feet, today, account, testers })`
+State: the draft from `useDraft`, `saved` (id and draft as the server has them), `language` (the one that is shown), `picked` (the key of a part), `drawer`, `phone`, `looking` (the eye is open), `picking` (the choice of a tester is open), `real` (the HTML of the server), `note`, `pending` and `leaving` (where to go once it is sure). `dirty` compares what would be sent with what was saved.
 
 Effects:
 
@@ -131,7 +132,7 @@ Functions:
 - `add(type)`, `set(key, update, group)`, `remove(key)`, `copy(key)`: the functions of `draft.ts` with the picked part. The words of a mail with a code aren't removed.
 - `send(route, body)`: POSTs to `/api/game/mail/<route>` and returns whether it worked and the answer.
 - `save(all)`: a template goes to `template/save`, a mail with a code to `codes/save` with its kind, or with all three kinds when `all` is true. Returns the id or null. The first save of a template changes only the address in the browser with `history.replaceState`: a navigation would start the page over, in the middle of a test. A name that is refused opens the settings drawer.
-- `test()`: saves when something changed, then sends the mail in the shown language with its samples to the email of the owner. It asks every 700 ms, 180 times at most, what became of it. A refusal is put into words with `stageText`.
+- `test(to)`: saves when something changed, then sends the mail in the shown language with its samples to the email of the owner, or to the tester `to`. It asks every 700 ms, 180 times at most, what became of it. What stops it before it starts has its words in `testErrors`, a refusal later is put into words with `stageText`.
 - `putPicture(key, file)`: makes a PNG with `pictureOf`, sends it to `/api/game/mail/image` and puts the id into the part. A picture and the logo of a QR code both come this way.
 - `addLanguage(code)`: adds a language and shows it.
 - `leave(event, to)`: every link out of the editor asks first when something isn't saved.
@@ -149,11 +150,11 @@ Keys:
 
 What it renders:
 
-1. The bar: back, the name (opens the settings), the languages as tabs, or as a `Select` from five on, "Add a language", undo, redo, computer or phone, the eye, "Send it to me" and "Save". Without an account a link "Connect an address" leads to the settings of the game. A dot stands at a language that misses texts.
+1. The bar: back, the name (opens the settings), the languages as tabs, or as a `Select` from five on, "Add a language", undo, redo, computer or phone, the eye, "Send it to me" and "Save". With more than one tester the button says "Send a test" and opens `PickTester`. Without an account a link "Connect an address" leads to the settings of the game. A dot stands at a language that misses texts.
 2. The dock on the left with the parts and the buttons of the drawers, and the open drawer beside it. A mail with a code has no parameters.
 3. The mail: the subject, the card with its rows, and below a template the last lines of the server in the shown language. The words of a mail with a code are plain text, all others are a `MailText`. The picked part has a small bar: a grip to drag it, copy and delete. For keys there is a button that leads to the components.
 4. While the eye is open the frame with the mail of the server stands there in place of all that.
-5. The components, the part that is carried, the note and the dialog before leaving.
+5. The components, the part that is carried, the note, the choice of a tester and the dialog before leaving.
 
 ### `mail-text.tsx`: a text typed in the mail
 

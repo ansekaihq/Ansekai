@@ -2,7 +2,7 @@
 
 ## Bu bölüm ne anlatıyor
 
-Ansekai bir oyun backend'idir. Geliştiriciler oyunlarını buraya koyar, oyuncular da bu oyunları oynar. Her oyun bazı kaynaklar kullanır: veritabanı okuma ve yazmaları, plugin çalıştırmaları (plugin, sunucuda çalışan bir Luau betiğidir), loop'lar (loop, bir zamanlayıcıyla tekrar tekrar çalışan bir betiktir, her adımına "tick" denir), odalar (canlı oyun oturumları), dosyalar ve cache (önbellek). `usage` modülü bunların hepsini sayar, dolara çevirir ve limitleri uygular.
+Ansekai bir oyun backend'idir. Geliştiriciler oyunlarını buraya koyar, oyuncular da bu oyunları oynar. Her oyun bazı kaynaklar kullanır: veritabanı okuma ve yazmaları, plugin çalıştırmaları (plugin, sunucuda çalışan bir Luau betiğidir), loop'lar (loop, bir zamanlayıcıyla tekrar tekrar çalışan bir betiktir, her adımına "tick" denir), odalar (canlı oyun oturumları), dosyalar, cache (önbellek) ve bizim adreslerimizden giden mailler (`isim@ansekai.games`, bkz. [backend-game-mail](../backend-game-mail/README.md)). `usage` modülü bunların hepsini sayar, dolara çevirir ve limitleri uygular.
 
 Dört iş yapar.
 
@@ -16,13 +16,13 @@ Ayrıca iki HTTP route'u vardır. `GET /api/costs`, Costs sayfasına bir hesabı
 ## Baştan sona nasıl çalışır
 
 ```
-request / loop tick / plugin run / room tick / file transfer
-        |  add_read / add_write / add_run / add_tick / add_files / add_loop_memory
+request / loop tick / plugin run / room tick / file transfer / mail from an address of ours
+        |  add_read / add_write / add_run / add_tick / add_files / add_mail / add_loop_memory
         v
    Meter (memory, per game)            cpu::Scope  --> windows (per game, 1 second)
         |  flush() every few seconds (main.cpp tick "usage")
         v
- PostgreSQL: realtime_usage, plugin_usage, loop_usage, storage_usage (per game, per month), usage_days (per game, per day)
+ PostgreSQL: realtime_usage, plugin_usage, loop_usage, storage_usage, mail_usage (per game, per month), usage_days (per game, per day)
         |
         |  share() thread, every 2 s:
         |     tell()        -> ScyllaDB signed_usage, kind "saves" (bytes per account per node), signed by this server
@@ -71,12 +71,13 @@ Bir oyunun son tam saniyedeki CPU süresi, yüzde olarak. 100, tam bir çekirdek
 #### `struct SpendRules`
 Ana sunucunun bir hesabın harcaması hakkında tüm sunuculara söylediği şey. Alanlar:
 - `enforced` (varsayılan false): ödemeler yokken ve sınırsız planda kapalıdır.
-- `credit` (sent): ayın kimsenin ödemediği kullanımı: planın içerdiği, artı `free`.
+- `credit` (sent): ayın kimsenin ödemediği kullanımı: planın içerdiği, artı `free`. Plan, hesabın bu ay sahip olduğu en iyi plandır, bunu main bulur.
 - `free` (sent): hesabın bu ay ödemeler kapalıyken kullandığı.
 - `waiting` (sunucudan sente map): ödemeler çalışmadan önce saydığını henüz söylememiş sunucular. Aydan çıkarılırlar, yerlerine bu sentler konur.
 - `account` (sent): hesabın krediden fazla ne kadar izin verdiği. 0, hiçbir şeyin ücretlendirilemeyeceği anlamına gelir.
 - `games` (oyun id'sinden sente map): aynısı oyun bazında. Listede olmayan oyuna hiçbir şey için izin verilmez.
 - `hard` (varsayılan -1): krediden fazla sent cinsinden, çalışan loop'ların ve odaların da durduğu eşik. Bunun altında limit yalnızca yeni şeyleri durdurur. -1, "account ile aynı" demektir (pratikte parser bunu en az `account` yapar).
+- `runs` (varsayılan -1): ayın kaç plugin çalıştırmasının bir şey tutmadığı. Ay içinde biten daha iyi bir plan burada hâlâ sayılır, bu sunucu ise yalnızca şimdiki planı bilir. -1, daha eski bir main'in kuralları demektir; o zaman şimdiki planın çalıştırmaları sayılır.
 - `multiplier` (varsayılan 1): ücretsiz olanların üstündeki bölgelerdeki kullanımın kaç kat sayılacağı. 1'in üstü yalnızca Solo planda olur.
 - `extra_regions`: her bölgede oda açan oyun id'lerinin kümesi. Bunun parasını Solo öder.
 
@@ -93,7 +94,7 @@ Bir hesabın bu ayki durumu, sent cinsinden: `used`, `credit`, `free` (kredinin 
 Burada bildirilir.
 
 #### `bool over_limit(const std::string &game_id)`
-Oyun, aşım (overage) limitlerinin izin verdiğinin üstünde mi? Evetse, maliyeti olan her şey ay bitene ya da bir limit yükselene kadar durur. Giriş (Sign in) ve Player Data devam eder, çünkü bunların parasını plan öder.
+Oyun, aşım (overage) limitlerinin izin verdiğinin üstünde mi? Evetse, maliyeti olan her şey ay bitene ya da bir limit yükselene kadar durur. Giriş (Sign in) ve Player Data devam eder, çünkü bunların parasını plan öder. Bizim adreslerimizden giden maillerden sadece kodlar devam eder.
 
 #### `void check_limits(db::Database &)`
 Bu sunucudaki oyunların kullanımını limitleriyle karşılaştırır ve blocked kümesini günceller. `share` iş parçacığı bunu çağırır.
@@ -109,15 +110,16 @@ Veritabanını, HTTP router'ı ve standart başlıkları (`<chrono>`, `<mutex>`,
 - `kFileDownloadDollarsPerGb = 0.08`: dosyalar sunucudan çıkan veriye göre ücretlendirilir. Saklamak plana dahildir.
 - `kReadDollarsPerGb = 0.10`, `kWriteDollarsPerGb = 0.20`: Realtime Database, Cache ve Content trafiği.
 - `kDollarsPerMillionRuns = 0.20`: sadece planın içerdiğinin üstündeki çalıştırmalar.
+- `kDollarsPerThousandMails = 0.20`: bizim adreslerimizden giden mailler. Geliştiricinin kendi mail sunucusundan giden bir mail hiçbir şey tutmaz. Oyunun ayarları da aynı sayıyı gösterir (`game_mail` içinde `post::overview`).
 
 #### `struct Traffic`
-Bir oyun için henüz veritabanında olmayan sayılar. Hepsi `int64_t`, varsayılan 0: `read`, `write`, `runs`, `errors`, `micros` (plugin kodunun içinde geçen süre), `cpu_micros` (plugin CPU'su), `run_byte_seconds` (zamana yayılmış plugin belleği), `ticks`, `tick_errors`, `tick_micros`, `tick_cpu_micros`, `loop_byte_seconds`, `file_downloads` (oyun istemcilerine giden bayt), `file_uploads`.
+Bir oyun için henüz veritabanında olmayan sayılar. Hepsi `int64_t`, varsayılan 0: `read`, `write`, `runs`, `errors`, `micros` (plugin kodunun içinde geçen süre), `cpu_micros` (plugin CPU'su), `run_byte_seconds` (zamana yayılmış plugin belleği), `ticks`, `tick_errors`, `tick_micros`, `tick_cpu_micros`, `loop_byte_seconds`, `file_downloads` (oyun istemcilerine giden bayt), `file_uploads`, `mails` (sadece bizim adreslerimizden gidenler).
 
 `room_ticks`, `room_cpu_micros` ve `room_byte_seconds`, üç loop sayısının odalara ait kısmıdır. Fatura ikisini ayırmaz, Costs sayfası ayırır.
 
 #### `class Meter`
 Bellekte sayar. Tek bir değişiklik birçok dinleyiciye ulaşabilir, bu yüzden her biri bir veritabanı yazmasına mal olamaz. Üyeler: `mutex_` (`games_`'i korur), `flush_mutex_` (`mutex_`'ten önce alınır), `games_` (oyun id'sinden `Traffic`'e map). Metotlar aşağıda `usage.cpp` altında anlatılır.
-- `add_read`, `add_write`, `add_run`, `add_tick`, `add_ticks`, `add_files`, `add_loop_memory`, `pending`, `flush`, `hold_flush`.
+- `add_read`, `add_write`, `add_run`, `add_tick`, `add_ticks`, `add_files`, `add_mail`, `add_loop_memory`, `pending`, `flush`, `hold_flush`.
 
 #### `Meter &meter()`
 Bu sürecin tek meter'ı.
@@ -200,7 +202,7 @@ Anonim namespace durumu: `blocked_mutex` (shared mutex), `blocked` (limitini aş
 Dolar çarpı 100'ü tam sente yuvarlar.
 
 #### `SpendRules parse_rules(const std::string &text)`
-`users.spend_rules` içindeki JSON metnini ayrıştırır. Geçersiz veya nesne olmayan JSON varsayılan kuralları verir (uygulanmaz). `enforced`, `credit`, `account`, `hard` (en az `account` yapılır, yani eksik bir `hard` olan -1, `account` olur), `multiplier` (en az 1), `extraRegions` (string dizisi), `games` (tam sayı sentlerden oluşan nesne; tam sayı olmayanlar atlanır) alanlarını okur. Bozuk JSON'da asla exception fırlatmaz.
+`users.spend_rules` içindeki JSON metnini ayrıştırır. Geçersiz veya nesne olmayan JSON varsayılan kuralları verir (uygulanmaz). `enforced`, `credit`, `free`, `waiting`, `account`, `hard` (en az `account` yapılır, yani eksik bir `hard` olan -1, `account` olur), `runs`, `multiplier` (en az 1), `extraRegions` (string dizisi), `games` (tam sayı sentlerden oluşan nesne; tam sayı olmayanlar atlanır) alanlarını okur. Bozuk JSON'da asla exception fırlatmaz.
 
 #### `std::string this_month(Database &)`
 PostgreSQL'e mevcut UTC ayını `YYYY-MM` olarak sorar.
@@ -212,7 +214,7 @@ PostgreSQL'e mevcut UTC ayını `YYYY-MM` olarak sorar.
 Limit uygulamasının çekirdeği. Tek bir hesabın işi (3. adımdan 7.'ye) `compare` içindedir ve `unless_gone` üzerinden çağrılır: tam o anda silinen hesap atlanır, sıra diğerlerine gelir. Başka her hata turu bitirir. Adımlar:
 1. Bu sunucunun adını ve ayı oku.
 2. Silinmemiş bir oyunu olan, oyununun home'u boş veya bu sunucu olan ve `spend_rules` değerinde `enforced: true` bulunan sahipleri seç.
-3. Her sahip için: kuralları ayrıştır, planı bul, `month_spend` çağır, toplamı sente çevir ve `overage = max(used - credit, 0)` hesapla. Aşım yoksa atla.
+3. Her sahip için: kuralları ayrıştır ve ayın ne tuttuğunu `used_under`'a sor: `month_spend`'i kuralların ücretsiz çalıştırmaları ve çarpanıyla, `waiting` içindeki sunucular olmadan çağırır, toplamı sente çevirir ve o sunucuların yerine duran sentleri ekler. Sonra `overage = max(used - credit, 0)`. Aşım yoksa atla.
 4. `account_reached = overage >= rules.account`; `account_stopped = overage >= rules.hard`.
 5. `spend.games` içindeki oyun başına ağırlıkları topla. Sahibin bu sunucudaki her canlı oyunu için aşım ağırlığa göre paylaştırılır: `share = overage * (game dollars / weights)`. Hiçbir şey kullanmayan oyunun payı yoktur.
 6. Hesap limite ulaştıysa veya payı kendi limitine eşit ya da fazlaysa (listede yoksa 0) oyun blocked olur. Hesap durdurulduysa veya pay, limiti artı `hard - account` değerine eşit ya da fazlaysa oyun stopped olur.
@@ -229,10 +231,10 @@ Sınır durumlar: yalnızca blocked olan oyunların engeli, sonraki bir kontrol 
 Kullanıcının `spend_rules` değerini okur. Satır yoksa varsayılan kuralları verir. Billing ve `rooms/rooms.cpp` (`extra_regions` kontrol eder) tarafından kullanılır.
 
 #### `Standing standing_of(Database &, user_id)`
-Planı ve kuralları okur, mevcut ay için `month_spend` çağırır, `used` ve `credit` alanlarını doldurur. `overage` ve `reached` yalnızca `enforced` iken doldurulur. `reached` için aşımın 0'ın üstünde ve en az `account` olması gerekir. Bilinmeyen kullanıcı boş bir standing verir. Billing tarafından kullanılır.
+Kuralları okur, mevcut ay için `used_under`'a sorar, `used`, `credit` ve `free` alanlarını doldurur. `overage` ve `reached` yalnızca `enforced` iken doldurulur. `reached` için aşımın 0'ın üstünde ve en az `account` olması gerekir. Bilinmeyen kullanıcı boş bir standing verir. Billing tarafından kullanılır.
 
 #### `bool over_limit(const std::string &game_id)`
-Shared lock alır ve oyunun `blocked` içinde olup olmadığını döndürür. `players/routes.cpp` (`auth` ve `data` dışındaki her modül için), `plugins/routes.cpp`, `loops/loops.cpp` tarafından çağrılır.
+Shared lock alır ve oyunun `blocked` içinde olup olmadığını döndürür. `players/routes.cpp` (`auth` ve `data` dışındaki her modül için), `plugins/routes.cpp`, `loops/loops.cpp`, bizim adreslerimizden giden mailler için de `game_mail` (`routes.cpp`, `order.cpp`, `sender.cpp`) tarafından çağrılır.
 
 ### `Ansekai/backend/src/usage/accounts.cpp` — sunucular arası bulut kayıt paylaşımı
 
@@ -254,7 +256,7 @@ Burada bir oyunu olan her hesap için (home boş veya bu sunucu) güncel baytlar
 Tüm farklı `games.owner_id` değerlerini yüzer yüzer okur ve imzalı `saves` satırlarını `shared::heard` ile, `account_usage` tablosunu bir `IN (...)` listesiyle sorar. Biri başarısız olursa (sonuç olarak satır dönmezse) `answered` false olur ve o parti atlanır. Cevaplanan her hesap için `servers` sayılır ve diğer üyelerin imzalı baytları `others` içine toplanır. İmzasız bir satır yalnızca imzalı satırlardan önceki ve onu kendisi yazmış bir üye için (`shared::from_before`), aynı üyenin en son yazdığı imzalı satırın yerine sayılır; kendi satırı ise yalnızca bir sunucu olarak. Sonuçlar mutex altında `elsewhere` içine, `servers` en az 1 olacak şekilde saklanır. Her şeyin cevaplanıp cevaplanmadığını döndürür.
 
 #### `void tell_months(Database &, self)`
-Bu sunucunun aylık toplamlarını, mevcut ay ve geçen ay için ScyllaDB'ye bildirir (böylece bir süre ortada olmayan sunucu geri geldiğinde ayını bildirir). Bir PostgreSQL sorgusu `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` tablolarını birleştirir (union) ve sahip ile aya göre gruplar (çalıştırmalar, okuma/yazma/indirme/yükleme baytları, loop byte-seconds); ikincisi aynısını loop'ların ve plugin'lerin tick'leri ve CPU/belleği için yapar. İkinci sorgunun satırları önce `monthly_compute` tablosuna, sonra birinci sorgunun satırları `monthly_usage` tablosuna gider. Sonuçlar `monthly_compute` ve `monthly_usage` tablolarına eklenir (burada ekleme hataları yok sayılır). Sonra bir hesabın ve ayın bütün sayıları birlikte `shared::tell` ile tek bir imzalı satır olarak gider; diğer sunuculardaki `remote` fonksiyonunu bu satır, ondan önceki üyelerinkini ise iki tablo besler. Her satır yazıldıysa bir tane daha, bu sunucunun her şeyi ne zamana kadar söylediğini yazar (`kEverybody` kimliği altında `kTold`): satırı olmayan bir hesap o zamana kadar burada hiçbir şey kullanmamıştır.
+Bu sunucunun aylık toplamlarını, mevcut ay ve geçen ay için ScyllaDB'ye bildirir (böylece bir süre ortada olmayan sunucu geri geldiğinde ayını bildirir). Bir PostgreSQL sorgusu `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` tablolarını birleştirir (union) ve sahip ile aya göre gruplar (çalıştırmalar, okuma/yazma/indirme/yükleme baytları, loop byte-seconds); ikincisi aynısını loop'ların ve plugin'lerin tick'leri ve CPU/belleği için yapar. İkinci sorgunun satırları önce `monthly_compute` tablosuna, sonra birinci sorgunun satırları `monthly_usage` tablosuna gider. Sonuçlar `monthly_compute` ve `monthly_usage` tablolarına eklenir (burada ekleme hataları yok sayılır). Üçüncü bir sorgu `mail_usage` içindeki `mails` sayısını ekler; bu yalnızca imzalı satırdadır, eski tablolarda onun için sütun yoktur. Sonra bir hesabın ve ayın bütün sayıları birlikte `shared::tell` ile tek bir imzalı satır olarak gider; diğer sunuculardaki `remote` fonksiyonunu bu satır, ondan önceki üyelerinkini ise iki tablo besler. Her satır yazıldıysa bir tane daha, bu sunucunun her şeyi ne zamana kadar söylediğini yazar (`kEverybody` kimliği altında `kTold`): satırı olmayan bir hesap o zamana kadar burada hiçbir şey kullanmamıştır.
 
 #### `int64_t account_limit(Database &, user_id, plan_id)`
 Planı arar (sonucu kontrol etmeden dereference eder, bu yüzden plan id'si geçerli olmalıdır). Hesap hakkında hiçbir şey duyulmamışsa planın `storage_bytes` değerini döndürür (yumuşak). Sayılar tazeyse (15 s'den az) `max(plan - others.total(), 0)` döndürür. Eskiyse (diğerlerinden kopmuşsa) burada saklananı artı kalanın eşit bir payını döndürür: `here + left / servers`. `saves_fit`, `data/leases.cpp`, `storage/routes.cpp`, `cache/routes.cpp` tarafından kullanılır.
@@ -314,10 +316,10 @@ Bu sunucu başladığından beri gossip'in sürümünü söylediği üyeler. Ond
 `kGigabyte` ve `kBytesInMegabyte` (ondalık, 1000 tabanlı), `kSecondsInMinute`, `kSecondsInDay`. Fiyatlar `usage.hpp` içindedir, Costs sayfası da onları kullanır.
 
 #### `struct Month` (anonim)
-Bir oyunun veya hesabın bir ayda kullandığı, double olarak: `read`, `write`, `downloads`, `runs`, `plugin_cpu_micros`, `plugin_byte_seconds`, `ticks`, `loop_cpu_micros`, `loop_byte_seconds`. `operator+` alan alan toplar.
+Bir oyunun veya hesabın bir ayda kullandığı, double olarak: `read`, `write`, `downloads`, `runs`, `plugin_cpu_micros`, `plugin_byte_seconds`, `ticks`, `loop_cpu_micros`, `loop_byte_seconds`, `mails`. `operator+` alan alan toplar.
 
 #### `struct Costs`
-Dolar: `traffic`, `downloads`, `runs`, `plugin_cpu`, `plugin_memory`, `loop_memory`, `loop_cpu`, `ticks`. Metotlar `plugins()` (runs + cpu + memory), `loops()` (memory + cpu + ticks), `total()`.
+Dolar: `traffic`, `downloads`, `runs`, `plugin_cpu`, `plugin_memory`, `loop_memory`, `loop_cpu`, `ticks`, `mails`. Metotlar `plugins()` (runs + cpu + memory), `loops()` (memory + cpu + ticks), `total()`.
 
 #### `struct Running`
 Bu sunucunun loop'larının şu an yaptığı: `bytes`, saniyedeki `ticks`, saniyedeki kod `micros`'u. Ayın geri kalanını tahmin etmek için kullanılır.
@@ -326,13 +328,13 @@ Bu sunucunun loop'larının şu an yaptığı: `bytes`, saniyedeki `ticks`, sani
 Byte-seconds değerini megabayt-dakikaya çevirir.
 
 #### `Costs costs_of(const Month &, int64_t included_runs)`
-Koddaki fiyat listesi. Trafik: GB başına okuma çarpı 0.10 artı GB başına yazma çarpı 0.20. İndirmeler `kFileDownloadDollarsPerGb` ile. Çalıştırmalar: yalnızca `included_runs`'ın üstü, milyon başına. Plugin CPU saniyeleri, plugin belleği, loop belleği, loop CPU saniyeleri ve milyon başına tick'ler, başlıktaki sabitlerle.
+Koddaki fiyat listesi. Trafik: GB başına okuma çarpı 0.10 artı GB başına yazma çarpı 0.20. İndirmeler `kFileDownloadDollarsPerGb` ile. Çalıştırmalar: yalnızca `included_runs`'ın üstü, milyon başına. Plugin CPU saniyeleri, plugin belleği, loop belleği, loop CPU saniyeleri, milyon başına tick'ler ve bin başına mailler, başlıktaki sabitlerle.
 
 #### `ANSEKAI_MONTH_COLUMNS`, `ANSEKAI_MONTH_JOINS`, `ANSEKAI_CLOSED_MONTH_JOINS` makroları
-SQL metin parçaları. `ANSEKAI_MONTH_COLUMNS` dokuz `COALESCE` sütununu sıralar (okuma, yazma, indirme, çalıştırmalar, plugin cpu, plugin byte-seconds, tick'ler, loop cpu, loop byte-seconds). `ANSEKAI_MONTH_JOINS`, dört usage tablosunu (`realtime_usage` t olarak, `plugin_usage` p olarak, `loop_usage` l olarak, `storage_usage` f olarak) çalışmakta olan UTC ayı için left join yapar. `ANSEKAI_CLOSED_MONTH_JOINS` bunu `$2::date` olarak verilen bir ay için yapar. Sütun sırası `month_from` ile eşleşmelidir.
+SQL metin parçaları. `ANSEKAI_MONTH_COLUMNS` on `COALESCE` sütununu sıralar (okuma, yazma, indirme, çalıştırmalar, plugin cpu, plugin byte-seconds, tick'ler, loop cpu, loop byte-seconds, mailler). `ANSEKAI_MONTH_JOINS`, beş usage tablosunu (`realtime_usage` t olarak, `plugin_usage` p olarak, `loop_usage` l olarak, `storage_usage` f olarak, `mail_usage` m olarak) çalışmakta olan UTC ayı için left join yapar. `ANSEKAI_CLOSED_MONTH_JOINS` bunu `$2::date` olarak verilen bir ay için yapar. Sütun sırası `month_from` ile eşleşmelidir.
 
 #### `Month month_from(const Row &, size_t first, const Traffic &pending)`
-`first` sütunundan başlayarak dokuz sayı okur ve meter'ın pending sayılarını ekler, yani sonuç henüz flush edilmemiş kullanımı da içerir.
+`first` sütunundan başlayarak on sayı okur ve meter'ın pending sayılarını ekler, yani sonuç henüz flush edilmemiş kullanımı da içerir.
 
 #### `Month local_month(Database &, account, Running &)`
 Hesabın bu sunucudaki her oyunu için (silinmiş olanlar da, çünkü kullanımları faturada kalır) pending ile birlikte `month_from` değerlerini toplar ve her oyunun `loops::live` belleğini, tick'lerini ve mikrosaniyelerini `running` içine ekler.
@@ -349,7 +351,7 @@ Bir hesabın ücretsiz bölgelerinin dışındaki sunucular: bu sunucunun kendi 
 - Veritabanı satırını ve `pending` değerini okurken `meter().hold_flush()` alır, böylece arada bir flush, bir sayının ikisinde de görünmemesine ya da ikisinde birden görünmesine yol açamaz. Sonra kilidi bırakır.
 - Oyunun `Month` ve `Costs` değerlerini, hesap baytlarını, cache kullanımını, canlı loop durumunu hesaplar.
 - Hesap faturasını ve ay sonu tahminini hesaplar: kalan süre şimdiye kadarki hızla devam eder (ilk gün tam bir gün sayılır, böylece sessiz bir başlangıç tahmini patlatmaz). Bu sunucunun loop'ları şimdiki hızlarını korur; diğer sunucuların loop sayıları için hız kullanılır.
-- `storage`, `live`, `bill`, `prices`, `realtime`, `plugins`, `loops`, `files` bölümleriyle JSON döndürür. `cpuPercent`, `cpu::percent` fonksiyonundan gelir; `budgetPercent`, saniyedeki loop mikrosaniyesinin planın `loop_budget_ms` değerine oranıdır.
+- `storage`, `live`, `bill`, `prices`, `realtime`, `plugins`, `loops`, `files`, `mails` (`count` ve `dollars`) bölümleriyle JSON döndürür. `cpuPercent`, `cpu::percent` fonksiyonundan gelir; `budgetPercent`, saniyedeki loop mikrosaniyesinin planın `loop_budget_ms` değerine oranıdır.
 - Planı, plan id'sinin geçerli olduğunu varsayan bir dereference ile okur.
 
 #### `Meter::add_read(game_id, bytes)` / `Meter::add_write(game_id, bytes)`
@@ -367,6 +369,9 @@ Başka bir sunucudaki bir odanın, bu sunucuya ait bir oyun için çalıştırd�
 #### `Meter::add_files(game_id, downloaded, uploaded)`
 Dosya baytlarını ekler. `storage/routes.cpp` içinde çağrılır.
 
+#### `Meter::add_mail(game_id)`
+Bizim adreslerimizden giden bir maili sayar, deneme maili de olsa. Oyunun home'unda `game_mail/sender.cpp` çağırır, mailin gittiği yazıldıktan sonra ve bir kez. Aşım limitini geçen oyun için sayılmaz: o durumda sadece kodlar gider, onlar da bizden.
+
 #### `Meter::add_loop_memory(game_id, byte_seconds, room = false)`
 Zamana yayılmış loop belleğini ekler. `loops/loops.cpp`, `rooms/rooms.cpp`, `rooms/network.cpp` içinde çağrılır.
 
@@ -379,7 +384,7 @@ Flush edilmemiş sayıların kopyası (hiç yoksa boş).
 `flush_mutex_` üzerinde bir `unique_lock` döndürür. Veritabanını ve `pending()` değerini birlikte okurken tutun.
 
 #### `void Meter::flush(Database &)`
-`flush_mutex_` alır, sonra `mutex_` altında tüm map'i dışarı taşır. Her oyun için bir transaction açar ve `realtime_usage`, `plugin_usage`, `loop_usage` ve `storage_usage` tablolarına upsert yapar (`ON CONFLICT (game_id, month) DO UPDATE` ile sayıları ekler). Ekleme `SELECT ... FROM games WHERE id = $1` kullanır, bu yüzden silinmiş bir oyun hiçbir şey eklemez ve diğerlerini engellemez. Herhangi bir exception'da kalan oyunlar (hata veren dahil) canlı map'e geri eklenir ve exception yeniden fırlatılır, böylece para sayıları asla kaybolmaz. `main.cpp` içinden çağrılır (bir "usage" tick'inde ve kapanışta).
+`flush_mutex_` alır, sonra `mutex_` altında tüm map'i dışarı taşır. Her oyun için bir transaction açar ve `realtime_usage`, `plugin_usage`, `loop_usage` ve `storage_usage` tablolarına upsert yapar (`ON CONFLICT (game_id, month) DO UPDATE` ile sayıları ekler), oyun mail attıysa `mail_usage` tablosuna da. Ekleme `SELECT ... FROM games WHERE id = $1` kullanır, bu yüzden silinmiş bir oyun hiçbir şey eklemez ve diğerlerini engellemez. Herhangi bir exception'da kalan oyunlar (hata veren dahil) canlı map'e geri eklenir ve exception yeniden fırlatılır, böylece para sayıları asla kaybolmaz. `main.cpp` içinden çağrılır (bir "usage" tick'inde ve kapanışta).
 
 #### `Meter &meter()`
 Fonksiyon içi statik `Meter`.
@@ -419,10 +424,10 @@ Meter'da bekleyeni `usage_days` içinde bugünün satırına ekler. `Meter::flus
 Aylar, günler ve meter'da hâlâ bekleyen, hepsi `hold_flush()` altında. Bekleyen bugüne aittir.
 
 #### `use_json(games)`, `use_from(body)`
-Sunucular birbirine böyle söyler. `use_from` hiçbir şeye güvenmez: UUID olmayan id'ler, 1 ile 31 dışındaki günler ve kısa listeler atlanır, sayılar 0 ile 1e18 arasında tutulur.
+Sunucular birbirine böyle söyler. `use_from` hiçbir şeye güvenmez: UUID olmayan id'ler, 1 ile 31 dışındaki günler ve 12 sayıdan (`kNumbersBefore`) kısa listeler atlanır. Bir günde 13 sayı vardır (`kNumbers`), mailleri henüz bilmeyen bir sunucu 12 yollar. Sayılar 0 ile 1e18 arasında tutulur.
 
 #### `services_json(parts, paid_runs)`
-`rooms`, `plugins`, `realtime`, `files`, `loops` ve `mixed` için dolar ve miktarlar. Hiç kullanılmayan hizmet listede yoktur.
+`rooms`, `plugins`, `realtime`, `files`, `mails`, `loops` ve `mixed` için dolar ve miktarlar. Hiç kullanılmayan hizmet listede yoktur.
 
 #### `paid_runs(games, included)`
 O ayın planı, ilk çalıştırmaları bütün oyunlar üzerinden öder. Bu, hesabın o aydaki en iyi planıdır ve faturadaki gibi `billing::plan_of_month`'tan gelir. Bittiği gün her oyun üstünde kalanın kendine düşen payını, sonrasında hepsini öder. 0. gün, günü bilinmeyen kullanımdır ve en başta gelir.
@@ -433,7 +438,7 @@ Bu aydan önceki on iki aydan eski günleri 5000'er 5000'er siler. Eski logları
 #### `show_costs(request)`: `GET /api/costs?month=2026-12`
 Ay verilmezse içinde bulunulan aydır. 401 `not_signed_in`, hesabın seçemeyeceği bir ay için 400 `invalid_month`, dakikada 60'ın üstünde 429.
 - `ask_homes`, hesabın oyunu olan her sunucuya aynı anda, amacı `costs` olan bir üye biletiyle sorar. Bir sunucu sadece kendinde yaşayan oyunlar için konuşur. Cevap vermeyenin bölgesi `silent` içine girer.
-- `games` her oyunu `dollars`, `undatedDollars`, `services` ve `days` (gün, sonra rooms, plugins, realtime, files ve loops dolarları) ile verir. Silinmiş oyun, bir şey tuttuysa oradadır.
+- `games` her oyunu `dollars`, `undatedDollars`, `services` ve `days` (gün, sonra rooms, plugins, realtime, files, loops ve mails dolarları) ile verir. Silinmiş oyun, bir şey tuttuysa oradadır.
 - İçinde bulunulan ayda: `today`, `estimatedDollars` (şimdiye kadarki hız, ilk gün tam gün sayılır), ödemeler kapalıyken `free`, değilse kredi ve kullanılanla `plan`. Bunlar Balance sayfasındaki sayılarla aynıdır.
 
 #### `member_costs(request)`: `GET /api/network/costs?month=`
@@ -450,6 +455,8 @@ Bir node'un cevabı: biletteki hesap için `use_of`. Başka her şey 404 alır.
 | `kReadDollarsPerGb` | 0.10 | İstemcilere realtime/cache okumaları |
 | `kWriteDollarsPerGb` | 0.20 | Yazmalar |
 | `kDollarsPerMillionRuns` | 0.20 | Planın `included_runs` değerinin üstündeki plugin çalıştırmaları |
+| `kDollarsPerThousandMails` | 0.20 | Bizim adreslerimizden giden mailler |
+| `kNumbers`, `kNumbersBefore` (costs) | 13, 12 | Sunucular arasında bir günün sayıları, şimdi ve mailler sayılmadan önce |
 | `kMonths` (costs) | 13 | Bakılabilen aylar, içinde bulunulan dahil; daha eski günler silinir |
 | `kLooks` (costs) | dakikada 60 | Her kullanıcı için `GET /api/costs` |
 | `kTicket` (costs) | 60 sn | Node için verilen biletin geçerliliği |
@@ -468,7 +475,7 @@ Bir node'un cevabı: biletteki hesap için `use_of`. Başka her şey 404 alır.
 | `spend_every` | `config.spend_check_seconds` | `check_limits`'in ne sıklıkla çalıştığı. `core/config.cpp` içinde `ANSEKAI_SPEND_CHECK_EVERY` ortam değişkeninden ayarlanır, varsayılan 30, en az 1 |
 | `region_multiplier` | 2.0, 2'den sonra her bölge için +0.1, en fazla 3.0 | Ücretli bölgelerin maliyet çarpanı |
 
-Kullanılan ScyllaDB tabloları: `signed_usage` ve ondan önceki üyeler için `account_usage`, `monthly_usage`, `monthly_compute`. PostgreSQL tabloları: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `usage_days`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`, `network_removed`, `network_forgotten`.
+Kullanılan ScyllaDB tabloları: `signed_usage` ve ondan önceki üyeler için `account_usage`, `monthly_usage`, `monthly_compute`. PostgreSQL tabloları: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `mail_usage`, `usage_days`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`, `network_removed`, `network_forgotten`.
 
 ## Dikkat edilmesi gerekenler
 
@@ -486,7 +493,7 @@ Kullanılan ScyllaDB tabloları: `signed_usage` ve ondan önceki üyeler için `
 - Iş parçacıkları toplandığı için `percent` 100'ün üstünde olabilir.
 - `tell` fark değil tüm sayıyı yazar, bu yüzden kaybolan bir ekleme bir sonraki değişiklikte veya 60 s'lik yeniden yazmada düzelir.
 - `tell_months` başarısız eklemeleri yok sayar ve her 30 s'de tekrarlamaya güvenir.
-- `costs.cpp` içinde `ANSEKAI_DAY_COLUMNS`, `numbers_of` ve `parts_of` aynı sıradadır, sunucular da birbirine bu sırayla söyler. Yeni sayı sona eklenir.
+- `costs.cpp` içinde `ANSEKAI_DAY_COLUMNS`, `numbers_of` ve `parts_of` aynı sıradadır, sunucular da birbirine bu sırayla söyler. Yeni sayı sona eklenir, onu henüz yollamayan bir sunucu da sayılmaya devam eder (`kNumbersBefore`).
 - Makroların sütun sırası ile `month_from`'un indeksleri eşit kalmalıdır. `game_usage` içinde ay sütunları 10. indeksten başlar.
 
 ## Nasıl değiştirilir

@@ -2,7 +2,7 @@
 
 ## Bu modül nedir
 
-Ansekai bir oyun backend'idir. Geliştiriciler oyunlarını buraya koyar, oyuncular oynar. (Tsunagi altındaki io_uring ağ motorudur. Kura nesne deposudur. Kumi görsel/Luau betik sistemidir.) Her oyun kaynak harcar: veritabanı okuma ve yazma, plugin çalıştırma (plugin sunucuda çalışan bir Luau betiğidir), loop (zamanlayıcıyla tekrar tekrar çalışan betik), room (canlı oyun oturumu), dosya ve cache.
+Ansekai bir oyun backend'idir. Geliştiriciler oyunlarını buraya koyar, oyuncular oynar. (Tsunagi altındaki io_uring ağ motorudur. Kura nesne deposudur. Kumi görsel/Luau betik sistemidir.) Her oyun kaynak harcar: veritabanı okuma ve yazma, plugin çalıştırma (plugin sunucuda çalışan bir Luau betiğidir), loop (zamanlayıcıyla tekrar tekrar çalışan betik), room (canlı oyun oturumu), dosya, cache ve bizim adreslerimizden giden mailler.
 
 `usage` modülü bu harcamayı sayar, dolara çevirir ve limitleri uygular. Dört işi var:
 
@@ -17,7 +17,7 @@ Panel için iki HTTP route'u da var: `GET /api/game/usage` bir oyunun kullanım�
 
 Sözlük: "main" merkez sunucudur (fatura, mail). "node" ek sunucudur. "home" oyunun yaşadığı sunucudur.
 
-- **Çağıranlar:** `players`, `plugins`, `loops`, `rooms`, `storage`, `realtime`, `cache`, `content`, `data` (kullanımı saymak, `over_limit` sormak veya `fits_plan` sormak için); `billing` (`month_spend`, `standing_of`, `rules_of`, `region_multiplier`); `games` ve `site/observe.cpp`; `main.cpp` (paylaşım thread'ini başlatır, meter'ı flush eder, route'u ekler).
+- **Çağıranlar:** `players`, `plugins`, `loops`, `rooms`, `storage`, `realtime`, `cache`, `content`, `data`, `game_mail` (kullanımı saymak, `over_limit` sormak veya `fits_plan` sormak için); `billing` (`month_spend`, `standing_of`, `rules_of`, `region_multiplier`); `games` ve `site/observe.cpp`; `main.cpp` (paylaşım thread'ini başlatır, meter'ı flush eder, route'u ekler).
 - **Çağırdıkları:** `db` (PostgreSQL), `scylla` (replike veritabanı), `network` (üye anahtarları, gossip), `cache` (disk baytları), `loops` (`stop_game`, canlı loop durumu), `mail` (aşım maili), `metrics`, `auth`, `games`.
 
 ## Dosya haritası

@@ -6,7 +6,7 @@ Short words: **Ansekai** is the game backend. **Tsunagi** is its io_uring networ
 
 ## 1. The parts and how they talk
 
-Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Sources are in this folder.
+Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `aws.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Sources are in this folder.
 
 ```
                           +----------------------------+
@@ -30,6 +30,7 @@ Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `docs_search.hpp`,
  their files are in the file store of the storage module.
  docs_search.cpp: the search over the published pages for AI assistants, the tools of mcp.cpp call it; an index in memory,
  made from the table docs when a page changed.
+ aws.cpp: signs a call to AWS (Signature Version 4). operations.cpp asks for costs with it, game_mail/ses.cpp sends mails.
  users.cpp, plan_requests.cpp, pre_registrations.cpp, legal.cpp: admin or sign-up helpers,
  they call auth, billing and mail; legal.cpp only writes one table.
 ```
@@ -40,6 +41,7 @@ Talks to other modules:
 - `storage`: `store()` and `has_room` for the files of the scenes, in the bucket `site`.
 - `billing`: `give_plan`, `cancel_plan`, `kMaxGiftMonths`; billing calls back `notify::tell/clear/settings_of`, `legal`, `alerts`.
 - `network` and `rooms::network`: `gossip::health()`, `homes::call_member`, `homes::read_ticket`, `homes::call_stats`, `homes::games_differ`, `homes::misdirected`, `homes::push_user`, `regions`, `caller`, `call`, `create`, `setup_node`, `peers::set_transport`, `protocol::*`.
+- `game_mail`: `ses.cpp` calls `aws::signed_headers` for its calls to Amazon SES.
 - `mail`: `send_to_user` and templates (`kAlert`, `kNotice`, `kPlanRequested`, `kPlanRequestRejected`, `kPreRegistered`, `kPreApproved`, `kPreRejected`, `kAccountHeld`, `kAccountReleased`).
 - `mcp`: calls `docs::current()`, `Index::search`, `Index::find`, `docs::below` and `docs::parts_of` for `search_docs` and `read_doc`.
 - `db`: `thread_connection`, `Transaction`. `scylla`/`usage`: only read in `observe.cpp`.
@@ -61,10 +63,10 @@ gate() -- /metrics ---------------------------------------> let go
   | -- not game/network/local//api/site: limited() ---------> 429-style + Retry-After
   | -- member call with unreadable protocol ---------------> 426
   | -- node: only game, network, ticketed panel, /api/site,
-  |      /api/mail/choices --------------------------------> else 404
+  |      /api/mail/choices, /api/mail/tester --------------> else 404
   | -- game homed elsewhere -------------------------------> misdirected answer
   | -- public set-up site / local / /api/site -------------> let go
-  | -- else 404 (or let go for game/network paths and /api/mail/choices)
+  | -- else 404 (or let go for game/network paths and the two /api/mail/ links)
   v
 router -> handler -> (admin) admin_of(): header X-Ansekai-Admin == admin_path (constant time)
                                          + signed-in + is_admin   else 404 not_found
@@ -110,7 +112,7 @@ landing  --> GET /api/site/numbers, GET /api/site/status (public)
 operations::run (tick 30 s)
   every 6 h : check_stores: GitHub latest release + each store API -> store_listings
                             -> alerts::raise/clear("store <id>")
-  every 24 h: check_costs : AWS Cost Explorer (SigV4 by hand) -> aws_costs, site_settings
+  every 24 h: check_costs : AWS Cost Explorer (signed by aws.cpp) -> aws_costs, site_settings
 admin buttons: POST routes edit rows and return overview(); "check" runs both on demand
 ```
 

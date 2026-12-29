@@ -103,7 +103,7 @@ Tek tarayıcı iş parçacığı, kilit yok. Zamanlayıcılar (iris ve çerez bi
 - Küre 110000 noktadır; yalnızca bölüm bir ekran uzaktayken kurulur (`rootMargin: "100% 0px"`); piksel oranı 1.75 ile sınırlı; ekran dışındayken kare döngüsü durur.
 - `TiltCard` CSS değişkenleri yazar, her harekette React yeniden çizimi yok.
 - `ScrollWorld` ilerleme için ref kullanır, state yalnızca durak değişince değişir.
-- `Select` listesini, `ColorPicker` panelini portal ile `document.body` içine çizer.
+- `Select` listesini, `ColorPicker` panelini portal ile `document.body` içine çizer; açık bir `<dialog>` içindeki `Select` onun içine çizer.
 - `lib/pages` sayfaları sunucuya proxy'nin sorusundan başka bir işe mal olmaz. Geniş resimleri üç boyda gelir, uyanı yüksek öncelikle istenir; yakın resimler Next'in optimizer'ından geçer ve yaklaşınca yüklenir.
 
 ## Testler

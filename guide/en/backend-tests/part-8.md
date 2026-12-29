@@ -18,7 +18,7 @@ ctest
   |-- code_test         -> code, bodies, steps and values that end in time, a full machine
   |-- crashes_test      -> code the server died with
   |-- docs_search_test  -> sections and anchors of the docs, questions, pieces of text
-  |-- game_mail_test    -> addresses, texts, templates and pictures of mails, where a connection may go
+  |-- game_mail_test    -> addresses, texts, templates and pictures of mails, where a connection may go, names and days of addresses of ours
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
@@ -133,7 +133,7 @@ A `LoopMachine` and `inspect` refuse the code of a game that rests with a plain 
 
 ### `Ansekai/backend/tests/game_mail_test.cpp`: what may go into a mail and where it may go
 
-Tests the parts of [game_mail](../backend-game-mail/part-1.md) that need no database: `forms.hpp`, `guard.hpp`, `letter.hpp` and `template.hpp`.
+Tests the parts of [game_mail](../backend-game-mail/part-1.md) that need no database: `forms.hpp`, `guard.hpp`, `letter.hpp`, `template.hpp` and [`ready.hpp`](../backend-game-mail/part-3.md). Also the signature of [`aws.hpp`](../backend-site/part-2.md#includeansekaisiteawshpp-and-srcsiteawscpp-calls-to-aws-that-are-signed).
 
 #### `addresses_are_strict()`, `hosts_are_names()`
 Lists of good and bad addresses and hosts. Bad are a line break, a second address, quotes, signs old mail servers read as another host, numbers like `127.1` and `0x7f.1`, letters outside of ASCII, and names that are too long.
@@ -176,6 +176,18 @@ The design of a mail with a code changes how it looks and never what it says. A 
 
 #### `pictures_are_only_pictures()`
 A PNG of one point: cut at every place or with any byte changed it is none, and nothing behind its end is kept.
+
+#### `only_known_headers_go_out()`
+A letter takes `Reply-To`, `List-Unsubscribe` and `List-Unsubscribe-Post` from outside and writes each as one line. Any other name and a value with a line break throw, `Bcc` and the headers of Amazon too.
+
+#### `names_are_nobody_else()`
+Twelve names that are fine, also ones with a brand or a role inside of a longer word (`patriot-games`, `badminton`), and twenty that could be somebody else, with a 0 for an o or a 1 for an l, or two roles in one word (`supportteam`). The same for the name of the sender: "Moonfall Support" says whose support it is, "Support" alone doesn't, and letters of another alphabet that look like ours count as ours. Nine forms that are no name.
+
+#### `a_day_has_its_number()`
+`mail_day` for each plan, with a number of the admin that is smaller or larger than the one of the plan, after a change to a smaller plan, and after a stop. `texts_a_day` is three quarters of it.
+
+#### `amazon_knows_the_signature()`
+Two calls with a time that stands still: the example "post-vanilla" of the test suite of AWS, and a call to the queue whose signature another program made.
 
 ### `Ansekai/backend/tests/docs_search_test.cpp`: the search over the docs
 

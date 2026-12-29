@@ -9,7 +9,7 @@ In plain words, billing does these jobs:
 1. It sells **plans** (studio, live, and so on) through **Paddle**. Paddle is the payment company. It keeps the cards, makes the invoices and pays the taxes. Ansekai never sees a card number. It only calls Paddle's HTTP API and listens to Paddle's **webhooks** (HTTP calls Paddle sends to us when something happened).
 2. It moves an account between plans when Paddle says so, and when the admin gives or ends a plan by hand (a **gift**).
 3. It charges **overage**: money a game spends above the credit its plan includes. Overage is charged to the card every week, up to limits the developer set.
-4. It keeps a **balance** (a top-up, money paid in advance). Solo accounts have no card, so they pay overage from the balance.
+4. It keeps a **balance** (a top-up, money paid in advance). Solo accounts have no card, so they pay overage from the balance. So does a paid plan without a subscription, like one the admin gave.
 5. It writes the **spend rules** of every account (what it may spend above its plan) so the game servers can stop spending at the right point.
 6. It serves the admin controls: payments on/off, which Paddle prices are sold, trials, revenue.
 
@@ -43,7 +43,7 @@ Who calls billing (checked with grep):
 - The browser (panel and landing page) through the `/api/billing/*` and `/api/admin/payments*` routes.
 - Paddle through `POST /api/billing/paddle`.
 
-What billing calls: Paddle (libcurl), the database (`db::Database`, `db::Transaction`), `auth` (plans, crypto), `usage` (month spend, standing), `games` and `loops` (limits after a plan change), `network::homes::push_user`, and the `site` module (settings, alerts, notices, mail, terms).
+What billing calls: Paddle (libcurl), the database (`db::Database`, `db::Transaction`), `auth` (plans, crypto), `usage` (month spend, standing), `games` and `loops` (limits after a plan change), `game_mail::try_again` (mails that wait), `network::homes::push_user`, and the `site` module (settings, alerts, notices, mail, terms).
 
 ## Files
 

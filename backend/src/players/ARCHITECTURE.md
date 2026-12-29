@@ -73,6 +73,7 @@ idToken -> verify_google_token
 -> google_tokens_used: first use, or again within 2 minutes (else 401 invalid_google_token)
 -> google_player (max 2 rounds): by google_id | claim same-email player (clear password, close_access) | INSERT
    a player that proved the address is claimed only when Google is the authority for it
+   the authority also makes the address sure (email_sure_at), at every sign in while it isn't
 -> signed_in
 ```
 
@@ -101,16 +102,22 @@ forgot | verify | email
   -> codes::ask: game_mail::code_account (none -> 503 mail_off)
        one transaction, one player at a time (advisory lock)
          room for a mail? 3 in 10 minutes, 10 a day, then one an hour
-         INSERT player_codes (hash of the ticket, never the code)
+         INSERT player_codes (hash of the ticket, never the code; ours: the mail goes out from an address of ours)
          game_mail::add_code: the mail waits in game_mails
   <- 200 {ticket}, the same for an address nobody has
+     verify of a proven address: 409 already_verified, or a ticket when codes::again says so
 reset | confirm {ticket, code}
   -> take_try: one of 5 tries, before anything is compared
-  -> right_code: the code of any mail of this player that still counts
+  -> right_code: the code of any mail of this player that still counts: None, Right or Ours
   -> reset: new password, address proven, close_access
      confirm: address proven, or the account moves and close_access(keep this session)
+     Ours: the address is sure too
   -> plugin event player.verified the first time
 ```
+
+There are two proofs of an address. `email_verified_at` says that the player typed a code from it, whichever way the code went. `email_sure_at` says that the code came from an address of ours, or that Google runs the mailbox. The difference is who carried it: the mail account of a developer is a server of the developer, so a code over it is a proof for the developer. All games share the addresses of ours, so mails of code from there only go to a sure address (`game_mail/order.cpp`).
+
+Players from before migration 206 have no `email_sure_at`, nobody can tell which way their codes went. They become sure with the next sign in with Google, or with one more code: `verify` gives a proven player another ticket as long as the codes of the game go out from an address of ours and the address isn't sure (`codes::again`).
 
 Closing an account is one place, `close_access`: `access_epoch` goes up, the sessions go, the tickets end. `create_session` opens a session only while `access_epoch` is still the number that was read with the password. So a sign in that is on its way while the password changes opens nothing.
 
@@ -148,6 +155,7 @@ Closing an account is one place, `close_access`: `access_epoch` goes up, the ses
 - Restart: stop list is empty (see above); sessions in the database survive; link sessions are in memory in the link module and are gone.
 - Token type change: old tokens stay valid (`check_token` accepts any type); keys are never removed.
 - No mail account that can send: `forgot`, `verify` and `email` answer 503 `mail_off`, for every address the same.
+- A code that waits for an address of ours moves to an own account of the game when ours is off or lost its name. Its ticket isn't `ours` any more, so it proves the address and doesn't make it sure.
 - An account that changed between the ticket and the code: the ticket has the old `access_epoch` and answers `code_expired`.
 
 ## 6. Security boundaries
@@ -161,6 +169,7 @@ Checked:
 - Emails: rate limit of 100 per hour per game and IP on register, upgrade and the routes that send a code, those also 300 per line of IPv6.
 - Codes: eight letters, 40 bits, made from the hash of the ticket with a key from the key file of the server (`secrets::derived`). The database has neither the code nor the ticket. Five tries for a ticket, each taken before the code is compared, and compared in constant time. An address without a player gets a ticket too, and `forgot` answers the same for it.
 - Mails with codes: 3 of one kind in 10 minutes and 10 a day for a player. To an address nobody proved, all mails of the game count together. Above that one an hour is left for a new password, so nobody closes the way of a player by asking again and again.
+- Whose proof counts: a code over the mail account of the developer never makes an address sure, neither does a Google account that isn't the authority for the address. An address the developer sets in the panel is neither proven nor sure.
 - Another address: the password is asked for with the counts of the login. A proven address has to agree with a code of its own, and hears of the change by that mail. An account without a password proves its address first.
 - Google: only RS256 with a `kid`; issuer, audience list, expiry, `email_verified`; token size at most 4096. A token signs in once per game (the same one again only for 2 minutes). A Google sign-in claims a password-registered player with the same email and kills its password and sessions. A player that proved the address is claimed only when Google runs that mailbox: `gmail.com`, or the domain in the claim `hd`.
 - Gate order: stopped, sdk off, engine SDK off, overage (not `auth`/`data`), wrong connection, rate limit. The expensive hash comes after the gate.
@@ -183,6 +192,7 @@ Checked:
 - `backend/tests/auth_test.cpp`: password side (`hash_password`, in the auth module).
 - `backend/tests/e2e/players.py`: `test_tokens`, `test_guests`, `test_google_players` (fake key server through `google_keys_url`), `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`.
 - `backend/tests/e2e/game_mail.py`: `test_game_mail_reset`, `test_game_mail_addresses`, `test_game_mail_takeover`, `test_game_mail_sdks` (codes with real mails).
+- `backend/tests/e2e/ready_mail.py`: `test_ready_mail_proof` (a proof over an own account, and one more code that makes the address sure), `test_ready_mail_moves` (a code that moves to an own account).
 - `backend/tests/e2e/security.py`: `test_player_guesses` (wrong passwords per player and per address), and a flood of logins through one game key must not slow other games.
 - Other e2e files use the routes (`games.py`, `clients.py`, `realtime.py`, `rooms.py`, `storage.py`, `connections.py`).
 
@@ -194,5 +204,6 @@ Checked:
 - **New client route in a module.** Use `add_client_route`; in the handler call `request_access`, `check_gate`, `name_protocol`, `request_token`. For the link add a branch in `link_call`.
 - **Stop a game for a new reason.** Call `stop_clients`; for account-wide reasons extend the SQL in `follow_hold`.
 - **Something new that opens or closes an account.** Change it in a transaction and call `close_access` inside of it, with the token of the session that may stay.
+- **Something new that proves an address.** Set `email_verified_at`, and `email_sure_at` only when no server of the developer was on the way. What changes the address decides both anew.
 - **A new purpose of a code.** A constant in `codes.hpp`, the CHECK of `player_codes.purpose` in a new migration, a handler with `code_checks` and `codes::ask`, and its words in `game_mail::code_words`.
 - Migrations are append-only: new column means a new migration number.

@@ -6,7 +6,7 @@ Kısa sözlük: **Ansekai** oyun arka ucudur. **Tsunagi** onun io_uring ağ moto
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 
-Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Kaynaklar bu klasördedir.
+Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `aws.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Kaynaklar bu klasördedir.
 
 ```
                           +----------------------------+
@@ -30,6 +30,7 @@ Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `docs_sea
  dosyaları storage modülünün dosya deposundadır.
  docs_search.cpp: yapay zekâ asistanları için yayınlanmış sayfalarda arama, mcp.cpp'nin tool'ları çağırır; bir sayfa
  değişince docs tablosundan kurulan, bellekte bir dizin.
+ aws.cpp: AWS'ye giden bir çağrıyı imzalar (Signature Version 4). operations.cpp onunla maliyetleri sorar, game_mail/ses.cpp mail atar.
  users.cpp, plan_requests.cpp, pre_registrations.cpp, legal.cpp: admin ya da kayıt yardımcıları;
  auth, billing ve mail'i çağırırlar; legal.cpp sadece bir tabloya yazar.
 ```
@@ -42,6 +43,7 @@ Diğer modüllerle konuşma:
 - `network` ve `rooms::network`: `gossip::health()`, `homes::call_member`, `homes::read_ticket`, `homes::call_stats`, `homes::games_differ`, `homes::misdirected`, `homes::push_user`, `regions`, `caller`, `call`, `create`, `setup_node`, `peers::set_transport`, `protocol::*`.
 - `mail`: `send_to_user` ve şablonlar (`kAlert`, `kNotice`, `kPlanRequested`, `kPlanRequestRejected`, `kPreRegistered`, `kPreApproved`, `kPreRejected`, `kAccountHeld`, `kAccountReleased`).
 - `mcp`: `search_docs` ve `read_doc` için `docs::current()`, `Index::search`, `Index::find`, `docs::below` ve `docs::parts_of` çağırır.
+- `game_mail`: `ses.cpp`, Amazon SES'e çağrıları için `aws::signed_headers` kullanır.
 - `db`: `thread_connection`, `Transaction`. `scylla`/`usage`: sadece `observe.cpp` okur.
 - `http`: `Router`, `set_gate`, `limits::Limiter`, `take_counts`, `from_frontend`, `parse_range`, akış route'ları (`Exchange`).
 - `games`, `loops`, `players`: `enforce_game_limit`, `apply_plan`, `stop_games_of`, `follow_hold`.
@@ -61,10 +63,10 @@ gate() -- /metrics ---------------------------------------> bırak geçsin
   | -- oyun/network/local//api/site değilse: limited() ----> limit + Retry-After
   | -- üye çağrısı, okunamayan protokol -------------------> 426
   | -- node: sadece oyun, network, biletli panel, /api/site,
-  |      /api/mail/choices --------------------------------> yoksa 404
+  |      /api/mail/choices, /api/mail/tester --------------> yoksa 404
   | -- başka yerde home olan oyun -------------------------> misdirected cevabı
   | -- kurulmuş herkese açık site / local / /api/site -----> bırak geçsin
-  | -- yoksa 404 (oyun/network yollarında ve /api/mail/choices'ta geçer)
+  | -- yoksa 404 (oyun/network yollarında ve iki /api/mail/ bağlantısında geçer)
   v
 router -> handler -> (admin) admin_of(): X-Ansekai-Admin başlığı == admin_path (sabit zamanlı)
                                          + giriş yapmış + is_admin   yoksa 404 not_found
@@ -110,7 +112,7 @@ ana sayfa  --> GET /api/site/numbers, GET /api/site/status (herkese açık)
 operations::run (tick 30 sn)
   her 6 saatte : check_stores: GitHub son sürüm + her mağaza API'si -> store_listings
                                -> alerts::raise/clear("store <id>")
-  her 24 saatte: check_costs : AWS Cost Explorer (SigV4 elle) -> aws_costs, site_settings
+  her 24 saatte: check_costs : AWS Cost Explorer (aws.cpp imzalar) -> aws_costs, site_settings
 admin düğmeleri: POST route'ları satırları değiştirir ve overview() döner; "check" ikisini isteğe göre çalıştırır
 ```
 

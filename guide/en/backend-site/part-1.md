@@ -119,7 +119,7 @@ Registers `/api/health`, `/api/admin/alerts` (GET, POST), `/api/admin/alerts/tes
 ### `include/ansekai/site/legal.hpp` — terms acceptance
 
 #### `kTermsVersion`
-`inline constexpr std::string_view` = `"2026-12-28"`. The day the legal pages (terms, privacy, refund) last changed. The pages themselves live in the frontend; only the acceptance is stored here. Every acceptance row keeps the version it took. To make users accept a new text you change this date.
+`inline constexpr std::string_view` = `"2026-12-29"`. The day the legal pages (terms, privacy, refund) last changed. The pages themselves live in the frontend; only the acceptance is stored here. Every acceptance row keeps the version it took. To make users accept a new text you change this date.
 
 #### `accepted_terms(const nlohmann::json &body)`
 Returns true only if the body has a boolean `acceptTerms` that is `true`. Callers: `auth/routes.cpp` (sign up) and `billing/billing.cpp` (two purchase routes).
@@ -593,7 +593,7 @@ Backup: back the key file up apart from the database backups, a backup that leak
 
 | Name | Value | Meaning |
 |---|---|---|
-| `kTermsVersion` | `"2026-12-28"` | Version of the legal pages stored with each acceptance |
+| `kTermsVersion` | `"2026-12-29"` | Version of the legal pages stored with each acceptance |
 | alerts `kSendEvery` | 5 s | Step of the alerts loop (send/deliver) |
 | alerts `check_every` | 30 s (env `ANSEKAI_ALERTS_EVERY`) | How often servers look at themselves |
 | alerts `kRemindEvery` | 30 min | Repeat of a problem that holds |

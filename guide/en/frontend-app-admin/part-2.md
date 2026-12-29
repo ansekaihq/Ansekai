@@ -4,7 +4,7 @@
 
 Ansekai is a game backend (a service that hosts accounts, rooms, scripts and data for games). Its website has a hidden admin area. The URL of that area starts with a secret word, the "admin path" (for example `/some-secret/docs`). In the code the folder is `frontend/src/app/[admin]`, and `[admin]` is the Next.js dynamic segment that holds this secret word.
 
-This part covers two kinds of files. First, seven client components that draw one admin tab each (or a piece of one): the docs editor, the game picker, incidents, operations (with the "stores behind" banner), plan requests, pre-registrations and revenue. Second, thirteen tiny `page.tsx` files, one for each admin tab URL. Each page only checks that the caller is really the admin and then renders the shared `AdminPanel` component (it lives in `admin-panel.tsx`, in part 1) with a `tab` name. The big shell, the tab bar and the other tabs are in part 1.
+This part covers two kinds of files. First, eight client components that draw one admin tab each (or a piece of one): the docs editor, the game picker, incidents, operations (with the "stores behind" banner), plan requests, pre-registrations, revenue and mail. Second, fourteen tiny `page.tsx` files, one for each admin tab URL. Each page only checks that the caller is really the admin and then renders the shared `AdminPanel` component (it lives in `admin-panel.tsx`, in part 1) with a `tab` name. The big shell, the tab bar and the other tabs are in part 1.
 
 Every component talks to the server the same way. It calls `fetch("/api/admin/...")` and always sends the header `X-Ansekai-Admin` with the admin path as its value. Without that header the server refuses. The words on screen come in through a `words` prop, which is a slice of the translation dictionary (English or Turkish) picked by the parent. CSS comes from CSS modules (a `.module.css` file whose class names are made unique per file).
 
@@ -22,6 +22,7 @@ browser opens /<admin>/<tab>
    |    tab=docs               -> <DocsEditor>
    |    tab=pre-registrations  -> <PreRegistrations>
    |    tab=plan-requests      -> <PlanRequests>
+   |    tab=mail               -> <AdminMail>
    |    tab=jams               -> <Jams> (frontend-jams)
    |    tab=incidents          -> <Incidents>
    |    tab=operations         -> <Revenue> + <Operations>
@@ -33,7 +34,7 @@ component useEffect -> fetch /api/admin/... with X-Ansekai-Admin
 ```
 
 1. The proxy (middleware in front of Next.js) already sends strangers to the 404 page. The page asks `adminState` again as a second check. If it returns nothing, `notFound()` shows the 404.
-2. `AdminPanel` is given the `tab` name and shows the matching component. Each component loads its own data after it appears. `DocsEditor`, `Incidents`, `Operations`, `PlanRequests` and `PreRegistrations` start the load inside `window.setTimeout(..., 0)`, which delays it by one tick (this avoids React's rule against setting state synchronously inside an effect). `Revenue`, `StoresBehind` and `GamePicker` call `fetch` directly in their effect.
+2. `AdminPanel` is given the `tab` name and shows the matching component. Each component loads its own data after it appears. `DocsEditor`, `Incidents`, `Operations`, `PlanRequests`, `PreRegistrations` and `AdminMail` start the load inside `window.setTimeout(..., 0)`, which delays it by one tick (this avoids React's rule against setting state synchronously inside an effect). `Revenue`, `StoresBehind` and `GamePicker` call `fetch` directly in their effect.
 3. When the admin changes something, the component POSTs JSON to a route under `/api/admin/...`. It then either reloads the list or takes the new full state from the answer.
 
 ## Files
@@ -231,6 +232,57 @@ Fetches `/api/admin/revenue` once. If it fails or is still loading it draws noth
 
 Screen: a title, a "sandbox" badge when the environment is sandbox, two panels (this month with "expected" renewals and usage, and the total with the date since), and a balance block: held amount, then added, spent, given (the code reads `balance.refundedCents` as "given") and the number of accounts. `feeCents` is part of the type but is not shown. Caller: `AdminPanel` on `tab === "operations"`.
 
+### `Ansekai/frontend/src/app/[admin]/admin-mail.tsx` — addresses of ours for the mails of games
+
+A game can write to its players from a name below a domain of this server, like `moonfall@your-games.domain`. The mails go over the main and Amazon SES, see [part 3 of the mails](../backend-game-mail/part-3.md). On this tab the admin turns these addresses on, sees what comes back, and decides who may send more. All developers share the good name of one domain, so the page is mostly about noticing trouble early.
+
+The page is one answer, `GET /api/admin/mail?page=`. Every change POSTs to `/api/admin/mail/<route>` and gets the whole page back.
+
+#### `Words`, `MailRequest`, `Sender`, `View`, `Asked` (types)
+`View` is the answer:
+
+| Field | Meaning |
+|---|---|
+| `configured`, `region`, `domain` | are the settings of `deploy/ses.sh` there, and which ones |
+| `on`, `checkedAt`, `checking`, `check` | the switch, the last good check, whether one runs, and how far the newest one came |
+| `account`, `trouble` | what Amazon takes from us in a day and a second, what we sent, its word for our account, and what is wrong with the account or the domain |
+| `week` | sent, came back and called spam in seven days |
+| `holdTexts`, `holdUnproven`, `strangersOff`, `deaf` | what waits right now: mails of code, codes to new addresses (because of us or because of Amazon), and no news from the queue |
+| `requests` | who asks for more mails a day (`MailRequest`) |
+| `senders`, `more` | who has an address, 50 on a page |
+| `promised` | the mails a day of all senders together, as their plans and numbers say |
+
+`Sender` is one developer: names, mails a day, the number an admin gave (`limit`) or null, plan, today, the week, whether and why they are stopped. `Asked` is the question that is open: turn off, stop or take a name away.
+
+#### `askEvery`, `liftCommand(region, tenant)`
+`askEvery` is 2 seconds between two looks while a check runs. `liftCommand` is the text of an `aws` command that lets a tenant send again after Amazon stopped it. The key of the server has no right to do that, so the page only shows the command.
+
+#### `AdminMail({ adminPath, words, language })`
+State: `view`, `senders` (the pages so far joined), `page`, `busy`, `problem`, `said` (a good message), `asked`, `mailbox` (the field at the bottom).
+
+- `load(upTo)`: fetches one page. The first one replaces the senders, later ones are added, each developer once.
+- Two effects: one loads the page that was asked for. The other looks again every 2 seconds while `checking` is true. When a look fails it goes on with the page it has, so one lost answer doesn't end the watching.
+- `change(route, body, done)`: POSTs, puts a refusal into words with `words.errors`, else takes the new page and starts at the first senders again.
+- `confirm()`: does what the open question asked for.
+
+Screen, from top to bottom:
+
+1. Without the settings only a card that says how to make them.
+2. The switch. It goes on only after a good check, turning it off asks first. Below it stands everything that is wrong, each in a line of its own. When too many mails came back over all games, "I looked at it, go on" counts from now on. When Amazon stopped the tenant that sends codes to new addresses (`strangersOff`), a box says so and shows the command of `liftCommand` for `strangers`.
+3. The check: "Check now" and its three steps, Amazon takes the mails, the bounce comes back, the complaint comes back. It repeats every day by itself.
+4. The last 24 hours of our account as a bar, and the numbers of the week. What came back turns red from 3 %, what was called spam from 0.1 %. Beside them stands how many mails a day all senders may send together.
+5. "Who needs more", only when somebody asks (`RequestRow`).
+6. "Who sends" (`SenderRow`) with "Show more".
+7. "Open a mailbox again": an address that came back or called a mail spam gets mails again. Somebody who wants no more invitations stays without them.
+
+#### `planName(id)`, `RequestRow(...)` (private)
+One question: how many a day, who, on which plan, since when and what for. The number stands in a field and can be another one before "Give it". "Turn down" acts at once. The developer gets a mail either way.
+
+#### `SenderRow(...)` (private)
+One developer, folded. Open it shows the week, why they are stopped, their addresses, and a number a day. "Back to the plan" takes the number away. "Stop" holds back every mail of their games, "Let them go on" ends that. A stop of Amazon has no button but the command of `liftCommand` with "Copy". The cross on an address takes the name away: its game loses it, and nobody ever gets it again.
+
+Caller: `AdminPanel` on `tab === "mail"`.
+
 ### Thin tab pages (`page.tsx`)
 
 All are server components with the same shape, in this order: metadata `title: "Admin · Ansekai"` with `robots: { index: false, follow: false }` (search engines must not index it); an inner async `Admin` function that reads `params.admin`, calls `adminState(admin, cookieString, x-ansekai-client header)` from `@/lib/site-fetch` and calls `notFound()` if it returns nothing; and a default export `AdminPage` that wraps `Admin` in `<Suspense fallback={null}>`. The `PageProps<"/[admin]/...">` type is Next.js generated route typing. The `x-ansekai-client` header carries the client's real address set by the proxy (unclear: how it is used is inside `adminState`).
@@ -244,6 +296,7 @@ Every one of these pages also checks `state.secondStep`. When it is `false` (the
 | `[admin]/incidents/page.tsx` | `incidents` |
 | `[admin]/jams/page.tsx` | `jams` |
 | `[admin]/landing/page.tsx` | `landing` |
+| `[admin]/mail/page.tsx` | `mail` |
 | `[admin]/network/page.tsx` | `network` |
 | `[admin]/observe/page.tsx` | `observe` |
 | `[admin]/operations/page.tsx` | `operations` |
@@ -260,8 +313,9 @@ The one difference is `network/page.tsx`: it also calls `adminNetwork(admin, coo
 - `docs-editor.module.css`: layout of the docs list, the full-screen editor, its bar, panes, side cards and the new-page dialog.
 - `incidents.module.css`: cards, rows, badges and buttons for incidents; also reused by `operations.tsx`.
 - `plan-requests.module.css`: the list items and the gift form of plan requests.
-- `pre-registrations.module.css`: head, rows, method tag, approve/reject buttons, "more" button and note; also borrowed by `plan-requests.tsx`.
+- `pre-registrations.module.css`: head, rows, method tag, approve/reject buttons, "more" button and note; also borrowed by `plan-requests.tsx` and `admin-mail.tsx`.
 - `revenue.module.css`: the revenue card, panels, table, badge and balance block.
+- `admin-mail.module.css`: the check with its steps, the bar and the numbers, the lists of the page Mail and the command to copy.
 - `admin.module.css`: shared admin styles (used here by `game-picker.tsx` and the banner in `operations.tsx`); belongs to part 1.
 - `admin-hero.module.css`: the list of scenes, the previews and the form of `admin-hero.tsx`; belongs to part 1.
 
@@ -285,13 +339,16 @@ The one difference is `network/page.tsx`: it also calls `adminNetwork(admin, coo
 | incident kinds | outage, maintenance, notice | Incident kinds |
 | incident causes | `""`, `region_down`, `stopped` | Who opened the incident |
 | request statuses | pending, approved, rejected | For both request lists |
+| `askEvery` (mail) | 2 s | Between two looks while a check runs |
+| mails a day | up to 10,000,000 | What the fields of the page Mail take. The server also refuses a number that isn't above the plan, or more than Amazon takes from us |
 
 ## Things that bite
 
 - Every fetch needs `X-Ansekai-Admin`. Forgetting it gives an error answer. Use the same header in any new call.
 - The paged lists (`PlanRequests`, `PreRegistrations`) reload every page from 0 up to the current one on each change. With many pages this is many requests.
 - Hidden/automatic incidents: the server-opened incidents lock kind, region and times. Do not allow editing these or the server may overwrite them (unclear: server behavior).
-- Delete and remove buttons (incidents, listings, servers, plan-request reject, pre-registration reject) act at once with no confirm. Only docs delete and leave use `ConfirmDialog`.
+- Delete and remove buttons (incidents, listings, servers, plan-request reject, pre-registration reject) act at once with no confirm. Only docs delete and leave use `ConfirmDialog`, and on the page Mail turning off, a stop and taking a name away. That last one can't be undone.
+- A change on the page Mail brings the first page of the senders back. Whoever adds a list there has to put it into the answer of every route, `admin_page` in `post_routes.cpp` writes it.
 - Several error fallbacks are hard-coded English. The other texts come from the dictionary, so add both languages when adding a text.
 - `Revenue` returns `null` on any failure, so the card silently disappears.
 - The "net" total in `Revenue` counts USD only; other currencies are in the table only.

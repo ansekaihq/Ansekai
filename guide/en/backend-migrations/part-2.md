@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 205 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
+# backend-migrations — part 2: migrations 128 to 210 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 205, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 210, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -349,11 +349,20 @@ Adds to `admin-side` what to do when itch.io keeps the server off its pages.
 ### `205_jams_by_code_docs.sql`: jams with the code alone
 Changes `plans-and-billing` and `admin-side`: nobody signs in with itch.io any more, the code is the only way in and its link may stand on the page of the jam.
 
+### `206_ready_mail.sql`: addresses of ours for the mails of games
+Gives `game_mail_accounts` a `kind` (`own` or `ready`) and an address for replies. On the main: `ready_names` (the part before the @, with its game), `ready_mails` (every mail handed to Amazon for a month, without its address), `ready_blocked`, `mail_testers` and `mail_limit_requests`. Accounts get the approved number of mails a day and what stops them, the settings of the site the switch and its check. `mail_usage` and `usage_days.mails` count them for the bill. `players.email_sure_at` says when a mail from one of these addresses or Google proved the address of a player, and `player_codes.ours` that a code went out from one. Nothing is filled in for the players there are: nobody can tell which way their codes went, so the next sign in with Google or one more code brings it.
+
 ### `207_jam_gifts.sql`: gifts for the people of a game jam
 Creates `jam_gifts` (a plan and months, or cents; for everybody, those with a game or one person; now or at the end; when it began, was done or cancelled) and `jam_gift_people` (what became of a gift for each person, once for both). Adds `plan_gifts.source`, unique: what a plan was given for, so nothing is given twice. The kind of a balance entry may be `gift`. `jams.let_in` stays, nothing reads it any more.
 
+### `208_docs_mcp_docs.sql`: the docs over MCP
+Changes `ai-assistants` with `replace`: a section **Ask the docs** above **Connect**, with the address `/mcp/docs` that needs no account and how to add it to Claude Code, Cursor, VS Code and others. No table changes, the search over the docs has its index in memory.
+
 ### `209_jam_gifts_docs.sql`: the docs of the gifts
 Changes `admin-side` (how the admin gives a gift, and who is in at once) and `plans-and-billing` (who signs up with the link is in, and what a gift is) with `replace`.
+
+### `210_ready_mail_docs.sql`: the docs of addresses from Ansekai
+Changes four pages with `replace`: `mail` (how a game gets an address, testers, the mails of a day, what keeps the address good, which proof of an email counts, what code hears), `plans-and-billing` (the numbers of the plans, the price, what stops at a limit, and that a plan that was given goes on from the balance), `admin-side` (the page **Mail**) and `configuration` (the six settings of Amazon SES). No table changes, those are in 206.
 
 ## Settings, constants and limits
 
@@ -368,6 +377,11 @@ Changes `admin-side` (how the admin gives a gift, and who is in at once) and `pl
 | `game_mail_accounts.port` | 465, 587, 2525 | Ports of a mail server |
 | `game_mail_accounts.per_day` | 1 to 10000000 | Mails the provider takes in a day |
 | `game_mails.state` | waiting, sent, unsure, failed | What became of a mail |
+| `game_mail_accounts.kind` | own, ready | A mail account of the developer, or an address of ours. A game has one `ready` at most |
+| `ready_mails.kind` | text, code, test, check | What the main handed to Amazon: a mail of code, a code, a test, or a check of the admin |
+| `ready_mails.state` | sending, sent, later, unsure, refused | How far it came |
+| `users.mail_stopped` | texts, all or NULL | What of the mails from our addresses is held back |
+| `balance_entries.kind` | topup, use, refund, gift | What a row of the balance is |
 | `player_codes.purpose` | reset, verify, change | What a code is for |
 | `mail_code_designs.kind` | reset, verify, change | Which mail with a code a design is for |
 | `mail_templates.name` | small letters, digits and `-`, 40 at most | What code calls a template |
@@ -382,11 +396,11 @@ Changes `admin-side` (how the admin gives a gift, and who is in at once) and `pl
 - 139's trigger is the only place plan history is written; do not insert by hand.
 - 134 only touches descriptions equal to the old default.
 - 154 and 162 depend on the docs text containing the tag.
-- 198 depends on the text of the page `mail` from 196, and 199 on the text from 198.
+- 198 depends on the text of the page `mail` from 196, and 199 on the text from 198. 210 depends on the texts these left in `mail`, and on 203 in `admin-side`.
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `206_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `211_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: a bytes column and a helper like in 143, triggers for each statement like in 177, a backfill, and update `leave_storage()`.

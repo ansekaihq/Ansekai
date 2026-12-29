@@ -53,18 +53,19 @@ Its architecture is in [ARCHITECTURE.md](../../../frontend/src/app/%5Badmin%5D/A
 | `[admin]/jams.tsx`, `jam-details.tsx`, `jam-editor.tsx`, `jam-give.tsx`, `jam-gifts.tsx`, `jam-parts.tsx`, `jam-tools.ts`, `copy-button.tsx` | The page Game Jams: add, edit, link, members, gifts | [frontend-jams](../frontend-jams/part-1.md#the-page-of-the-admin) |
 | `[admin]/pre-registrations.tsx` | Let people in while sign-up is gated | [part](part-2.md#ansekaifrontendsrcappadminpre-registrationstsx--let-people-in-while-sign-up-is-gated) |
 | `[admin]/revenue.tsx` | Money received through Paddle | [part](part-2.md#ansekaifrontendsrcappadminrevenuetsx--money-received-through-paddle) |
-| `[admin]/*/page.tsx` | The thirteen thin `page.tsx` files (one per tab URL) | [part](part-2.md#thin-tab-pages-pagetsx) |
+| `[admin]/admin-mail.tsx` | The page Mail: addresses of ours for the mails of games, their check, who sends and who asks for more | [part](part-2.md#ansekaifrontendsrcappadminadmin-mailtsx--addresses-of-ours-for-the-mails-of-games) |
+| `[admin]/*/page.tsx` | The fourteen thin `page.tsx` files (one per tab URL) | [part](part-2.md#thin-tab-pages-pagetsx) |
 | `*.module.css` | CSS modules of this folder | [part](part-2.md#css-modules-in-this-folder-used-by-the-files-above) |
 
 ## Key concepts
 
 - **Admin path**: the secret URL segment. Also sent in the header `X-Ansekai-Admin` on every admin call.
-- **Tab**: one admin page (`site`, `setup`, `landing`, `network`, `users`, `observe`, `stats`, `docs`, `incidents`, `operations`, `plan-requests`, `pre-registrations`). `AdminPanel` shows the right component for the `tab` it is given.
+- **Tab**: one admin page (`site`, `setup`, `landing`, `network`, `users`, `observe`, `stats`, `docs`, `incidents`, `operations`, `plan-requests`, `pre-registrations`, `mail`, `jams`). `AdminPanel` shows the right component for the `tab` it is given.
 - **Words**: the translation slice `dictionaries[language].admin`, passed as the prop `words`. Languages: en and tr.
 - **Card**: a small component on the setup tab (alerts, email, legal, payments, prices, security) or on the landing tab (hero).
 - **Scene**: a picture and its video behind the headline of the landing.
 - **Write-only secrets**: tokens and webhooks are never shown back; empty means keep.
-- **Polling**: some tabs refresh by timer (network 3 s, observe 5 s, stats 60 s).
+- **Polling**: some tabs refresh by timer (network 3 s, observe 5 s, stats 60 s), mail only while a check runs (2 s).
 - **Optimistic update**: change the screen first, undo if the server says no (`pickTransport`, `openRequests`, `turnTrial`).
 
 ## Reading order for a newcomer

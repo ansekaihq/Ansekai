@@ -27,7 +27,8 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  ansekai_core                +--> wire.py      ikili oda biçimi, QUIC varint'leri
  (sunucu kütüphanesi)        +--> faultproxy.py  FaultProxy (up | down | hang)
                              +--> mailserver.py  kötü alışkanlıkları olan bir müşteri mail sunucusu
-                             +--> 30 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
+                             +--> amazon.py    testlerin Amazon SES'i, kuyruğuyla birlikte
+                             +--> 32 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Web SDK'yı oynayan Node betikleri
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -52,7 +53,7 @@ pick(names)         adlar: bir takım ("rooms"), bir test ("test_webtransport" y
    |                istenen adımların "needs" dediği şeyi veren adımlar önce eklenir (needs "admin" -> website.test_setup)
    v
 main(): dropdb/createdb (PostgreSQL), ScyllaDB keyspace ansekai_test silinir (E2E_SLOT için adlar _1, _2 ... ile biter)
-   |    thread'ler başlar: FakeGoogle, FakePaddle, alerts Receiver, operations sahtesi, FakeSmtp
+   |    thread'ler başlar: FakeGoogle, FakePaddle, alerts Receiver, operations sahtesi, sahte itch.io, FakeAmazon, FakeSmtp
    |    FaultProxy 4117 -> PostgreSQL 5432, FaultProxy 4118 -> ScyllaDB
    |    environment kurulur (DATABASE_URL proxy üzerinden, portlar, sırlar, geçici klasörler, kendi yapılmış TLS sertifikası)
    |    Popen([program], env=environment); server_environment = onun kopyası
@@ -101,7 +102,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 | Test PostgreSQL veritabanı `ansekai_test` (+ node'lar için `ansekai_test_node1..3`) | localhost PostgreSQL, kullanıcı `postgres` | başta silinip yaratılır, sonda `dropdb --force` |
 | ScyllaDB keyspace `ansekai_test` | `ansekai-scylla-dev` ScyllaDB konteyneri (env `E2E_SCYLLA_CONTAINER`, port `E2E_SCYLLA_PORT` varsayılan 9142) | başta ve sonda silinir; `E2E_NO_SCYLLA` ile kapanır |
 | `running["test"]`, `server_process`, `server_environment`, `nodes`, `proxies`, `mails`, `heartbeats`, `google_claims`, `google_keys` | `harness.py` içindeki modül düzeyi dict ve listeler (Python sürecinin belleği) | bir çalışma |
-| Sahte servis durumu (sahte Paddle abonelikleri, uyarıların `received` mesajları, tutulan mailler) | sahte sunucuların belleği (daemon thread'ler) | bir çalışma |
+| Sahte servis durumu (sahte Paddle abonelikleri, uyarıların `received` mesajları, tutulan mailler, sahte Amazon'un mailleri, tenant'ları ve kuyruğu) | sahte sunucuların belleği (daemon thread'ler) | bir çalışma |
 | Geçici klasörler (releases, sertifika, dosyalar, cache, members dosyası, node başına klasörler) | `main` içindeki yerel değişkenlerin canlı tuttuğu Python `tempfile` klasörleri | `main` dönünce silinir |
 | Stack dökümleri | `E2E_STACKS` ya da geçici klasörde `ansekai-stacks-<pid>.txt` | çalışmadan sonra kalır |
 | Fuzz corpus ve bulgular | `corpus/...` klasörleri ve `findings/` (CI) | corpus CI cache'inde gece gece büyür |
@@ -132,8 +133,8 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sınır değildir. Testlerin neye güvendiği ve neyi kontrol ettiği:
 
 - **Testlerin güvendikleri**: yerel makine, parolasız PostgreSQL kullanıcısı `postgres` (`ADMIN` argümanları), kendi yapılmış bir günlük TLS sertifikası (`tls_context`'te doğrulama kapalı), `ANSEKAI_INSECURE_NETWORK=true` (üyeler arasında her test sunucusu düz HTTP konuşur), sahte frontend sırrı `test-frontend-secret`.
-- **Testlerin kontrol ettikleri** (örnekler; tam liste aşağıdaki katalogdadır): parola hash'i ve salt'lar (`auth_test`), token sahteciliği ve `alg:none` numaraları (`tokens_test`), SQL enjeksiyonu (`accounts.test_sql_injection`), CORS, e-posta kodu deneme saldırısı ve spam sınırları (`test_codes`, `security.py`), UDP link'lerinde tekrar oynatma, sahtecilik ve amplifikasyon (`connections.test_links`, `test_link_new_address`), modül başına hız sınırları ve IP izin/engel listeleri (`limits_test`, `connections.test_limits`), ikinci faktör, yavaş ve sessiz istemciler, bir adresin bağlantıları ve üye portundaki yabancılar (`security.py`), bir link oturumunun neyi tutabildiği (`link_test`), paylaşılan bir sunucuda tek oyunun zamanı ve kodu (`shares_test`, `rooms.test_room_fairness`), birbirini bekleyen çalıştırmalar (`server_code.check_waits`), webhook imzaları ve para saldırıları (`billing.test_payment_attacks`), düşman Luau kodu ve düşman argümanlar (`server_code.py`, `luau_fuzz`, `physics_fuzz`), sahte peer ve gossip çağrıları (`network.py`), senkron nesnelerde hile (`sync.py`), düşman world dosyaları (`world_fuzz`, `worlds.py`), maillerin düşman resimleri (`picture_fuzz`, `mail_pictures_test`), düşman HTTP ve WebSocket baytları (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
-- **Ürün davranışı olmayan, sadece teste özel kestirmeler**: `give_plan` planı doğrudan PostgreSQL'e yazar; sahte Google sadece `code=good` ve `client_secret=test-secret` kabul eder; `FakeSmtp` her maili tutar.
+- **Testlerin kontrol ettikleri** (örnekler; tam liste aşağıdaki katalogdadır): parola hash'i ve salt'lar (`auth_test`), token sahteciliği ve `alg:none` numaraları (`tokens_test`), SQL enjeksiyonu (`accounts.test_sql_injection`), CORS, e-posta kodu deneme saldırısı ve spam sınırları (`test_codes`, `security.py`), UDP link'lerinde tekrar oynatma, sahtecilik ve amplifikasyon (`connections.test_links`, `test_link_new_address`), modül başına hız sınırları ve IP izin/engel listeleri (`limits_test`, `connections.test_limits`), ikinci faktör, yavaş ve sessiz istemciler, bir adresin bağlantıları ve üye portundaki yabancılar (`security.py`), bir link oturumunun neyi tutabildiği (`link_test`), paylaşılan bir sunucuda tek oyunun zamanı ve kodu (`shares_test`, `rooms.test_room_fairness`), birbirini bekleyen çalıştırmalar (`server_code.check_waits`), webhook imzaları ve para saldırıları (`billing.test_payment_attacks`), düşman Luau kodu ve düşman argümanlar (`server_code.py`, `luau_fuzz`, `physics_fuzz`), sahte peer ve gossip çağrıları (`network.py`), bizim adreslerimizin adları ve sınırları (`ready_mail.py`, `game_mail_test`), senkron nesnelerde hile (`sync.py`), düşman world dosyaları (`world_fuzz`, `worlds.py`), maillerin düşman resimleri (`picture_fuzz`, `mail_pictures_test`), düşman HTTP ve WebSocket baytları (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Ürün davranışı olmayan, sadece teste özel kestirmeler**: `give_plan` planı doğrudan PostgreSQL'e yazar; sahte Google sadece `code=good` ve `client_secret=test-secret` kabul eder; `FakeSmtp` her maili tutar; `ready_mail.py` içindeki `calm()` adreslerin dinlenmesini SQL ile bitirir.
 
 ## 7. Performans sınırları
 
@@ -148,7 +149,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
 - C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
+- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
 
@@ -208,6 +209,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_mails`: Hesap maillerini kanıtlar. `mail.owner@example.com` ile kayıt olur (`sign_up` yardımcısı e-posta kodu adımını tamamlar) ve şunları kontrol eder: konusu `Welcome to Ansekai` olan bir `welcome` maili, From `Ansekai <no-reply@ansekai.test>` ve Reply-To `support@ansekai.test` (yapılandırma adresleri) ...
 - `test_accounts`: Temel hesap kuralları. `Player@Example.com` kaydeder ve şunları kontrol eder: 201, e-posta küçük harfe normalize edilmiş, cookie'de `HttpOnly` ve `SameSite=Lax` var, `/api/auth/me` cookie ile çalışır (200), cookie olmadan (401) ve sahte token ile (401) başarısız olur.
 - `test_codes`: E-posta kodu adımı. İç yardımcı `first(path, body, kind)`: o türden mailleri sayar, post eder, 202 ve `Set-Cookie` olmamasını bekler, ticket'ı ve mailden gelen yeni kodu döndürür.
+- `test_access_ends`: Yeni bir parola ve yeni bir e-posta, hesabı daha önce açan her şeyi bitirir: bekleyen kodları, yoldaki bir girişi, diğer oturumları. Deploy anahtarı çalışmaya devam eder.
 - `test_cors`: CORS, başka sitelerden yapılan çağrılar için tarayıcı kurallarıdır. Oyun oyuncu uç noktaları tarayıcı oyunlarına açık olmalı, panel uç noktaları olmamalıdır.
 - `test_sql_injection`: İçinde `' OR 1=1; DROP TABLE users; --` bulunan bir e-postayla giriş gönderir ve 401 bekler (200 değil, çökme değil), ve `/api/auth/me` hâlâ 401 cevaplar (yani sunucu ve tablolar hâlâ ayaktadır).
 - `test_google`: Harness'in sahte Google sunucusunu kullanarak Google ile giriş (`google_claims`, o sahte sunucunun id token'ına koyduğu claim'lerin dict'idir; `CLIENT_ID` test client id'sidir).
@@ -219,6 +221,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `e2e/alerts.py`
 
 - `test_alerts`: `website.test_setup` içinden admin cookie'sini ve gizli admin yolunu (`path`) alır; admin istekleri `X-Ansekai-Admin: <path>` başlığına ihtiyaç duyar.
+- `test_database_alert`: PostgreSQL'i giden ya da takılan bir node bunu main'e söyler, adminler bunu ve bittiğini duyar.
 - `test_watchdog`: systemd bir servise bir Unix datagram soketi (`NOTIFY_SOCKET`) ve bir süre (`WATCHDOG_USEC`) verir; servis ona düzenli olarak `WATCHDOG=1` göndermelidir, aksi halde systemd onu yeniden başlatır.
 - `test_telegram`: Bir geliştiricinin Telegram'ını hesabına bağlama. `telegram.developer@example.com` hesabını oluşturur, bot token'ını ve chat'i admin API'siyle ayarlar.
 
@@ -230,10 +233,20 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_plan_ends`: Ücretli bir plan bittiğinde ne olur (admin gerekir). İç yardımcılar: `me`, `subscribe(email, sub_id)` (bir hesap, ödeme, abonelik ve 3 oyun yapar), `locked_ids`.
 - `test_balance`: Önceden ödenmiş bakiye ("top-up"). Varsayılanlar: `cents` 0, `stopRegionsCents` 200, `stopGameCents` 50, `amounts` `[1000, 2500, 5000]`.
 - `test_solo_balance`: Top-up yapan ücretsiz bir `solo` hesap. Duraklar (stops): 100'ün altında `regionsCents` veya 50'nin altında `gameCents` `invalid_amount` verir; regions game'in altındaysa `regions_below_game` verir; (300, 100) kaydedilir.
+- `test_gifted_balance`: Hediye edilmiş bir planın arkasında kart yoktur: üstündeki kullanım, Solo'daki gibi bakiyeden gelir ve kredisi, bittiği ayın sonuna kadar sayılır.
+- `test_balance_after_subscription`: Bir abonelik ay içinde biter: ondan sonra bakiye öder, ayın kredisi kalır ve üstüne verilen bir hediye kimin ödediğini değiştirmez.
 - `test_revenue`: Admin gelir sayfası. Admin başlığı olmadan `GET /api/admin/revenue` 404'tür; başlıkla ortam `sandbox`'tır.
 - `test_payment_attacks`: Para üzerinde düşmanca istekler. İç `billing(cookie, route, body, extra, content_type)`.
 - `test_billing_fixes`: Düzeltilmiş para hataları için gerileme (regression) testleri. İç yardımcılar: `billing(cookie, ...)`, `subscribe(cookie, sub_id, plan, status, price)`, `runs(game, count, months_back)` (bu ay veya daha önceki bir ay için `plugin_usage` içine SQL insert/ekleme), `charges(user_id)` (`transaction_id` ...
 - `test_overage_escapes`: Planın üstünde kullanılan ödenir ve yalnızca bu sunucunun bir checkout'u plan verir: düşen bir limit, reddeden bir kart, `/retry`, bankanın geri aldığı bir ödeme, son gün, başka yerden gelen checkout'lar, çağrı sınırı.
+- `test_payment_orders`: Olaylar ve tıklamalar her sırada: ödemesinden önce gelen bir iade, aynı anda bir aboneliğin bitişi ve bir hediye, bir hesabın iki aboneliği, iptal edilen bir deneme.
+- `test_payments_switched`: Ödemeler kapanır ve açılır, bir anda üç kez de: kapalıykenki kullanımın fiyatı yoktur, önceki borç tam bir kez borçtur ve o sırada bakiye verilmez.
+- `test_paddle_hangs`: Çağrıları alıp hiçbir şey söylemeyen bir Paddle: fiyatlar onsuz cevaplanır, üç top-up bekler, diğerleri `paddle_busy` duyar ve başka herkese hizmet verilir.
+- `test_payments_on_servers`: Main ya da bir node ScyllaDB'ye ulaşamazken ödemeler durur ve başlar: oyun hiç 403 vermez, aradaki kullanımın fiyatı yoktur ve bir sunucu payını söyleyene kadar `waiting` onun adını taşır. ScyllaDB ister.
+- `test_use_of_members`: Eski bir sürüme dönen, yeniden ileri gelen ve aynı adla yeniden katılan bir sunucu: her çalıştırma bir kez sayılır. ScyllaDB ister.
+- `test_use_of_two_rows`: Art arda aynı adı taşıyan iki sunucu: loop satırı ilkinindir ve bir kez sayılır, planın çalıştırmaları ikisinde birlikte ücretsizdir. ScyllaDB ister.
+- `test_use_counted_twice`: 1.19.0'ın iki kez saydığı, sunucusunun sürümü bilinince gider; yalnızca öncekinden azını söyleyen bir sunucuda sayılmış olan kalır. ScyllaDB ister.
+- `test_payments_of_many`: 1500 hesap: ödemelerin değişimi saniyeler içinde cevaplanır, onlar ölçülürken kimse beklemez ve işin ortasında silinebilirler.
 - `test_trials`: Denemeler için admin anahtarı. `GET /api/admin/payments` `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` gösterir (Paddle'dan okunur) ve live `trial: None` taşır.
 - `test_prices`: Admin satılan fiyatları seçer. İç yardımcılar `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
 
@@ -266,7 +279,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_scylla_outage`: ScyllaDB yoksa atlanır (bir satır yazdırır). `down` ve `hang` için: oyuncular yine 2 sn'nin altında kaydolur (kullanım ve loglar için asla beklemezler), adminler sorunu duyar, health `scylla` listeler, panel yine çalışır, sonra "Resolved" gelir.
 - `test_main_crash`: Bir oda sırasında main'e SIGKILL gönderilir, `server_environment` ile yeniden başlatılır; adminler "started again after it stopped without a shutdown" mesajını duyar; ölen sürecin odası SQL'de kapatılır (`rooms.open = f`) ve ona katılmak 404 `room_not_found` verir; kayıtlar veritabanında olanla ...
 - `test_silent_player`: `hang` olan bir `FaultProxy` arkasındaki oyuncu (telefonun sinyali kesilmiş gibi). Diğer oyuncu oynamaya devam eder (5 sn içinde 20 tick daha).
+- `test_main_restart_keeps_regions`: Main, bir bölgenin sunucusunu `suspect` olarak hatırlarken yeniden başlar: bölge için olay açılmaz ve orada hemen oda açılır.
 - `test_start_waits_for_database`: Veritabanı proxy'si `down` olan bir node başlatır: 3 sn sonra hâlâ yaşıyordur (bekler); `up` olunca başlar.
+- `test_migrations_wait`: Kendi veritabanında `ansekai --migrate`: bir dosya tablosunu bekler ve başka kimseyi tutmaz, zamanında vazgeçer ve aynı anda iki tanesi başlayınca bir kez çalışır.
 - `test_file_limit`: Node 1'i başlatır, `prlimit` ile descriptor limitini mevcut+40'a düşürür, 300'e kadar bağlantı açar, sonra sunucunun yaşadığını, 3 sn'de 1 sn'den az CPU kullandığını (boşa dönmediğini) ve sel kapandıktan sonra `/api/site`'a tekrar cevap verdiğini kanıtlar. Node'u UBSan'ın vptr kontrolü olmadan çalışır (`ubsan-no-descriptors.supp`), o kontrolün pipe'ı için bir descriptor gerekir.
 - `test_disk_full`: Kullanıcı isim alanları (user namespaces) gerekir: `unshare -Urm ... mount tmpfs` başarısız olursa atlanır.
 
@@ -427,6 +442,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `e2e/oauth.py`
 
 - `test_oauth`: İddialar, sırayla: Metadata: `/.well-known/oauth-authorization-server` içinde `issuer`, `token_endpoint`, `code_challenge_methods_supported == ["S256"]` vardır; `/.well-known/oauth-protected-resource/mcp` kaynağı `PUBLIC/mcp` olarak adlandırır.
+- `test_oauth_ends`: Yoldaki bir kod ya da token çifti yeni bir paroladan, bir iptalden ya da programın geri alınmasından sonra ölüdür, geri gelen bir yenileme token'ı zincirini bitirir.
 - `test_mcp`: İddialar: token olmadan `/mcp` 401 verir ve `WWW-Authenticate` kaynak metadata'sını gösterir; ölü bir token `error="invalid_token"` verir; `GET /mcp` 405 verir.
 - `test_docs_mcp`: `/mcp/docs` girişsiz, iki araçla cevap verir ve yanında hangi token gelirse gelsin başka hiçbir şeyi yoktur; bir adresin ve bir IPv6 hattının limiti, gövdenin boyutu; gerçek sorular doğru sayfayı bulur; değişen bir sayfa; bir sayfanın tek başlığı; kapalı bir sitede bir yabancı için doküman yoktur.
 
@@ -450,6 +466,21 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_player_goes_while_it_writes`: Yazarken silinen oyuncular: her cevap düz bir cevaptır ve oyunun baytları sıfıra döner.
 
 [part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2eplayerspy--tokenlar-misafirler-google-misafir-temizliği-oyuncu-listesi-ve-eylemleri-player-data)
+
+### `e2e/ready_mail.py`
+
+- `test_ready_mail_check`: Bir geri dönüş ve bir şikâyet yolunu bulup gelmeden bizim bir adresimizden hiçbir şey gitmez, sayfayı da yalnızca admin görür.
+- `test_ready_mail_names`: @ işaretinin önündeki ad: oyun başına bir tane, başkasının olmayan ve bir mail gittikten sonra ömür boyu aynı.
+- `test_ready_mail_testers`: Solo'da yalnızca deneme gönderir, onu da yalnızca evet demiş kişilere.
+- `test_ready_mail_sending`: Kodlar ve kodun gönderdiği mailler: içlerinde ne olduğu, kaça geldikleri ve her birinin bir kez gittiği.
+- `test_ready_mail_proof`: Bir geliştiricinin sunucusu üzerinden kanıtlanmış bir posta kutusu bizim adreslerimiz için kanıtlanmış değildir, bunun için bizden gelen bir kod gerekir.
+- `test_ready_mail_moves`: Adres planı, anahtarı ve adı izler. Yanındaki kendi hesabı işi, zaten bekleyen bir kod için de devralır; yeni bir hesap kodları kimseden almaz.
+- `test_ready_mail_limits`: Bir günün dörtte üçü kodun maillerine, kalanı kodlara aittir. İstek üzerine fazlası ve bütün oyunlar birlikte çok gönderdiğinde ne olduğu.
+- `test_ready_mail_trouble`: Amazon hayır der, hiçbir şey demez ya da maili aldıktan sonra cevap verir: hiçbir mail kaybolmaz ve kodun gönderdiği hiçbir mail iki kez gitmez.
+- `test_ready_mail_stops`: Geri dönen ya da spam denen çok fazla mail bir geliştiriciyi durdurur, bir yabancı bunu başkasına yapamaz. Tek bir oyun herkesi asla durdurmaz, birçoğu birlikte durdurur.
+- `test_ready_mail_nodes`: Başka sunucudaki bir oyunun mailleri main üzerinden gider, admin'in durdurması ve verdiği sayı node'a ulaşır.
+
+[part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2eready_mailpy-bizim-adreslerimizden-giden-mailler)
 
 ### `e2e/realtime.py`
 
@@ -493,6 +524,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 ### `e2e/security.py`
 
+- `test_secrets_locked`: Veritabanı ağın sırlarını yalnızca kilitli tutar, main'inkileri de node'larınkileri de.
 - `test_second_factor`: Yöneticinin ikinci adımını (TOTP artı kurtarma kodları) ve `users.totp_secret`'ın kilitli (`enc1:`) saklandığını kanıtlar. İç `admin_call(route, body)` `/api/admin/second-factor<route>` adresini `X-Ansekai-Admin: <path>` başlığıyla çağırır.
 - `test_account_steps`: Bir kimlik doğrulayıcı sırrı olan normal bir hesap için (`users.totp_secret` üzerinde doğrudan `main_sql` ile ayarlanmış): `/api/auth/forgot` ve `/api/auth/reset` ile parola sıfırlama bir ikinci faktör bileti döndürür ve oturum vermez; TOTP kodu onu tamamlar.
 - `test_email_move_ends_sessions`: Hesabın ikinci bir oturumu e-posta taşındıktan sonra çalışmayı bırakmalıdır (401), taşımayı yapan oturum ise devam eder.
@@ -688,6 +720,10 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `links_stay_with_the_developer`: Bir düğmenin nereye gidebileceği ve bir oyuncunun adının tıklanacak bir şey olmadığı.
 - `mails_have_an_end`: Bir mailin ve değerlerinin boyutu ve bir linkin neyi reddettiği.
 - `pictures_are_only_pictures`: Herhangi bir baytı değişmiş ya da kesilmiş bir PNG resim değildir, sonundan sonraki hiçbir şey kalmaz.
+- `only_known_headers_go_out`: Bir mail dışarıdan üç başlık alır, her biri tek satırdır, başka her başlığı reddeder.
+- `names_are_nobody_else`: Hiçbir adres ve gönderen adı bize, bir göreve ya da bir markaya benzemez, o yerine 0 yazılsa da.
+- `a_day_has_its_number`: Bir geliştiricinin bir günde ne kadar gönderebileceği: planın sayısı, admin'in onayladığı bir sayı, durdurulunca hiç.
+- `amazon_knows_the_signature`: Amazon'a giden bir çağrının imzası AWS'in kendi örneğindekiyle, bizimki gibi bir çağrıda da başka bir programın yaptığıyla aynıdır.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsgame_mail_testcpp-bir-maile-ne-girebilir-ve-nereye-gidebilir)
 

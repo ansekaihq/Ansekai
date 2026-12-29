@@ -53,7 +53,7 @@ Her modül için iki tür rehber dosyası vardır:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | Derleme tarifi. `ansekai_core` ve `ansekai` çalıştırılabilir dosyasını derler. `cmake/luau-saturate.cmake` ve `cmake/luau-time.cmake` Luau'yu, `cmake/box2d-pairs.cmake` ve `cmake/box2d-hits.cmake` Box2D'yi, `cmake/jolt-trees.cmake` Jolt'u indirildikten sonra yamalar |
 | `src/` ve `include/ansekai/` | Kaynak (`.cpp`) ve başlıklar (`.hpp`), modül başına bir klasör |
-| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 208 dosya, sonuncusu `208_docs_mcp_docs.sql`). [rehber](../backend-migrations/README.md) |
+| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 210 dosya, sonuncusu `210_ready_mail_docs.sql`). [rehber](../backend-migrations/README.md) |
 | `cql/` | ScyllaDB için dört CQL dosyası: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Birim testler, Python'da uçtan uca testler ve fuzzer'lar. [rehber](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Yerel geliştirme dosyaları: test sertifikaları, mail logosu ve Kura'nın dosyaları ile disk cache'ini tuttuğu varsayılan klasörler |
@@ -98,7 +98,7 @@ Her satır: modül, tek satırda ne yaptığı, sonra rehberi ve mimari dosyası
 | `logs` | Eklentilerin, döngülerin ve odaların bastığı satırlar, geliştirici okusun diye | [backend-logs](../backend-logs/README.md) | [dosya](../../../backend/src/logs/ARCHITECTURE.tr.md) |
 | `metrics` | Admin grafikleri için sunucu hakkında sayılar | [backend-metrics](../backend-metrics/README.md) | [dosya](../../../backend/src/metrics/ARCHITECTURE.tr.md) |
 | `mail` | Platformun e-postalarını yollar | [backend-mail](../backend-mail/README.md) | [dosya](../../../backend/src/mail/ARCHITECTURE.tr.md) |
-| `game_mail` | Oyunların oyuncularına mailleri, geliştiricilerin mail hesapları üzerinden | [backend-game-mail](../backend-game-mail/README.md) | [dosya](../../../backend/src/game_mail/ARCHITECTURE.tr.md) |
+| `game_mail` | Oyunların oyuncularına mailleri, geliştiricilerin mail hesapları üzerinden ya da Amazon SES ile bizim bir adresimizden | [backend-game-mail](../backend-game-mail/README.md) | [dosya](../../../backend/src/game_mail/ARCHITECTURE.tr.md) |
 | `migrations` (klasör `backend/migrations`) | Tabloların SQL geçmişi | [backend-migrations](../backend-migrations/README.md) | [dosya](../../../backend/migrations/ARCHITECTURE.tr.md) |
 | `tests` (klasör `backend/tests`) | Birim, uçtan uca ve fuzz testleri | [backend-tests](../backend-tests/README.md) | [dosya](../../../backend/tests/ARCHITECTURE.tr.md) |
 
@@ -125,6 +125,7 @@ Her satır: modül, tek satırda ne yaptığı, sonra rehberi ve mimari dosyası
 | `install.sh`, `uninstall.sh` | Bir sunucuyu kurar (ya da kaldırır), sunucuda çalışır |
 | `push.sh` | Bilgisayarında çalışır: kodu SSH ile kopyalar ve `install.sh` çalıştırır |
 | `release.sh`, `release-keys.sh`, `ship.sh` | Bir ağ için sürüm derler, imzalar ve dağıtır; onları imzalayan anahtarlar |
+| `ses.sh` | Oyunların adreslerinin bir AWS hesabında istediği her şeyi oluşturur, AWS CloudShell'de çalışır |
 | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template` | Sunucuya yazılan şablonlar |
 | `systemd/` | Servisler ve zamanlayıcılar (backend, panel, docs, güvenlik duvarı, sertifikalar, yedek, OS kontrolü, sürüm kontrolü...) |
 | `scripts/` | `backup.sh`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` |

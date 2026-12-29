@@ -60,7 +60,7 @@ Who uses it: Next reads it at build time (`next build`) and at start. In product
 
 ### `package.json` — name, version, scripts and dependencies
 
-Plain manifest, private package named `frontend`, version `1.24.1` (the main repo version; keep it in step when releasing).
+Plain manifest, private package named `frontend`, version `1.25.0` (the main repo version; keep it in step when releasing).
 
 #### Scripts
 - `dev`: `node server.mjs --dev`. Runs our own server in development mode (not `next dev`), so the header stamping applies.
@@ -125,7 +125,7 @@ Next 16 calls this file `proxy` (formerly "middleware"). It runs before pages re
 First path segments that have their own real page: empty (home), `dashboard`, `login`, `connect`, `jam`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Any other single first segment is assumed to be the hidden admin path.
 
 #### `adminPages` (constant, Set)
-Second segments below the admin home: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `jams`, `incidents`, `operations`, `observe`, `stats`.
+Second segments below the admin home: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `mail`, `jams`, `incidents`, `operations`, `observe`, `stats`.
 
 #### `proxy(request)` (exported, async)
 Parameter: a `NextRequest`. Returns a `NextResponse`. Order of decisions:

@@ -73,6 +73,7 @@ idToken -> verify_google_token
 -> google_tokens_used: ilk kullanım ya da 2 dakika içinde yeniden (yoksa 401 invalid_google_token)
 -> google_player (en çok 2 tur): google_id ile bul | aynı e-postalı oyuncuyu devral (parolayı sil, close_access) | INSERT
    adresini kanıtlamış bir oyuncu yalnız Google o adresin yetkilisiyse devralınır
+   yetkili, adresi emin de yapar (email_sure_at), emin olmadığı sürece her girişte
 -> signed_in
 ```
 
@@ -101,16 +102,22 @@ forgot | verify | email
   -> codes::ask: game_mail::code_account (yok -> 503 mail_off)
        tek transaction, aynı anda tek oyuncu (advisory lock)
          bir maile yer var mı? 10 dakikada 3, günde 10, sonra saatte bir
-         INSERT player_codes (biletin özeti, kod asla)
+         INSERT player_codes (biletin özeti, kod asla; ours: mail bir Ansekai adresinden gider)
          game_mail::add_code: mail game_mails'te bekler
   <- 200 {ticket}, kimsede olmayan bir adres için de aynısı
+     kanıtlanmış bir adres için verify: 409 already_verified, codes::again öyle derse bir bilet
 reset | confirm {ticket, code}
   -> take_try: 5 denemeden biri, hiçbir şey karşılaştırılmadan önce
-  -> right_code: bu oyuncunun hâlâ geçerli herhangi bir mailinin kodu
+  -> right_code: bu oyuncunun hâlâ geçerli herhangi bir mailinin kodu: None, Right ya da Ours
   -> reset: yeni parola, adres kanıtlanır, close_access
      confirm: adres kanıtlanır, ya da hesap taşınır ve close_access(bu oturum kalır)
+     Ours: adres emin de olur
   -> ilk seferinde plugin olayı player.verified
 ```
+
+Bir adresin iki kanıtı vardır. `email_verified_at`, kod hangi yoldan gitmiş olursa olsun, oyuncunun oradan bir kod yazdığını söyler. `email_sure_at`, kodun bir Ansekai adresinden geldiğini ya da posta kutusunu Google'ın işlettiğini söyler. Fark, onu kimin taşıdığıdır: bir geliştiricinin mail hesabı geliştiricinin bir sunucusudur, bu yüzden oradan giden bir kod geliştirici için kanıttır. Ansekai adreslerini bütün oyunlar paylaşır, bu yüzden kodun oradan gönderdikleri yalnız emin bir adrese gider (`game_mail/order.cpp`).
+
+Migration 206'dan önceki oyuncuların `email_sure_at`'i yoktur, kodlarının hangi yoldan gittiğini kimse bilemez. Google ile sonraki girişte ya da bir kod daha yazınca emin olurlar: `verify`, oyunun kodları bir Ansekai adresinden gittiği ve adres emin olmadığı sürece kanıtlanmış bir oyuncuya bir bilet daha verir (`codes::again`).
 
 Bir hesabı kapatmanın tek yeri `close_access`'tir: `access_epoch` artar, oturumlar gider, biletler biter. `create_session` bir oturumu yalnız `access_epoch` hâlâ parolayla birlikte okunan sayıysa açar. Yani parola değişirken yolda olan bir giriş hiçbir şey açmaz.
 
@@ -148,6 +155,7 @@ Bir hesabı kapatmanın tek yeri `close_access`'tir: `access_epoch` artar, oturu
 - Yeniden başlatma: durdurma listesi boş (yukarıya bak); veritabanındaki oturumlar kalır; link oturumları link modülünde bellektedir ve kaybolur.
 - Token tipi değişimi: eski token'lar geçerli kalır (`check_token` her tipi kabul eder); anahtarlar asla silinmez.
 - Gönderebilen bir mail hesabı yok: `forgot`, `verify` ve `email` her adres için aynı biçimde 503 `mail_off` cevaplar.
+- Bir Ansekai adresini bekleyen bir kod, adresler kapalıysa ya da adını kaybettiyse oyunun bağlı bir hesabına geçer. Bileti artık `ours` değildir, bu yüzden adresi kanıtlar ama emin yapmaz.
 - Bilet ile kod arasında değişen bir hesap: biletin `access_epoch`'u eskidir ve `code_expired` cevaplar.
 
 ## 6. Güvenlik sınırları
@@ -161,6 +169,7 @@ Kontrol edilenler:
 - E-postalar: kayıt, yükseltme ve kod gönderen route'larda oyun ve IP başına saatte 100 sınır, kodlarda ayrıca IPv6 hattı başına 300.
 - Kodlar: sekiz harf, 40 bit, biletin özetinden sunucunun anahtar dosyasından gelen bir anahtarla yapılır (`secrets::derived`). Veritabanında ne kod ne bilet vardır. Bir bilet için beş deneme; her biri kod karşılaştırılmadan önce alınır ve karşılaştırma sabit zamanlıdır. Oyuncusu olmayan bir adres de bilet alır ve `forgot` onun için de aynı cevabı verir.
 - Kodlu mailler: bir oyuncu için bir türden 10 dakikada 3 ve günde 10. Kimsenin kanıtlamadığı bir adrese oyunun bütün mailleri birlikte sayılır. Bunun üstünde yeni bir parola için saatte bir tane kalır, yani kimse sorup durarak bir oyuncunun yolunu kapatamaz.
+- Kimin kanıtı sayılır: geliştiricinin mail hesabından giden bir kod bir adresi asla emin yapmaz, adresin yetkilisi olmayan bir Google hesabı da. Geliştiricinin panelde koyduğu bir adres ne kanıtlanmış ne de emindir.
 - Başka bir adres: parola, girişin sayaçlarıyla sorulur. Kanıtlanmış bir adres kendi koduyla onay verir ve değişikliği o mailden öğrenir. Parolası olmayan bir hesap önce adresini kanıtlar.
 - Google: yalnızca `kid`'li RS256; issuer, audience listesi, süre, `email_verified`; token boyutu en çok 4096. Bir token bir oyunda bir kez giriş yapar (aynısı yalnızca 2 dakika boyunca yeniden kabul edilir). Google girişi, aynı e-postalı parolayla kayıtlı oyuncuyu devralır ve parolasını ve oturumlarını siler. Adresini kanıtlamış bir oyuncu yalnız o posta kutusunu Google işletiyorsa devralınır: `gmail.com` ya da `hd` iddiasındaki alan adı.
 - Geçit sırası: durdurulmuş, sdk kapalı, motor SDK kapalı, limit aşımı (`auth`/`data` hariç), yanlış bağlantı, hız sınırı. Pahalı özet işlemi geçitten sonra gelir.
@@ -183,6 +192,7 @@ Kontrol edilenler:
 - `backend/tests/auth_test.cpp`: parola tarafı (`hash_password`, auth modülünde).
 - `backend/tests/e2e/players.py`: `test_tokens`, `test_guests`, `test_google_players` (`google_keys_url` ile sahte anahtar sunucusu), `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`.
 - `backend/tests/e2e/game_mail.py`: `test_game_mail_reset`, `test_game_mail_addresses`, `test_game_mail_takeover`, `test_game_mail_sdks` (gerçek maillerle kodlar).
+- `backend/tests/e2e/ready_mail.py`: `test_ready_mail_proof` (bağlı bir hesaptan gelen bir kanıt ve adresi emin yapan bir kod daha), `test_ready_mail_moves` (bağlı bir hesaba geçen bir kod).
 - `backend/tests/e2e/security.py`: `test_player_guesses` (oyuncu ve adres başına yanlış parolalar) ve tek oyun anahtarıyla giriş seli diğer oyunları yavaşlatmamalı.
 - Diğer e2e dosyaları route'ları kullanır (`games.py`, `clients.py`, `realtime.py`, `rooms.py`, `storage.py`, `connections.py`).
 
@@ -194,5 +204,6 @@ Kontrol edilenler:
 - **Bir modülde yeni istemci route'u.** `add_client_route` kullan; handler'da `request_access`, `check_gate`, `name_protocol`, `request_token` çağır. Link için `link_call`'a dal ekle.
 - **Oyunu yeni bir nedenle durdurmak.** `stop_clients` çağır; hesap geneli nedenlerde `follow_hold` içindeki SQL'i genişlet.
 - **Bir hesabı açan ya da kapatan yeni bir şey.** Onu bir transaction içinde değiştir ve içinde `close_access` çağır, kalabilecek oturumun token'ıyla.
+- **Bir adresi kanıtlayan yeni bir şey.** `email_verified_at`'i ayarla, `email_sure_at`'i yalnız yolda geliştiricinin hiçbir sunucusu yoksa. Adresi değiştiren şey ikisine de yeniden karar verir.
 - **Bir kod için yeni bir amaç.** `codes.hpp`'de bir sabit, yeni bir migration'da `player_codes.purpose` CHECK'i, `code_checks` ve `codes::ask` ile bir handler ve `game_mail::code_words` içinde sözleri.
 - Migration'lar yalnızca eklenir: yeni sütun, yeni migration numarası demektir.

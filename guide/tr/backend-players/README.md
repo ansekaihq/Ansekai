@@ -50,6 +50,7 @@ Modülün mimarisi: [backend/src/players/ARCHITECTURE.tr.md](../../../backend/sr
 - **Google devralma**: Google ile giriş, aynı e-postayla parolayla kayıtlı oyuncuyu devralır ve parolasını siler. Oyuncunun kanıtladığı bir adresi yalnız o adresin yetkilisi alabilir.
 - **Bilet ve kod**: istemci hemen bir bilet alır, kod posta kutusuna gelir, yalnız ikisi birlikte bir şey yapar. Kod hiçbir tabloda yoktur.
 - **Doğrulanmış (`verified`)**: oyuncu e-postasını bir kodla ya da Google ile kanıtlamış. Sunucu kodu yalnız böyle oyunculara yazabilir.
+- **Emin (`sure`)**: e-postayı bir Ansekai adresinden gelen bir mail ya da Google kanıtlamış (`players.email_sure_at`, `sure_of`). Bir geliştiricinin mail hesabından giden kod adresi yalnız geliştiriciye kanıtlar. Kodun bir Ansekai adresinden gönderdikleri yalnız adresinden emin olunan oyunculara gider.
 - **`access_epoch`**: hesabın eski yolları kapandığında artan bir sayı (`close_access`). Ondan önce başlayan bir şey hiçbir kapıyı açmaz.
 - **Durdurma listesi**: istemcileri kesilen oyunların bellekteki haritası.
 - **link_call**: TCP, UDP, WebSocket, WebTransport mesajlarının yönlendiricisi.

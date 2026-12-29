@@ -16,7 +16,7 @@ Fonksiyon fonksiyon ayrıntı: [bölüm 1](../../../guide/tr/backend-billing/par
         |                        +--> auth (hmac_sha256_hex, same_text), site::settings (environment)
         +--> db (Database, Transaction, thread_connection)
         +--> auth (planlar, request_user), usage (month_spend, standing_of)
-        +--> games::enforce_game_limit, loops::apply_plan, network::homes::push_user
+        +--> games::enforce_game_limit, loops::apply_plan, game_mail::try_again, network::homes::push_user
         +--> site (ayarlar, load, alerts, notify, mail, accepted_terms)
 ```
 
@@ -83,7 +83,7 @@ Abonelik checkout rotasında oluşturulmaz. Webhook yeni bir aboneliği Paddle m
      başlangıçtan beri bir şey söylememiş sunucu: kurallarda "waiting", payı limitlerin dışında
 ```
 
-Kullanımın yalnızca ödemeler çalışırken bir fiyatı vardır. Hesabın onlar kapalıyken kullandığı, kredisinin üstüne eklenir (kurallardaki `free`) ve hiçbir borçta yer almaz; bakiyeden de ödese kartla da ödese. Bir Solo ayı yalnızca bakiyeden ödenir. Tersine, fiyatı olan ama sunucuların okuduğu hiçbir satırda artık bulunmayan kullanım (yeniden katılan ya da bir şey imzalamadan ayrılan bir sunucu), okuduklarının fiyatına eklediği kadar (`Rest::with_gone` ve `Rest::seen`) `free` değerinden düşer; böylece limitler faturanın söylediği yerde tutar.
+Kullanımın yalnızca ödemeler çalışırken bir fiyatı vardır. Hesabın onlar kapalıyken kullandığı, kredisinin üstüne eklenir (kurallardaki `free`) ve hiçbir borçta yer almaz; bakiyeden de ödese kartla da ödese. Tersine, fiyatı olan ama sunucuların okuduğu hiçbir satırda artık bulunmayan kullanım (yeniden katılan ya da bir şey imzalamadan ayrılan bir sunucu), okuduklarının fiyatına eklediği kadar (`Rest::with_gone` ve `Rest::seen`) `free` değerinden düşer; böylece limitler faturanın söylediği yerde tutar.
 
 Açık olan üç ayın hepsi her turda ölçülür. Bu sürüm 1.19.0'ın bir satırına ilk baktığında, onun iki kez saydığını sayıların kesin gösterdiği yerde geri alır (`mend`): şu an 1.18.0'da olan, imzalı satırı yerinde duran (`Told::frozen`) ve bu satırı imzasızına eklenmiş bir sunucu ya da bir kez yeniden katılmış ve görüldüğünden fazlası sayılmış biri. Bu bakış, gossip sunucunun sürümünü söyleyene ve satırları görülen kadar yeni olana dek bekler (`may_look`). Yalnızca eskisinden azını söyleyen bir sunucu bir yedekten dönmüş olabilir ve ona dokunulmaz: görülen kalır ve onu geçene kadar hiçbir şey sayılmaz. Her seferi logda bir satırdır. Yapılmış bir tahsilat bununla geri ödenmez.
 
@@ -106,9 +106,23 @@ Kullanımı ile satırları ayrılan hesapların kuralları turdan sonra yeniden
  refresh_limits (public) aynısını yapar ama push ETMEZ: homes'a haber vermek çağıranın işidir
 ```
 
+Planın üstündeki kullanımı kimin ödediği, bir kart olup olmamasına bağlıdır:
+
+| Hesap | Kim öder | Kuralların kredinin üstünde izin verdiği |
+|---|---|---|
+| Solo | Bakiye, 10 dakikada bir (`charge_solo`) | Bakiyede ne varsa, geliştiricinin koyduğu stop'lara kadar |
+| Aboneliği olmayan ücretli bir plan: adminin verdiği, bu ay içinde biten bir abonelikten sonra da | Bakiye, aynı şekilde | Aynısı, ek bölgelerin stop'u olmadan. Ücretli bir planın bölgeleri zaten vardır |
+| Bir abonelik | Önce bakiye, sonra her hafta kart | Hesabın ve oyunlarının limitleri; karttan tahsilat yapılamazken ya da ödenmemiş bir şey varken 0 |
+
+Sonunda çalışan bir abonelik yoksa ay bakiyenindir; süren ay, şu an çalışan bir abonelik yoksa bakiyenindir (`subscribed_in`). Böyle bir ay yalnızca bakiyeden ödenir (`leave_to_balance`). Sonraki bir planla gelen kart onu asla ödemez. Ödenmemiş kalan eski bir tahsilat aboneliği olan bir hesabı tutar, önceden ödeyen bir hesabı tutmaz.
+
+Bir ay içinde en iyi plan sayılır, bitmiş olsa da (`plan_of_month`). Kredisi ve çalıştırmaları kuralların içindedir (`credit`, `runs`), çünkü sunucular yalnızca şimdiki planı bilir. Fatura da aynı şekilde sayar, böylece limitler faturanın söylediği yerde tutar. O ay için şimdiden tahsil edilen, kuralların izin verdiğinin üstüne eklenir (`taken`); aboneliği bitmeden önce kartın ödediği de. Hiçbir şey iki kez istenmez.
+
 ### Admin plan verir ya da bitirir
 
-`give_plan`: transaction, kullanıcıyı kilitle, `plan_gifts` satırı ekle, `settle_account`, commit, sonra `announce` ve `refresh_limits`. `source` ile kaç kez çağrılırsa çağrılsın bir kez verilir ve yeni plan maili gitmez. `cancel_plan`: borçlu olunanı tahsil et, Paddle aboneliklerini hemen iptal et, sonra bir transaction'da gift'leri bitir ve hesabı yeniden yerleştir, sonra `announce` ve `refresh_limits`.
+`give_plan`: transaction, kullanıcıyı kilitle, `plan_gifts` satırı ekle, `settle_account`, commit, sonra `refresh_limits` ve `announce`. `source` ile kaç kez çağrılırsa çağrılsın bir kez verilir ve yeni plan maili gitmez. `cancel_plan`: borçlu olunanı tahsil et, Paddle aboneliklerini hemen iptal et, sonra bir transaction'da gift'leri bitir ve hesabı yeniden yerleştir, sonra `refresh_limits` ve `announce`. Süresi dolan bir gift de aynı şekilde biter (`end_gifts`).
+
+Kurallar `announce`'tan önce yazılır, böylece home'lar planı ve kurallarını tek seferde duyar. `announce`, bir Ansekai adresinin gününü bekleyen mailleri de yeniden sorar (`game_mail::try_again`), yeni planda onlara daha çok yer olabilir.
 
 ## Durum ve nerede yaşadığı
 
@@ -184,7 +198,7 @@ Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_
 ## Nasıl test edilir
 
 - `backend/tests/billing_test.cpp`: `money.cpp`'nin birim testleri: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, hepsi `main`'den çağrılır. Bkz. [tests ARCHITECTURE](../../tests/ARCHITECTURE.tr.md).
-- `backend/tests/e2e/billing.py`: sahte bir Paddle (`paddle_api_url`) ve imzalı webhook'larla uçtan uca: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_overage_escapes`, `test_trials`, `test_prices`.
+- `backend/tests/e2e/billing.py`: sahte bir Paddle (`paddle_api_url`) ve imzalı webhook'larla uçtan uca: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_gifted_balance`, `test_balance_after_subscription`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_overage_escapes`, `test_trials`, `test_payment_orders`, `test_payments_switched`, `test_paddle_hangs`, `test_payments_of_many`, `test_payments_on_servers`, `test_use_of_members`, `test_use_of_two_rows`, `test_use_counted_twice`, `test_prices`.
 - `backend/tests/e2e/website.py` ve `alerts.py` de billing rotalarına dokunur.
 
 ## Nasıl eklenir ya da değiştirilir

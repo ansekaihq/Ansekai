@@ -23,6 +23,7 @@ Bir e-posta, düz metinli bilinen parçaların listesidir. Kimse HTML yazmaz: su
          GET /api/game/mail?id=G              -> denemenin gideceği hesap
          GET /api/game/mail/templates?id=G    -> kod taşıyan e-postalar, sunucunun son satırları
          GET /api/game/mail/template?id=G&template=T    yalnızca kayıtlı bir şablonda
+         GET /api/mail/ready?game=G           -> testçiler, yalnızca o hesap Ansekai'den alınan bir adresse
          T = "new": başlangıçlar, basılan taslak olur
          '-- Editor  (istemci)
                metne yazmak            -> MailText   \
@@ -33,7 +34,7 @@ Bir e-posta, düz metinli bilinen parçaların listesidir. Kimse HTML yazmaz: su
                                 -> { subject, html, text } -> framed(html) -> <iframe sandbox="">
                Save          -> POST template/save { gameId, templateId, name, content } -> { template }
                                 POST codes/save    { gameId, kinds, content }            kod taşıyan e-posta
-               Send it to me -> değişen varsa kaydeder, sonra POST test { gameId, accountId, language, templateId ya da codes }
+               Send it to me -> değişen varsa kaydeder, sonra POST test { gameId, accountId, language, templateId ya da codes, to }
                                 -> her 700 ms GET test?id=G&test=N
                bir resim, bir logo -> pictureOf(file) -> POST image { gameId, data } -> { image }
 ```
@@ -56,12 +57,12 @@ Başlık "Mail template · Ansekai".
 ### `open-editor.tsx`: düzenleyiciden önce gelen
 
 #### `type Ready`, `draftOf(name, content)` (özel)
-`Ready`, düzenleyicinin ihtiyaç duyduğu her şeydir: sunucunun sayfası, denemeler için hesap, taslak (başlangıç seçilene kadar null) ve kod taşıyan bir e-postada türü ile sözleri. `draftOf` bir içerikten taslak yapar.
+`Ready`, düzenleyicinin ihtiyaç duyduğu her şeydir: sunucunun sayfası, denemeler için hesap, testçiler, taslak (başlangıç seçilene kadar null) ve kod taşıyan bir e-postada türü ile sözleri. `draftOf` bir içerikten taslak yapar.
 
 #### `OpenEditor({ gameId, templateId })`
 Bir istemci bileşenidir. Durum: `ready` (yüklenene kadar null) ve `error`.
 
-- Yükleme effect'i: hesapları, listeyi ve kayıtlı bir şablonda şablonu aynı anda ister. Biri reddedilirse ya da cevap daha eski bir sunucudan gelmişse bir metin bunu söyler ve Mail'e dönüş yolu verir. Denemeler için ana hesap kullanılır, ana hesap yoksa ilki.
+- Yükleme effect'i: hesapları, listeyi ve kayıtlı bir şablonda şablonu aynı anda ister. Biri reddedilirse ya da cevap daha eski bir sunucudan gelmişse bir metin bunu söyler ve Mail'e dönüş yolu verir. Denemeler için ana hesap kullanılır, ana hesap yoksa ilki. Bu, Ansekai'den alınan bir adresse `askReady` evet demiş testçileri verir.
 - Kod taşıyan bir e-posta da taslağa dönüşür: dilleri `en` ve `tr`'dir, konusu ve parametresi yoktur.
 - Cevapta `fonts` varsa düzenleyici `today`'i alır. Yoksa oyunun sunucusu daha eskidir.
 - `new` için "Start with" başlığını ve küçük resimler halinde başlangıçları gösterir. Basılan başlangıç kopyalanır (`structuredClone`) ve düzenleyicide açılır.
@@ -107,7 +108,7 @@ Adımlarıyla taslak. `draft`, `change(update, group)`, `undo`, `redo`, `canUndo
 Bir istemci bileşenidir.
 
 #### `type Codes`, `type EditorProps`, `type Note`
-`Codes`, kod taşıyan bir e-postanın türü ve sözleridir. Prop'lar `gameId`, `start` (ilk taslak), `id` (şablon yeniyken boş), `codes`, `feet`, `today` (oyunun sunucusu yazı tiplerini, QR kodlarını, resimlerin adresini ve yüksekliğini biliyor) ve `account`'tur (hiç bağlı değilse null). `Note` alttaki bir metindir, `bad` onu kırmızı yapar.
+`Codes`, kod taşıyan bir e-postanın türü ve sözleridir. Prop'lar `gameId`, `start` (ilk taslak), `id` (şablon yeniyken boş), `codes`, `feet`, `today` (oyunun sunucusu yazı tiplerini, QR kodlarını, resimlerin adresini ve yüksekliğini biliyor), `account` (oyunun hiç adresi yoksa null) ve `testers`'tır (Ansekai'den alınan bir adresten denemeyi kimler alabilir, sahibin bir hesabında boş). `Note` alttaki bir metindir, `bad` onu kırmızı yapar.
 
 #### Sabitler
 `sheetBelow` 1060'tır: daha küçük bir pencerede bileşenler alttan gelir. `drawerNames` çekmecelerin başlıklarıdır. `offered` bütün parça türleridir, `today` yoksa QR kodu sunulmaz. `offeredForCodes` yalnızca resim, çizgi ve boşluktur.
@@ -115,8 +116,8 @@ Bir istemci bileşenidir.
 #### `hidesViolet(color)`, `isTyping(target)` (özel)
 Bir parametrenin moru bir rengin üzerinde kaybolur mu, öyleyse harflerin rengini alır. İmleç bir alanda mı.
 
-#### `Editor({ gameId, start, id, codes, feet, today, account })`
-Durum: `useDraft`'tan gelen taslak, `saved` (sunucudaki haliyle id ve taslak), `language` (gösterilen dil), `picked` (bir parçanın anahtarı), `drawer`, `phone`, `looking` (göz açık), `real` (sunucunun HTML'i), `note`, `pending` ve `leaving` (emin olununca nereye gidileceği). `dirty`, gönderilecek olanı kaydedilenle karşılaştırır.
+#### `Editor({ gameId, start, id, codes, feet, today, account, testers })`
+Durum: `useDraft`'tan gelen taslak, `saved` (sunucudaki haliyle id ve taslak), `language` (gösterilen dil), `picked` (bir parçanın anahtarı), `drawer`, `phone`, `looking` (göz açık), `picking` (testçi seçimi açık), `real` (sunucunun HTML'i), `note`, `pending` ve `leaving` (emin olununca nereye gidileceği). `dirty`, gönderilecek olanı kaydedilenle karşılaştırır.
 
 Effect'ler:
 
@@ -131,7 +132,7 @@ Fonksiyonlar:
 - `add(type)`, `set(key, update, group)`, `remove(key)`, `copy(key)`: `draft.ts` fonksiyonları, seçili parçayla. Kod taşıyan e-postanın sözleri silinmez.
 - `send(route, body)`: `/api/game/mail/<route>`'a POST eder, işin olup olmadığını ve cevabı döndürür.
 - `save(all)`: şablon `template/save`'e, kod taşıyan e-posta kendi türüyle `codes/save`'e gider; `all` doğruysa üç türün hepsiyle. Id'yi ya da null döndürür. Bir şablonun ilk kaydı tarayıcıda yalnızca adresi `history.replaceState` ile değiştirir: gerçek bir geçiş, denemenin ortasında sayfayı baştan başlatırdı. Reddedilen bir ad ayar çekmecesini açar.
-- `test()`: değişen varsa kaydeder, sonra gösterilen dildeki e-postayı örnek değerleriyle sahibin e-postasına gönderir. 700 ms'de bir, en fazla 180 kez, ona ne olduğunu sorar. Ret `stageText` ile söze çevrilir.
+- `test(to)`: değişen varsa kaydeder, sonra gösterilen dildeki e-postayı örnek değerleriyle sahibin e-postasına ya da `to` testçisine gönderir. 700 ms'de bir, en fazla 180 kez, ona ne olduğunu sorar. Onu daha başlamadan durduran şeyin metni `testErrors`'tadır, sonraki bir ret `stageText` ile söze çevrilir.
 - `putPicture(key, file)`: `pictureOf` ile bir PNG yapar, `/api/game/mail/image`'e gönderir ve id'yi parçaya koyar. Resim de QR kodunun logosu da bu yoldan gelir.
 - `addLanguage(code)`: bir dil ekler ve onu gösterir.
 - `leave(event, to)`: düzenleyiciden çıkan her bağlantı, kaydedilmemiş bir şey varsa önce sorar.
@@ -149,11 +150,11 @@ Tuşlar:
 
 Çizdiği:
 
-1. Üst çubuk: geri, ad (ayarları açar), sekmeler halinde diller, beş dilden başlayarak bir `Select`, "Add a language", geri al, yinele, bilgisayar ya da telefon, göz, "Send it to me" ve "Save". Hesap yoksa "Connect an address" bağlantısı oyunun ayarlarına götürür. Metni eksik olan bir dilin yanında nokta durur.
+1. Üst çubuk: geri, ad (ayarları açar), sekmeler halinde diller, beş dilden başlayarak bir `Select`, "Add a language", geri al, yinele, bilgisayar ya da telefon, göz, "Send it to me" ve "Save". Birden fazla testçi varsa düğme "Send a test" der ve `PickTester`'ı açar. Hesap yoksa "Connect an address" bağlantısı oyunun ayarlarına götürür. Metni eksik olan bir dilin yanında nokta durur.
 2. Solda parçaların ve çekmecelerin düğmelerini taşıyan sol çubuk, yanında açık çekmece. Kod taşıyan bir e-postanın parametreleri yoktur.
 3. E-posta: konu, satırlarıyla kart ve şablonun altında, gösterilen dilde sunucunun son satırları. Kod taşıyan e-postanın sözleri düz metin, diğer hepsi birer `MailText`'tir. Seçili parçanın küçük bir çubuğu vardır: sürüklemek için tutamaç, çoğaltma ve silme. Klavye için bileşenlere götüren bir düğme vardır.
 4. Göz açıkken bunların hepsinin yerinde, sunucunun e-postasını taşıyan çerçeve durur.
-5. Bileşenler, taşınan parça, not ve çıkmadan önceki pencere.
+5. Bileşenler, taşınan parça, not, testçi seçimi ve çıkmadan önceki pencere.
 
 ### `mail-text.tsx`: e-postanın içinde yazılan metin
 

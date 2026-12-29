@@ -164,7 +164,7 @@ Tek deneme. Adresleri ve boyutu ayarlar, curl'ü çalıştırır ve sonucu bir `
 ### `letter.hpp` ve `letter.cpp`: bir mailin baytları
 
 #### `struct Letter`
-`from`, `sender_name`, `to`, `subject`, `text`, `html` (yalnız `page.cpp` yazar), `pictures` (`cid:` sonrasındaki ad ve PNG), `token` (harf ve rakamlar, her denemede aynı) ve `headers` (yalnız bu sunucunun).
+`from`, `sender_name`, `to`, `subject`, `text`, `html` (yalnız `page.cpp` yazar), `pictures` (`cid:` sonrasındaki ad ve PNG), `token` (harf ve rakamlar, her denemede aynı) ve `headers` (`List-Unsubscribe`, `List-Unsubscribe-Post` ve `Reply-To`, başkası yok).
 
 #### Sabitler
 `kLine` satır başına 76 base64 işareti, `kMaxSubject` 200, `kMaxText` 300000, `kMaxName` 60.
@@ -173,7 +173,7 @@ Tek deneme. Adresleri ve boyutu ayarlar, curl'ü çalıştırır ve sonucu bir `
 Satırlar halinde base64, böylece metindeki hiçbir şey maili bitiremez. Ve maillerin yazdığı biçimde tarih.
 
 #### `write_letter(letter)`
-Bütün mail. İki adresi, konuyu, metni, adı ve token'ı bir kez daha kontrol eder ve biri biçiminde değilse fırlatır. Message-ID, gönderenin alan adıyla token'dır: mail uygulaması iki denemeyi tek mail olarak gösterir. Başlıklar `Date`, `From`, `To`, `Subject`, `Message-ID`, `Auto-Submitted: auto-generated` ve `headers` içindekilerdir. HTML'i olan bir mailde iki sürüm vardır (`multipart/alternative`), resimli olan onları HTML'in yanında taşır (`multipart/related`).
+Bütün mail. İki adresi, konuyu, metni, adı ve token'ı bir kez daha kontrol eder ve biri biçiminde değilse fırlatır. Message-ID, gönderenin alan adıyla token'dır: mail uygulaması iki denemeyi tek mail olarak gösterir. Başlıklar `Date`, `From`, `To`, `Subject`, `Message-ID`, `Auto-Submitted: auto-generated` ve `headers` içindekilerdir. Adı başka olan ya da içinde satır sonu ya da ASCII dışı bir harf olan bir başlık da fırlatır: bir Ansekai adresinin maili main'e başka bir sunucudan, parçaları halinde gelir. HTML'i olan bir mailde iki sürüm vardır (`multipart/alternative`), resimli olan onları HTML'in yanında taşır (`multipart/related`).
 
 #### `struct CodeWords`, `code_words(type, game, code, tr)`
 Kodlu bir mailin konusu ve sözleri. Türler `reset`, `verify`, yeni adres için `change` ve hesabın ayrıldığı adres için `move`. Oyun kimin olursa olsun sözler bu sunucunundur, İngilizce ya da Türkçe: oyuncular onlara güvenmeyi öğrenir. Beş rolleri vardır:
@@ -188,8 +188,8 @@ Kodlu bir mailin konusu ve sözleri. Türler `reset`, `verify`, yeni adres için
 
 Oyunun adı konudadır, kod değildir: kilitli bir telefon konuyu gösterir. Sekiz harf olmayan bir kod fırlatır. Panel, biri maili tasarlarken aynı sözleri gösterir.
 
-#### `code_letter(type, from, sender_name, to, game, code, tr, design, pictures)`
-Kodlu mail. `code_words`'ün sözlerini `write_code` ile oyunun tasarımına koyar. `names`, HTML'in resimleri nasıl çağırdığını söyler, `cid:qr-0` gibi. Baytları mektuba sonra girer.
+#### `code_letter(type, from, sender_name, to, game, code, tr, design, names, to_stranger)`
+Kodlu mail. `code_words`'ün sözlerini `write_code` ile oyunun tasarımına koyar. `names`, HTML'in resimleri nasıl çağırdığını söyler, `cid:qr-0` gibi. Baytları mektuba sonra girer. `to_stranger` ile oyunun adı konuda durmaz: bir Ansekai adresinden kimsenin kanıtlamadığı bir posta kutusuna giden kod, oyunu hiç duymamış birine ulaşabilir ve o ad geliştiricinin yazdığı bir metindir.
 
 #### `test_letter(from, sender_name, to, game, tr)`
 Sahibe bir hesabın çalıştığını gösteren, yalnız metinden oluşan bir mail.

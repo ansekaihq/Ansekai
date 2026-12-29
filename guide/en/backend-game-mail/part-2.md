@@ -11,9 +11,12 @@
 5. **Sender** (`sender.hpp`, `sender.cpp`): the thread that sends what waits.
 6. **Routes** (`routes.hpp`, `routes.cpp`): the Mail page of a game in the panel, and the tab **Mail** in its settings, where the addresses are connected.
 
+A game can also have an address of ours, like `moonfall@ansekai.games`, whose mails go over Amazon SES. It uses the same templates, the same queue and the same choices. What is different for it stands here where it matters, the rest is in [part 3](part-3.md).
+
 Words you need:
 - **Queue**: the table `game_mails`. A mail is a row, and the row says how far it came.
 - **Main account**: the address the codes of players go out with, and every mail that names no address.
+- **Own account** and **address of ours**: the mail account of a developer (`own` in the database), and a name below our domain (`ready`). An address of ours has no server, no login and no test.
 - **Tested**: a test arrived since the server, the login or the address of the account changed. Players get nothing before.
 - **Rest**: an account that sends nothing for some minutes.
 - **Lane**: the fast, the slow or the test threads.
@@ -32,6 +35,7 @@ sender, each round:
    accounts with mails that wait: tested, not resting, within the plan, not busy,
                                   first those with codes, then whoever waited longest
    take a few mails of one account, write them, give them to a thread
+   addresses of ours with mails that wait: one mail at a time, to the main (part 3)
 ```
 
 ## Files
@@ -39,7 +43,7 @@ sender, each round:
 ### `accounts.hpp` and `accounts.cpp`: the mail accounts of a game
 
 #### `struct Account`, `struct AccountForm`
-What the panel shows of an account, and what the owner typed. `Account` has no field for the password. `AccountForm` has one: empty keeps the password that is there.
+What the panel shows of an account, and what the owner typed. `Account` has no field for the password. `AccountForm` has one: empty keeps the password that is there. `ready` says that it is an address of ours, `reply_to` where its answers go, and `texts_rest_until` until when its mails of code wait.
 
 #### Constants
 `kMostAccounts` 100 for a plan without a limit, `kMaxLogin` 256, `kMaxSenderName` 60, `kMaxPerDay` 10000000, `kPorts` 465, 587 and 2525.
@@ -63,12 +67,12 @@ Is the domain the name of this server or of a member of the network, or below on
 How many accounts the plan has for one game: 1, 5, or 100 when the plan names no limit. A plan nobody knows has none.
 
 #### `accounts(database, game_id)`
-All accounts, the main one first and then the oldest. That is also the order in which a smaller plan keeps them: `over_plan` is true for the ones behind the limit. `sent_today` counts the mails of the last 24 hours that didn't fail, `waiting` the ones in line.
+All accounts, the main one first and then the oldest. That is also the order in which a smaller plan keeps them: `over_plan` is true for the ones behind the limit. An address of ours takes no place of the plan and is never behind it. `sent_today` counts the mails of the last 24 hours that didn't fail, `waiting` the ones in line.
 
 #### `save_account(database, game_id, form)`
-Saves an account. An empty text is done, any other is the word for what is wrong: `invalid_address`, `invalid_sender_name`, `invalid_host`, `invalid_port`, `invalid_login`, `invalid_per_day`, `no_key_file`, `address_of_site`, `account_not_found`, `address_taken`, `game_not_found`, `too_many_accounts`, `password_needed`.
-1. The forms are checked before anything else. Without a key file nothing is saved, the password would lie in the database as it is.
-2. In the line of the game: the address is free, and a new account has a place in the plan. The first one is the main one.
+Saves an own account. An address of ours is saved by `save_ready` ([part 3](part-3.md#readyhpp-and-readycpp-what-the-home-of-a-game-knows)). An empty text is done, any other is the word for what is wrong: `invalid_address`, `invalid_sender_name`, `invalid_host`, `invalid_port`, `invalid_login`, `invalid_per_day`, `no_key_file`, `address_of_site`, `account_not_found`, `address_taken`, `game_not_found`, `too_many_accounts`, `password_needed`.
+1. The forms are checked before anything else. Without a key file nothing is saved, the password would lie in the database as it is. `address_of_site` also stands for an address below the domain of ours.
+2. In the line of the game: the address is free, and a new account has a place in the plan. The first one is the main one. When an address of ours does the work of the main one without being it, it becomes the main one first and keeps the work: a new account has no test yet, so the codes would stop until it has one.
 3. A change of the host, the port or the name asks for the password again. A session somebody else holds could point the account at an own server otherwise.
 4. A change of the server, the login or the address takes `tested_at` away, ends a rest and puts the account into the slow lane. Every save sets `updated_at`: an answer from the time before it neither makes the account tested nor lets it rest.
 
@@ -76,7 +80,7 @@ Saves an account. An empty text is done, any other is the word for what is wrong
 The row goes first, so nobody puts a mail in line for it after that. Mails that wait become `failed` with the stage `account`. One that is on its way becomes `unsure`: it keeps its key, and `finish` writes down later what became of it. When it was the main one, the oldest account that was tested takes its place.
 
 #### `make_main(database, game_id, id)`
-Makes an account the main one, one statement for each step because an index allows only one main account.
+Makes an account the main one, one statement for each step because an index allows only one main account. An address of ours that only sends tests can't be it (`only_tests`), the codes of the players would go nowhere.
 
 #### `forget_logins(database, game_id)`
 Empties the passwords of a deleted game. Callers: `games/routes.cpp`, `network/homes.cpp`.
@@ -128,10 +132,10 @@ Versions nobody reads any more go after an hour. A picture goes when no template
 ### `order.hpp` and `order.cpp`: a mail of server code
 
 #### `struct Order`, `struct Placed`
-What the code wants: `player`, `from` (empty is the main account), `template_name`, `language` (empty is the first one of the template), `params`, `key`. What became of it: `done`, `word`, `detail` and `quiet` (the developer wants no line about it in the logs). Neither says the address of the player.
+What the code wants: `player`, `from` (empty is the main account), `template_name`, `language` (empty is the first one of the template), `params`, `key`. What became of it: `done`, `word`, `detail`, `quiet` (the developer wants no line about it in the logs) and `reason` (a sentence for the logs, when the word alone doesn't say what to do). Neither says the address of the player.
 
 #### Constants
-`kPlayerADay` 10, `kWaitingSolo` 1000 and `kWaiting` 10000 of one customer with all games, `kMaxKey` 100 letters, `kLife` 3 days.
+`kPlayerADay` 10, `kWaitingSolo` 1000 and `kWaiting` 10000 of one customer with all games, `kMaxKey` 100 letters, `kLife` and `kLifeDays` 3 days.
 
 #### `refuse(word, detail)` (private)
 A refusal. What the code typed goes through `clean_line` before it stands in the logs.
@@ -143,18 +147,21 @@ Puts a mail in line, inside of the transaction of the code. So a run that fails,
 |---|---|
 | The key is at most 100 letters and clean | `invalid_key` |
 | The sender is an address, and connected to the game | `unknown_sender` |
-| There is an account, it is tested, has its password and is within the plan | `mail_off` |
+| There is an account, it is tested, has its password and is within the plan. An address of ours isn't stopped and its plan sends more than tests | `mail_off` |
+| The use of the month didn't reach the limit of the developer, only for an address of ours | `over_limit` |
 | The template is there | `unknown_template` |
 | The template has the language or one close to it, or goes out in its first one | `no_language` |
 | Every parameter is there and fits | `missing_param`, `bad_param` |
 | The mail with these values has an end | `mail_too_large` |
 | The player is one of this game | `player_not_found` |
 | The player has an email a mail can go to | `no_email` |
-| The player proved it | `not_verified` |
+| The player proved it. For an address of ours with a code that came from one, or with Google ([part 3](part-3.md#what-this-part-is) says why) | `not_verified` |
 | The player didn't say no to this kind or this address | `opted_out` |
 | No mail with this key went out or waits | `already_sent`, and that is `true` |
 | Fewer than ten mails of code in a day | `too_many` |
-| Fewer than 1000 or 10000 mails of the customer wait | `queue_full` |
+| Fewer than 1000 or 10000 mails of the customer wait. For addresses of ours as many as three days can send, 10000 at most | `queue_full` |
+
+Without a sender it is the main account, or the own one that helps out while an address of ours can't send (`sending_account`). The mails of own accounts and those of addresses of ours are counted apart.
 
 Then it holds the row of the account until the end of the transaction and writes the row with the version of the template, the language and the values. The row of the player is only read, so two runs that write to one player don't wait for each other.
 
@@ -177,8 +184,8 @@ A link has the key of a row in `mail_links`, locked with the key `mail choices` 
 #### `choice_of(database, key)` (private)
 What a link is about now. The player is the one who has that mailbox in the game today. When nobody has it, the page says so and changes nothing. So who has an old mailbox of a player can't touch the mails of the new one.
 
-#### `page_response`, `page`, `in_turkish`, `unknown`, `row`, `sample` (private)
-The page: a small HTML without a script, with a policy that lets nothing run and nothing load, and `no-store`. It speaks Turkish or English like the browser. The state of a choice is in words too.
+#### `unknown`, `row`, `sample` (private)
+What stands on the page: a link that doesn't work, one choice with its button, and the page of a test. The state of a choice is in words too. The page around it comes from `small_page.cpp` ([part 3](part-3.md#small_pagehpp-and-small_pagecpp-the-pages-behind-links-in-mails)): a small HTML without a script, with a policy that lets nothing run and nothing load, and `no-store`.
 
 #### `show`, `open_page`, `press` (private)
 `show` writes the page with the state of both choices. `open_page` is the GET and changes nothing: mail servers open every link to look for viruses. `press` is the POST. `what` is `template` or `address`, `wish` is `stop` or `allow`. A body with `List-Unsubscribe=One-Click` comes from the button of a mail app and stops the address. An `allow` takes back the no to this template and leaves the no to another one that is still there and had this name once.
@@ -203,24 +210,30 @@ One thread has the database. It takes mails, gives them to threads that only tal
 | Name | Value | Meaning |
 |---|---|---|
 | `kFastThreads`, `kSlowThreads`, `kTestThreads` | 48, 16, 8 | The three lanes |
+| `kReadyThreads`, `kReadyThreadsOfNode` | 6, 2 | Threads for mails of addresses of ours, on the main and on a node. Mails of code and tests get 4 and 1 of them, the others are for codes |
 | `kOfGame`, `kOfOwner` | 2, 6 | Accounts of a game and of a customer that send at once |
 | `kBatch` | 5 | Mails over one connection, a slow account sends one |
 | `kCandidates` | 200 | Accounts looked at in a round |
-| `kLeaseMinutes` | 15 | A mail that was taken is free again after this |
+| `kLeaseMinutes`, `kReadyLeaseMinutes` | 15, 1 | A mail that was taken is free again after this. The main knows every mail it had, so one of an address of ours can come soon |
+| `kTestPatience` | 60 s | A test of an address of ours that would wait longer ends |
+| `kOnceMore` | 20 s | Until a code goes once more that Amazon had and never confirmed |
 | `kMaxTries`, `kMaxTextTries` | 8, 3 | Tries of a mail, and of one whose text was refused for good |
 | `kTextsInRow`, `kTextsRestMinutes` | 3, 30 | Refused texts in a row let what code sends rest |
 | `kMaxRests` | 4 | Rests of 5, 10, 20, 40 and then 60 minutes |
 | `kRefusedLogins` | 5 | Of one customer in an hour |
 | `kSlow` | 5 s | From here on an account is slow, for an hour |
-| `kRound`, `kNothing` | 1 s, 10 s | The pause between rounds, and until an account with nothing to send is asked again |
+| `kRound`, `kNothing`, `kReadyNothing` | 1 s, 10 s, 3 s | The pause between rounds, and until an account with nothing to send is asked again, an own one and one of ours |
 | `kLastMails` | 8 s | For the mails on their way when the server stops |
 | `kCleanEvery`, `kCleanAtOnce`, `kCleanRounds` | 1 min, 1000, 60 | The cleaning |
 | `kPatience` | 5 s, 1 s | Longest statement and longest wait for a row |
-| `kSharePlayers`, `kShareUnproven` | 80, 90 | Percent of the day |
+| `kSharePlayers`, `kShareUnproven` | 80, 90 | Percent of the day of an own account |
 | `kSoloPace`, `kPace` | 10, 60 | Mails of code in a minute, of a Solo customer and of a game of the others |
 
 #### `struct Item`, `struct Job` (private)
 A mail on its way with its `outcome`, and an account with a few of its mails. `saved` in a job is when the account was saved last: an answer counts for the account only as long as that is still so.
+
+#### `struct ReadyJob` (private)
+One mail of an address of ours on its way to the main. It stays in its parts, the main writes the bytes. `handed` is what the main said.
 
 #### `of_account(outcome)`, `reason(error)`, `name_of(outcome)` (private)
 Is it the account that can't send now, whichever mail it is: the stages up to the sender, and a full day. The first line of an error, the lines below it show a row of the database. The word for the column `stage`.
@@ -232,7 +245,7 @@ Runs on a thread of a lane. It makes the pictures of a mail that needs drawing (
 How many mails of code went out in the last minute, in memory. A restart gives a minute away.
 
 #### `struct Sender` (private)
-What the thread knows: the `Watch`, the finished jobs, the accounts that send now with the counts of games, owners and lanes, the mails to give back, the refused logins and the three pools.
+What the thread knows: the `Watch`, the finished jobs, the accounts that send now with the counts of games, owners and lanes, the mails to give back, the refused logins and the pools. For addresses of ours it has the finished mails, how many are on their way, and how many of them are no codes.
 
 #### `login_locked(sender, owner, now)` (private)
 Did this customer have five refused logins in the last hour? More would get the address of this server blocked at the provider, for every other game too.
@@ -253,10 +266,13 @@ Writes down how a job went, in one transaction. It takes the row of the account 
 A mail that isn't sent after all: `template` is gone, `no_address`, `opted_out`, or `late` for a ticket that was used.
 
 #### `template_letter(...)` (private)
-Writes the mail of a template. Everything about the player is read now: the address, whether it is proven, and what the player said no to while the mail waited. The pictures of a job are read once. The HTML gets only their names, what they are made of goes into a `Drawing`. The language is the one of the row, or the first one of the template when it isn't there. The headers `List-Unsubscribe` and `List-Unsubscribe-Post` go in when the link is https.
+Writes the mail of a template. Everything about the player is read now: the address, whether it is proven (for an address of ours by `email_sure_at`), and what the player said no to while the mail waited. The pictures of a job are read once. The HTML gets only their names, what they are made of goes into a `Drawing`. The language is the one of the row, or the first one of the template when it isn't there. The headers `List-Unsubscribe` and `List-Unsubscribe-Post` go in when the link is https.
 
 #### `code_mail(...)`, `kind_of(params)` (private)
-`code_mail` writes a mail with a code in the design of the game. The designs and the pictures of a job are read once. `kind_of` says which of these mails a test shows, `{"codes": "reset"}` in the `params` of its row.
+`code_mail` writes a mail with a code in the design of the game. The designs and the pictures of a job are read once. A code from an address of ours to a mailbox nobody proved goes without the pictures of the design. `kind_of` says which of these mails a test shows, `{"codes": "reset"}` in the `params` of its row.
+
+#### `letter_of(...)` (private)
+Writes the mail of one row, whichever kind it is: a template, a code or a test. `take` and `take_ready` both use it, so a mail looks the same from an own account and from an address of ours.
 
 #### `drop_mail(database, id, stage)` (private)
 Ends a mail that isn't sent, with its stage.
@@ -278,6 +294,19 @@ Accounts with mails that wait. What can't send now is left out by the query, so 
 #### `give_back`, `give_up`, `write_down` (private)
 `give_back` returns mails that were taken when the database went away. `write_down` settles the finished jobs: a job whose rows somebody holds is kept for the next round, and a result the database never takes goes to `give_up`, which sets what may have arrived to `unsure`.
 
+#### `look_for_ready(sender, database)`, `take_ready(...)` (private)
+The same for addresses of ours. A round takes one mail of each address: codes and tests first, then mails of code. Mails of code wait while the address rests for them, when the developer reached the limit of the month, and above 60 a minute of a game. Nobody counts a day here, the main does. While the switch of the admin is off the main takes only codes: one that waits hears `off` and goes over an own account of the game then (`settle_ready`). Mails of code stay in line, they have three days.
+
+#### `base64`, `hand_one(job)` (private)
+Runs on a thread for these mails. It draws the pictures and calls `hand_over` ([part 3](part-3.md#readyhpp-and-readycpp-what-the-home-of-a-game-knows)). On a node it needs no database, on the main `post::send` uses the connection of this thread.
+
+#### `settle_ready(database, job)`, `write_ready(sender, database)` (private)
+Write down what the main said. `later` puts the mail back with its try, and lets the address rest for its texts or for all when the main says so. Any other answer ends the mail, `refused` with the word of the main as its stage. Two things are only for codes, because a player waits for them:
+- After the first `unsure` a code goes once more, 20 seconds later (`kOnceMore`). The same code twice does no harm. The second one ends it.
+- When the addresses are turned off (`off`) or the name is gone (`no_address`), the code moves to an own account of the game that can send, together with the other codes that wait for this address. `player_codes.ours` becomes false with it: from there on the code goes over a server of the developer.
+
+A mail that was sent is counted for the bill (`usage::meter`), once and only after it is written down. Above the limit of the developer it isn't counted, only codes go out then.
+
 #### `clean(database)` (private)
 Tickets after a day, mails nobody wants any more (`late`), done mails after 7 days and with a key after 30, links two years after the last mail, and `clean_templates`.
 
@@ -285,10 +314,10 @@ Tickets after a day, mails nobody wants any more (`late`), done mails after 7 da
 Reads the test server and the address of the site. It says in the log when a test server is set.
 
 #### `add_test(database, game_id, account_id, to, language, template_id, codes)`
-Puts a test in line, to the owner. With a template it shows that one with its samples in the language, or in its first one when it doesn't have it. With `codes`, a kind like `reset`, it shows this mail with the code `ABCD EFGH`, which nobody has. Nothing when one of this account waits. A test lives 2 minutes, one that was taken at least 4 more.
+Puts a test in line, to the owner, or to a tester with an address of ours. With a template it shows that one with its samples in the language, or in its first one when it doesn't have it. With `codes`, a kind like `reset`, it shows this mail with the code `ABCD EFGH`, which nobody has. Nothing when one of this account waits. A test lives 2 minutes, one that was taken at least 4 more.
 
 #### `code_account(database, game_id)`
-The account for codes: the main one, tested, with a password, within the plan, and not resting for longer than 10 minutes. Nothing when there is none, `players/codes.cpp` answers `mail_off` then.
+The account for codes as a `Sending`, from `sending_account`: the main one, tested, with a password, within the plan, and not resting for longer than 10 minutes, one of ours 9. When the main one is an address of ours that can't send, or that rests for more than a minute, an own account that can does it. Nothing when there is none, `players/codes.cpp` answers `mail_off` then.
 
 #### `add_code(database, account_id, game_id, player_id, type, ticket_hash, locale, proven, minutes)`
 Puts the mail with a code in line, in the transaction of its ticket. The code itself isn't in the row. The mail may take half of the life of the ticket.
@@ -297,7 +326,7 @@ Puts the mail with a code in line, in the transaction of its ticket. The code it
 What became of a test, for the page that waits for it.
 
 #### `wake()`, `run(stop)`
-`wake` lets the sender look now. `run` is the thread: results, mails to give back, tests, the others, and a pause of a second. It starts a thread for the clock of the sockets and one for the cleaning. When the server stops, the mails on their way have 8 seconds, then their sockets end. What didn't start waits in its rows.
+`wake` lets the sender look now. `run` is the thread: results, mails to give back, tests, the others, addresses of ours, and a pause of a second. It starts a thread for the clock of the sockets and one for the cleaning. When the server stops, the mails on their way have 8 seconds, then their sockets end. What didn't start waits in its rows.
 
 ### `routes.hpp` and `routes.cpp`: the mail page in the panel
 
@@ -305,16 +334,16 @@ What became of a test, for the page that waits for it.
 Who asks and for which game. Only the signed in owner: with an `Authorization` header it is a deploy key or a program and gets 401. On a node the ticket of the main has to say that it was a person. A game of somebody else is 404.
 
 #### `too_often(rule, what, caller, refusal)` (private)
-A limit of one owner: `kSaves` 60 an hour, `kTests` 10 an hour, `kDesigns` 240 a minute, `kLooks` 120 a minute, `kPictures` 600 a minute, `kDrawings` 60 previews with a QR code a minute, `kTemplates` 120 in 10 minutes. 429 with `retryAfter`.
+A limit of one owner: `kSaves` 60 an hour, `kTests` 10 an hour, `kReadyTests` 100 an hour for an address of ours, `kDesigns` 240 a minute, `kLooks` 120 a minute, `kPictures` 600 a minute, `kDrawings` 60 previews with a QR code a minute, `kTemplates` 120 in 10 minutes. 429 with `retryAfter`.
 
 #### `text_field`, `number_field`, `accounts_json`, `templates_json`, `code_words_json`, `template_answer`, `base64_of` (private)
-Fields that never throw, and the answers. `most` is how many accounts the plan has, `testTo` where a test goes. `templates_json` is what the Mail page shows: `templates` with their languages, their parameters and a `card` for a small picture, `codes` with the design and the words of each mail with a code, `feet` with the lines below a mail in every language that has its own, `fonts` with the names of the fonts, and `reach`, how many players have a proven address. The panel offers fonts, QR codes, and addresses and heights of pictures only when `fonts` is there: while a network gets an update, the home of a game may be older than the panel.
+Fields that never throw, and the answers. `most` is how many own accounts the plan has, `testTo` where a test goes. Each account has its `kind`, and `ready` says that this server knows addresses of ours. When no account is the main one, `main` is true for the one that does its work. `templates_json` is what the Mail page shows: `templates` with their languages, their parameters and a `card` for a small picture, `codes` with the design and the words of each mail with a code, `feet` with the lines below a mail in every language that has its own, `fonts` with the names of the fonts, and `reach`, how many players have a proven address that this game can write to. The panel offers fonts, QR codes, and addresses and heights of pictures only when `fonts` is there: while a network gets an update, the home of a game may be older than the panel.
 
-#### `show`, `change`, `save`, `delete_one`, `main_one` (private)
-The accounts. `change` is the way of all three changes: read the body, know the caller, change, tell the owner, show how it is now.
+#### `show`, `change`, `save`, `save_one_of_ours`, `delete_one`, `main_one` (private)
+The accounts. `save` is for an own one, `save_one_of_ours` for an address of ours with `save_ready`. `change` is the way of all four changes: read the body, know the caller, change, tell the owner, show how it is now.
 
 #### `test`, `test_result` (private)
-A test is put in line and the request answers 201 at once. A request that waited for the mail server of a stranger would hold a thread of this server. The page asks for the state. A test may name a template and a language, or in `codes` a kind of the mails with codes.
+A test is put in line and the request answers 201 at once. A request that waited for the mail server of a stranger would hold a thread of this server. The page asks for the state. A test may name a template and a language, or in `codes` a kind of the mails with codes. For an address of ours it may also name in `to` who gets it. The main sends it only to the developer and to testers. At the limit of the month the answer is 402 with `over_limit`.
 
 #### `show_templates`, `show_template`, `designer_of`, `keep_template`, `drop_template`, `keep_codes` (private)
 The templates and the editor. `keep_codes` saves the design of the mails with codes, for the `kinds` the body names.
@@ -333,6 +362,7 @@ A mail of the site to the owner after a change of the accounts, whatever server 
 |---|---|
 | `GET /api/game/mail` | Accounts, limit of the plan, where a test goes |
 | `POST /api/game/mail/save`, `/delete`, `/main` | Change an account |
+| `POST /api/game/mail/ready` | Take an address of ours, or change its name and where answers go |
 | `POST /api/game/mail/test`, `GET` | Send a test, ask what became of it |
 | `GET /api/game/mail/templates`, `/template` | The list with the mails with codes, one template with its content |
 | `POST /api/game/mail/template/save`, `/template/delete` | Change a template |
@@ -346,7 +376,7 @@ All of them are `Blocking`. A POST below `/api/game/mail` may have 640 KB (`kLar
 
 | Table | One row is |
 |---|---|
-| `game_mail_accounts` | An account |
+| `game_mail_accounts` | An account, an own one or an address of ours |
 | `game_mails` | A mail that waits or what became of one |
 | `mail_templates`, `mail_template_versions`, `mail_template_names` | A template, a version of it, a name it had |
 | `mail_images` | A picture |
@@ -354,7 +384,7 @@ All of them are `Blocking`. A POST below `/api/game/mail` may have 640 KB (`kLar
 | `mail_looks` | The color and the logo 1.21.0 kept for the codes of a game, they count until a kind has its design |
 | `mail_refusals`, `mail_links` | A no of a player, a link below a mail |
 
-They are described in [backend-migrations, part 2](../backend-migrations/part-2.md).
+They are described in [backend-migrations, part 2](../backend-migrations/part-2.md). The tables only for addresses of ours are in [part 3](part-3.md#tables).
 
 ## Things that bite
 

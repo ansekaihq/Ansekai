@@ -18,7 +18,7 @@ ctest
   |-- code_test         -> code, bodies, steps and values that end in time, a full machine
   |-- crashes_test      -> code the server died with
   |-- docs_search_test  -> sections and anchors of the docs, questions, pieces of text
-  |-- game_mail_test    -> addresses, texts, templates and pictures of mails, where a connection may go
+  |-- game_mail_test    -> addresses, texts, templates and pictures of mails, where a connection may go, names and days of addresses of ours
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
@@ -133,7 +133,7 @@ Bir `LoopMachine` ve `inspect` dinlenen bir oyunun kodunu düz bir metinle redde
 
 ### `Ansekai/backend/tests/game_mail_test.cpp`: bir maile ne girebilir ve nereye gidebilir
 
-[game_mail](../backend-game-mail/part-1.md)'in veritabanı gerektirmeyen parçalarını sınar: `forms.hpp`, `guard.hpp`, `letter.hpp` ve `template.hpp`.
+[game_mail](../backend-game-mail/part-1.md)'in veritabanı gerektirmeyen parçalarını sınar: `forms.hpp`, `guard.hpp`, `letter.hpp`, `template.hpp` ve [`ready.hpp`](../backend-game-mail/part-3.md). Bir de [`aws.hpp`](../backend-site/part-2.md#includeansekaisiteawshpp-ve-srcsiteawscpp-aws-çağrılarının-imzası)'nin imzasını.
 
 #### `addresses_are_strict()`, `hosts_are_names()`
 İyi ve kötü adres ve host listeleri. Kötü olanlar: satır sonu, ikinci bir adres, tırnaklar, eski mail sunucularının başka bir host olarak okuduğu işaretler, `127.1` ve `0x7f.1` gibi sayılar, ASCII dışındaki harfler ve çok uzun adlar.
@@ -176,6 +176,18 @@ Kodlu bir mailin tasarımı görünüşünü değiştirir, söylediğini asla. �
 
 #### `pictures_are_only_pictures()`
 Tek noktalık bir PNG: herhangi bir yerinden kesilince ya da herhangi bir baytı değişince resim değildir, sonundan sonraki hiçbir şey saklanmaz.
+
+#### `only_known_headers_go_out()`
+Bir mail dışarıdan `Reply-To`, `List-Unsubscribe` ve `List-Unsubscribe-Post` alır ve her birini tek satır yazar. Başka her ad ve içinde satır sonu olan bir değer fırlatır, `Bcc` ve Amazon'un başlıkları da.
+
+#### `names_are_nobody_else()`
+Daha uzun bir kelimenin içinde bir marka ya da görev taşıyanlar da dahil (`patriot-games`, `badminton`) uygun on iki ad ve başkası sanılabilecek yirmi ad: o yerine 0 ya da l yerine 1 ile, ya da tek kelimede iki görev (`supportteam`). Gönderenin adı için de aynısı: "Moonfall Support" kimin desteği olduğunu söyler, tek başına "Support" söylemez; başka bir alfabenin bizimkine benzeyen harfleri de bizimki sayılır. Ad olmayan dokuz biçim.
+
+#### `a_day_has_its_number()`
+Her plan için `mail_day`; admin'in planınkinden küçük ya da büyük bir sayısıyla, daha küçük bir plana geçince ve durdurulunca. `texts_a_day` bunun dörtte üçüdür.
+
+#### `amazon_knows_the_signature()`
+Saati duran iki çağrı: AWS'in test takımındaki "post-vanilla" örneği ve kuyruğa giden, imzasını başka bir programın yaptığı bir çağrı.
 
 ### `Ansekai/backend/tests/docs_search_test.cpp`: dokümanlarda arama
 

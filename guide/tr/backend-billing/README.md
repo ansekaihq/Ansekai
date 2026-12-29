@@ -9,7 +9,7 @@ Basitçe, billing şu işleri yapar:
 1. **Plan** satar (studio, live ve benzerleri). Satışı **Paddle** üzerinden yapar. Paddle ödeme şirketidir. Kartları tutar, faturaları keser, vergileri öder. Ansekai hiçbir zaman kart numarası görmez. Sadece Paddle'ın HTTP API'sini çağırır ve Paddle'ın **webhook**'larını dinler (webhook: bir şey olunca Paddle'ın bize attığı HTTP çağrısı).
 2. Paddle söylediğinde ya da admin elle plan verdiğinde veya bitirdiğinde (buna **gift** denir) bir hesabı bir plandan diğerine taşır.
 3. **Aşım (overage)** tahsil eder. Aşım, bir oyunun planın içerdiği kredinin üstünde harcadığı paradır. Her hafta, geliştiricinin koyduğu limitlere kadar karttan çekilir.
-4. **Bakiye** tutar (top-up: önceden yatırılan para). Solo hesapların kartı yoktur, aşımı bakiyeden öderler.
+4. **Bakiye** tutar (top-up: önceden yatırılan para). Solo hesapların kartı yoktur, aşımı bakiyeden öderler. Aboneliği olmayan ücretli bir plan da öyle, örneğin adminin verdiği.
 5. Her hesabın **harcama kurallarını** (spend rules) yazar. Yani planın üstünde ne kadar harcayabileceğini. Oyun sunucuları harcamayı doğru yerde durdurabilsin diye.
 6. Admin kontrollerini sunar: ödemeleri açma/kapama, hangi Paddle fiyatlarının satıldığı, deneme süreleri, gelir.
 
@@ -43,7 +43,7 @@ Billing'i kim çağırıyor (grep ile kontrol edildi):
 - Tarayıcı (panel ve açılış sayfası), `/api/billing/*` ve `/api/admin/payments*` rotaları üzerinden.
 - Paddle, `POST /api/billing/paddle` üzerinden.
 
-Billing neyi çağırıyor: Paddle (libcurl), veritabanı (`db::Database`, `db::Transaction`), `auth` (planlar, kripto), `usage` (aylık harcama, durum), `games` ve `loops` (plan değişince limitler), `network::homes::push_user` ve `site` modülü (ayarlar, alarmlar, bildirimler, mail, şartlar).
+Billing neyi çağırıyor: Paddle (libcurl), veritabanı (`db::Database`, `db::Transaction`), `auth` (planlar, kripto), `usage` (aylık harcama, durum), `games` ve `loops` (plan değişince limitler), `game_mail::try_again` (bekleyen mailler), `network::homes::push_user` ve `site` modülü (ayarlar, alarmlar, bildirimler, mail, şartlar).
 
 ## Dosyalar
 

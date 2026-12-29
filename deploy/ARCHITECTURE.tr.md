@@ -18,6 +18,7 @@ Kelimeler: **Ansekai** oyun backend'idir (C++ sunucusu, Next.js sitesi ve panel)
 | Şablonlar | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template`, `errors/502.html`, `guard/guard.nft.template`, `guard/sysctl.conf` | `install.sh` doldurur | Ayar dosyaları |
 | Test | `test/run.sh`, `test/stub/*` | docker olan geliştirici makinesi | Uçtan uca test |
 | İzleyici | `watch/worker.js`, `worker.test.mjs`, `wrangler.toml` | Cloudflare | Sunucu düşünce uyarır |
+| Oyunların mailleri | `ses.sh` | AWS CloudShell, bir kez | Oyun adreslerinin Amazon SES'te istediği her şeyi ve main için başka hiçbir şey yapamayan bir anahtar oluşturur |
 
 Unit'ler (hepsini `install.sh` `/etc/systemd/system` içine kopyalar):
 
@@ -56,6 +57,12 @@ Caddy unit'i bu klasörden değil, Caddy paketinden gelir.
                               GET <url>/api/network/release?want=approved|latest   (başlık X-Ansekai-Network-Key)
                               GET <url>/api/network/release/package?name=...
       -> verify -> drain -> install_release -> install.sh --package -> confirm
+
+ AWS CloudShell, AWS hesabının bir admin'i
+   ses.sh --aws--> SES (domain, configuration set), SNS topic, SQS kuyruğu, anahtarıyla bir IAM kullanıcısı
+          --altı satır, elle--> main /etc/ansekai/ansekai.env
+
+ main'in sunucusu (C++)  --HTTPS, imzalı-->  SES (mailler), SQS (onlara ne olduğu)
 
  sunucu (C++)  <--/var/lib/ansekai/update içindeki dosyalar-->  release.sh
    request.json (root yazar: drain son tarihi)   status.json (sunucu yazar: rooms, at, deadline)
@@ -113,6 +120,19 @@ sunucu başına: 7 dosya scp -> uzak betik: MAIN'in release.sh'i ile verify
 
 Cloudflare cron her dakika -> `watch()` -> her sunucuya `check` (3 deneme, 20 sn arayla) -> KV `state` ile karşılaştır -> Telegram, Discord, e-posta için `send` -> KV'ye sadece değiştiyse yaz.
 
+### 3.6 Oyunlar için adresler (`ses.sh`)
+
+```
+bash ses.sh <domain> [bölge] [--new-key]
+  SES'te domain, gönderen domain'i olarak mail.<domain> -> ikisi de SUCCESS diyene kadar yazdırılan DNS kayıtları
+  configuration set (gönderim açık, Amazon'un suppression listesi kapalı)
+  topic -> kuyruk; set, topic'e BOUNCE, COMPLAINT ve REJECT haberlerini verir
+  bu domain ve bölge için policy'siyle bir kullanıcı -> hiç yoksa ya da --new-key ile bir anahtar
+  -> Amazon'un günde ve saniyede kaç mail aldığı -> main için altı ANSEKAI_SES_ satırı
+```
+
+Her adım önce bakar ve yalnızca eksik olanı yapar, bu yüzden betik istendiği an yeniden çalıştırılabilir. Domain dışında yaptığı her şeyin adı `ansekai-games` ile başlar. Bu set için Amazon'un suppression listesi kapalıdır, çünkü sunucu geri dönen posta kutularının listesini kendisi tutar: öteki liste bir oyuncunun kodunu yutardı ve bundan kimsenin haberi olmazdı. Sunucunun bu adreslerle ne yaptığı [game_mail mimarisindedir](../backend/src/game_mail/ARCHITECTURE.tr.md).
+
 ## 4. Durum ve nerede durduğu
 
 | Durum | Nerede | Sahibi / izin | Kim yazar |
@@ -141,6 +161,7 @@ Cloudflare cron her dakika -> `watch()` -> her sunucuya `check` (3 deneme, 20 sn
 | Güncelleme sayacı | `/var/lib/ansekai/os-updates.json` | 0644 | `os-check.sh` |
 | Üyeler | `/var/lib/ansekai/members` | sunucu yazar | `firewall.sh` okur |
 | Dondurma bayrağı | `/etc/ansekai/hold-release` | root | elle; o varken `ship.sh` ve `install.sh`, hiçbir şey değişmeden hata verir |
+| Oyunlar için adresler | AWS hesabında: SES'teki domain ile `ansekai-games` adlı configuration set, topic, kuyruk ve kullanıcı. Kullanıcının anahtarı main'in `ansekai.env` dosyasındadır | AWS hesabı | `ses.sh`; satırları `ansekai.env` içine elle konur |
 | İzleyici durumu | Cloudflare KV anahtarı `state` | | `worker.js` |
 
 Betiklerin belleğinde durum yoktur; her çalışma durumunu yeniden dosyalardan okur. Tek bellek yapısı `ship.sh` içindeki global `failed` dizisidir.
@@ -178,6 +199,7 @@ Neler kontrol edilir:
 - **Kurulum sayfası** `ANSEKAI_SETUP_TOKEN` ister: makinede bir hesap, sunucuyu kurmaya yetmez. Yeni bir sunucunun kodunun göründüğü `ship.log`, `root` 600'dür, her kurulumun günlüğü de öyle. Journal'a gidende kod yoktur.
 - **Üyeler**: `firewall.sh` sadece IP kabul eder ve her birini tek biçimde yazar, bir adresin iki yazılışı tek adrestir; IPv4 ön eki /16..32, IPv6 /48..128; 256 satırdan fazlası dosyanın yok sayılması demektir; ufw'nin almadığı bir satır atlanır.
 - **Sırlar** komut satırı argümanına girmez (`ps` gösterirdi); ortam değişkeni, stdin ya da bash ile geçer.
+- `ses.sh`'in yaptığı **Amazon anahtarı** tek bir domain'den, tek bir configuration set ile mail gönderir, geliştiricilerin tenant'larını oluşturur, domain'in ve hesabın durumunu okur ve tek bir kuyruktan mesaj alır. Hesapta başka hiçbir şey yapamaz ve yalnızca main'dedir. Topic yalnızca bu configuration set'ten, kuyruk yalnızca bu topic'ten mesaj kabul eder. Betik sırrı bir kez gösterir ve hiçbir dosyaya yazmaz.
 - **Ağ anahtarı** (üye çağrıları için) başlık dosyası olarak process substitution ile gönderilir.
 - **İndirilenler**: nghttp3, ngtcp2, Cassandra sürücüsü ve Node.js'in sha256'sı `install.sh` içinde, derleme konteynerinin Debian'ının digest'i `release.sh` içinde, LLVM ve Caddy apt depolarının anahtarlarının parmak izleri `install.sh` içindedir (`apt_key`). `.github` içinde action'lar commit ile, imajlar digest ile, Godot sha512 ile, Python paketleri `e2e-requirements.txt` içindeki hash'lerle adlandırılır.
 - **Panel ve docs** `ansekai-web` ve `ansekai-docs` olarak çalışır; ayarları, veriyi ve birbirlerini okuyamaz. Frontend sırrı (`ANSEKAI_FRONTEND_SECRET`) sunucuya isteğin Caddy / panelden geldiğini kanıtlar; `docs.env` içinde yoktur.
@@ -223,6 +245,8 @@ Neler kontrol edilir:
 | Yalancı bir üye | İmzaları tutmayan cevabı, hash'i tutmayan paketi sayılmaz ve sıradaki üyeye sorulur. |
 | Caddy'nin almadığı bir Caddyfile | Eskisi kalır, `install.sh` Caddy'nin söylediğiyle hata verir. Docs önceki ayarlarını korur, `docs.env` ancak Caddy'den sonra değişir. |
 | Yedek başarısız | `.part` dosyası silinir, en yeni üç döküm yaşları ne olursa olsun kalır ve admin'ler uyarı alır; iki gece iyi bir yedek gelmezse ya da sonuç okunamazsa da alırlar. |
+| `ses.sh` ortasında durur, ya da biri yaptıklarını AWS'te değiştirir | Yeniden çalıştır: eksik olanı yapar, gerisini eski haline getirir. |
+| Amazon anahtarının sırrı kaybolur ya da başkasının eline geçer | `ses.sh <domain> <bölge> --new-key`, sonra yeni satırlar `ansekai.env` içine, bir yeniden başlatma ve admin tarafının Mail sayfasında **Şimdi kontrol et**: yeni bir anahtar yeni bir kontrol ister. Eski anahtarı konsolda sil, bir kullanıcının en çok iki anahtarı olur. |
 | Uyarı gürültüsü | Worker bir kez haber verir, 30 dk'da bir hatırlatır, düzelince bir kez haber verir. |
 
 Diğer sunuculara geri alma: sequence asla düşmez, bu yüzden `release.sh announce` eski paket için yeni (daha yüksek sequence'lı) bir manifest imzalar.
@@ -248,6 +272,8 @@ Diğer sunuculara geri alma: sequence asla düşmez, bu yüzden `release.sh anno
 
 Kural: her deploy değişikliğinden sonra `test/run.sh` çalıştır. Zamana değil log satırlarına bakar; çünkü `install.sh` sertifika için 3 dakikaya kadar bekleyebilir.
 
+`ses.sh` bu testlerin hiçbirinde yoktur, bir AWS hesabı ister. İşini kanıtlayan, admin tarafının Mail sayfasındaki **Şimdi kontrol et** düğmesidir: iki mail Amazon'a gider ve kuyruktan geri dönmek zorundadır.
+
 ## 10. Nasıl eklenir ya da değiştirilir
 
 1. **Yeni `install.sh` seçeneği**: değişkeni `panel_port` yanına ekle, `case` dalı, doğrulama, `put "$CONF"` bloğu (hatırlansın diye) ve kullan (`set_env`, şablonlar, `ufw`, `check_own_ports`). Şablon için `@FOO@` yer tutucusu ve bir `sed -e` gerekir.
@@ -258,5 +284,6 @@ Kural: her deploy değişikliğinden sonra `test/run.sh` çalıştır. Zamana de
 6. **Yeni port**: ayrıca `check_own_ports`, `ufw` bölümü, `guard.nft.template` yer tutucuları ve `uninstall.sh` dosyalarına dokun.
 7. **Daha yeni Node.js**: sürümün `SHASUMS256.txt.asc` dosyasını nodejs.org'dan al, [nodejs/release-keys](https://github.com/nodejs/release-keys) anahtarlarıyla doğrula (`gpg --verify`), sürümü ve `linux-x64.tar.xz` ile `linux-arm64.tar.xz` toplamlarını `install.sh` içine yaz. CI onları, `release.sh` içindeki `node_of` da sürümü oradan okur; `NODE_VERSION=` satırının başında kalır.
 8. **Daha yeni imajlar**: digest, registry'nin etiket için verdiğidir (`docker buildx imagetools inspect debian:13`). Debian hem `release.sh` hem `.github/workflows/backend.yml` içindedir, diğer ikisi sadece orada.
+9. **Sunucuya AWS'te yeni bir hak**: onu `ses.sh` içindeki `rights.json`'a, yalnızca gerektiği kaynak için ekle ve betiği yeniden çalıştır, bu domain ve bölgenin policy'sinin yerine yenisini koyar. Yeni bir ayar ayrıca betiğin son satırlarına, `ansekai.env.template` dosyasına ve `backend/src/core/config.cpp` içindeki `load_config`'e girer. Var olan bir sunucuya satır elle konur, şablonu yalnızca ilk kurulum okur.
 
 Yapma: sunucunun klasörlerine düz `>` ile yazma; onları ya da veritabanını yukarıdaki kontroller olmadan okuma; sırları argümana koyma; `ship.sh`'i paketin kendi `release.sh`'ini kullanacak şekilde değiştirme; `firewall.sh`'in linkleri izlemesine izin verme; `health`'i "herhangi bir HTTP cevabı"ndan daha katı yapma; bir sürümü `install.sh`'i olmadan yerine koyma; bir kilidi başka bir kullanıcının açabileceği yere koyma; bir kurulumu `confirm`, `go_back` ya da `abandon` olmadan bitirme; `previous`'ı `apply` ve `go_back` dışında yazma; `/opt/ansekai` altındaki bir programı ya da klasörünü yeniden adlandırmak yerine yerinde değiştirme; `apt-get`'i `install.sh` içindeki işlevin dışında çağırma; `set -e`'ye güvenen bir işlevi bir koşulun içinde çalıştırma (`attempt` kullan); önce `trying` yazmadan bir sürüme geçme (`leave`); önceki sürümün hâlâ kullandığı bir şeyi kaldıran bir migration yazma.

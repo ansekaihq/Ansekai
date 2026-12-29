@@ -69,17 +69,17 @@ Bir bakiye hediyesinin sınırları, bir dolardan bin dolara. `give_balance` ba�
 - `Done`: hediye yazıldı ya da kaynağıyla zaten oradaydı.
 - `Invalid`: geçersiz plan ya da geçersiz ay sayısı. Bakiyede geçersiz tutar, kaynağın olmaması ya da kapalı ödemeler.
 - `UnknownUser`: böyle bir hesap yok.
-- `NotAbove`: hesapta bu plan ya da daha iyisi zaten var. Route'lar 409 `not_above` cevabı verir.
+- `NotAbove`: hesapta bu plan ya da daha iyisi zaten var, ya da hesap sınırsız planda. Route'lar 409 `not_above` cevabı verir.
 
 #### `Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by, const std::string &source = "")`
 
 Yönetici, bir hesaba ödeme almadan birkaç aylığına ücretli plan verir. Kendiliğinden biter. Parametreler: kullanıcı kimliği (uuid metni), plan kimliği, ay sayısı (1..120) ve hediyeyi veren yöneticinin kimliği (boş olabilir, o zaman NULL olarak saklanır). `.cpp` içindeki adımlar:
 1. Plan `auth::choosable_plan` değilse, `rank` değeri 0 ya da daha azsa (free plan) veya ay sayısı aralık dışındaysa `Invalid` ile reddedilir.
 2. Bir `Transaction` açılır. Kullanıcı satırı `SELECT ... FOR NO KEY UPDATE` ile kilitlenir. Satır yoksa `UnknownUser` döner.
-3. Planın rank'i hesabın mevcut rank'inin üstünde değilse ve aynı plandan hâlâ süren bir hediye yoksa `NotAbove` döner. Süren aynı plan hediyesine izin verilir, çünkü yalnızca uzar.
+3. Planın rank'i hesabın mevcut rank'inin üstünde değilse ya da hesap sınırsız plandaysa (karşılaştırılacak bir fiyatı yoktur) ve aynı plandan hâlâ süren bir hediye yoksa `NotAbove` döner. Süren aynı plan hediyesine izin verilir, çünkü yalnızca uzar.
 4. `plan_gifts` içine bir satır eklenir. O planın süren hediyesi bittiğinde (ya da şimdi) başlar ve `months` kadar sürer. Yani süren planın hediyesi onun ardından devam eder. Başka bir plan yan yana çalışır ve daha iyisi geçerli olur.
 5. `settle_account`, hesabın hangi plana sahip olması gerektiğini yeniden hesaplar. Değiştiyse değişiklik hatırlanır. Commit yapılır.
-6. Commit'ten sonra: `announce(...)` değişikliği diğerlerine duyurur ve `refresh_limits` çalışır.
+6. Commit'ten sonra: `refresh_limits` yeni kuralları yazar, sonra `announce(...)` değişikliği diğerlerine duyurur. Bu sırayla home'lar planı ve kurallarını birlikte duyar.
 Örnek: free plandaki bir hesaba 3 aylığına "studio" verilir. `plan_gifts(plan=studio, ends_at=now+3 months)` satırı oluşur ve hesabın planı studio olur. Çağıranlar: `site/users.cpp` (yönetici kullanıcıları), `site/plan_requests.cpp` (plan talebini onaylama) ve `jams/gifts.cpp` (game jam hediyeleri).
 
 `source` verilirse (`plan_gifts.source`, benzersiz) hediye kaç kez istenirse istensin bir kez verilir. İkinci çağrı onu bulur, planın üstte olup olmadığına bakmaz, loop'lara ve home'lara bir kez daha haber verir ve `Done` döndürür: sunucu ilkinin hemen ardından durmuş olabilir. Kaynakla verilende `plan_changed` maili gitmez, sahibine çağıran kendi mailiyle haber verir.
@@ -99,7 +99,7 @@ Yönetici, bir hesabın ücretli planını hemen bitirir. Hediyeleri biter, abon
 1. Bilinmeyen kullanıcı `UnknownUser` verir. Free plan ve çalışan abonelik yoksa `NothingToCancel` verir.
 2. Ödemeler açıksa: kullanımdaki ortamın, durumu active, trialing ya da past_due olan abonelikleri için önce planın üstünde borçlu olunan tutar tahsil edilmeye çalışılır (`add_charge`, ardından `send_charge`). Sonra her biri için Paddle `POST /subscriptions/{id}/cancel` çağrılır ve `effective_from: immediately` verilir. Herhangi bir cevap 200 değilse hemen `PaddleFailed` döner. Aksi hâlde cevap saklanır ve satır `canceled` olarak işaretlenir; böylece geç gelen eski bir olay onu yeniden başlatamaz.
 3. Bir transaction içinde: süren her hediye biter (`ends_at = now()`, `ended = true`), `settle_account` çalışır. Planı hiçbir şey tutmuyorsa, hesabın hiç aboneliği ya da hediyesi olmamış ama ücretli bir planı varsa (hediyelerden önceki bir plan), plan elle `solo` yapılır.
-4. Commit'ten sonra: `announce` ve `refresh_limits`. `Done` döner.
+4. Commit'ten sonra: `refresh_limits`, sonra `announce`. `Done` döner.
 Uç durum: birden çok abonelikten ilki iptal edildikten sonra Paddle başarısız olursa, o ilk abonelik iptal kalır. Kod bunu geri almaz. Çağıran: `site/users.cpp`.
 
 #### `void add_routes(http::Router &router)`
@@ -226,7 +226,7 @@ Bu webhook'u gerçekten Paddle mı gönderdi? `Paddle-Signature` başlığı `ts
 ## Isıran şeyler
 
 - `enabled()` hem anahtarlara hem yönetici anahtarına ihtiyaç duyar. Ödemeler kapalıyken bir plan abonelik dışı görünebilir, çünkü o zaman `subscribed()` false döndürür.
-- `give_plan` ve `cancel_plan` veritabanı işini bir transaction içinde yapar, ama `announce` ve `refresh_limits` commit'ten sonra çalışır. `refresh_limits` oyun home'larına haber vermez; çağıran vermelidir.
+- `give_plan` ve `cancel_plan` veritabanı işini bir transaction içinde yapar, ama `refresh_limits` ve `announce` commit'ten sonra, bu sırayla çalışır. `refresh_limits` oyun home'larına haber vermez; bunu hemen ardından `announce` yapar, kurallar o sırada yenidir.
 - `cancel_plan` bazı Paddle aboneliklerini iptal edip sonra sonrakinde başarısız olabilir. Önceki iptaller iptal kalır.
 - `Unknown` tahsilatlar (`charge_outcome`) körü körüne yeniden denenmemelidir: Paddle'da idempotency anahtarları yoktur.
 - Webhook imzası ham body'ye ve doğru bir sunucu saatine ihtiyaç duyar (300 s tolerans).
@@ -239,6 +239,6 @@ Bu webhook'u gerçekten Paddle mı gönderdi? `Paddle-Signature` başlığı `ts
 
 1. **Yeni bir para kuralı eklemek**: saf fonksiyonu `money.hpp` ve `money.cpp` içine koyun, `backend/tests/billing_test.cpp` içine bir test ekleyin, sonra `billing.cpp` içinden kullanın. Başlığın vaat ettiği gibi veritabanından ve ağdan bağımsız tutun.
 2. **Yeni bir faturalama route'u eklemek**: handler'ı `billing.cpp` içindeki anonim namespace'e yazın, sonra `billing::add_routes` içine `RouteMode::Blocking` ile bir satır ekleyin. Paddle'ı çağırıyorsa `paddle::call` kullanın ve hata olunca `paddle::problem(answer)` gösterin.
-3. **Planlar üzerinde yeni bir yönetici işlemi eklemek** (verme ya da iptal gibi): `billing.hpp` içinde bir enum sonucu ve fonksiyon bildirin, `billing.cpp` içinde bir transaction, `settle_account`, `announce` ve `refresh_limits` ile yazın ve `site/users.cpp` içinden çağırın (her sonucu orada bir HTTP durumuna eşleyin).
+3. **Planlar üzerinde yeni bir yönetici işlemi eklemek** (verme ya da iptal gibi): `billing.hpp` içinde bir enum sonucu ve fonksiyon bildirin, `billing.cpp` içinde bir transaction, `settle_account`, `refresh_limits` ve `announce` ile yazın ve `site/users.cpp` içinden çağırın (her sonucu orada bir HTTP durumuna eşleyin).
 4. **Hediye limitini değiştirmek**: `billing.hpp` içindeki `kMaxGiftMonths` değerini düzenleyin. Yönetici route'ları aynı sabiti kullanır, bu yüzden başka bir şeyi değiştirmeye gerek yoktur.
 5. **Başka bir Paddle endpoint'i çağırmak**: `paddle.hpp` içinde değişiklik gerekmez. `paddle::call(method, path, body)` çağırın ve `answer.status` değerini kontrol edin.

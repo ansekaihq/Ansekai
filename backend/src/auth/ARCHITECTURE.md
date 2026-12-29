@@ -26,7 +26,7 @@ The module answers "who is asking, and what may they do?". Headers are in `backe
                   v
              crypto.cpp  (random_token, sha256_hex, encrypt_text, decrypt_text, Argon2id, hash slots, Ed25519, X25519, HMAC)
 
- plans.cpp: a stand-alone table; read by billing, games, cache, loops, homes and routes.cpp (user_json)
+ plans.cpp: a stand-alone table; read by billing, games, cache, loops, homes, game_mail and routes.cpp (user_json)
 ```
 
 | Part | Job | Depends on |

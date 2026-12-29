@@ -2,7 +2,7 @@
 
 Dosyalar: `backend/include/ansekai/mail/mail.hpp`, `backend/src/mail/mail.cpp`, tablo `mail_outbox` (`backend/migrations/047_mail_outbox.sql`, `166_codes_and_mail_order.sql`). Fonksiyon ayrıntıları: [guide part-1](../../../guide/tr/backend-mail/part-1.md). Dizin: [README](../../../guide/tr/backend-mail/README.md). İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Kelimeler: Ansekai oyun backend platformudur; "main" merkezi sunucusudur (ana veritabanı ve panel); "template" bir mail türüdür. Oyunların oyuncularına mailleri, kendi kuyruğu, kendi thread'leri ve geliştiricilerin mail hesapları olan başka bir modüldür: [game_mail](../game_mail/ARCHITECTURE.tr.md). O modül bunu yalnız bir sahibe oyununun bir mail hesabının değiştiğini söylemek için çağırır (`mail_account` ile `security_changed`).
+Kelimeler: Ansekai oyun backend platformudur; "main" merkezi sunucusudur (ana veritabanı ve panel); "template" bir mail türüdür. Oyunların oyuncularına mailleri, kendi kuyruğu, kendi thread'leri ve geliştiricilerin mail hesapları olan başka bir modüldür: [game_mail](../game_mail/ARCHITECTURE.tr.md). O modül bunu yalnız sitenin kendi mailleri için çağırır: bir oyunun mail hesabı değişti (`mail_account` ile `security_changed`), birine deneme maili almak isteyip istemediği soruluyor (`tester_invited`), günde daha çok mail isteği (`mail_limit_requested`, `mail_limit_decided`) ve bizim adresimizden giden mailler durdu (`ready_mail_stopped`).
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 
@@ -79,7 +79,8 @@ run, dakikada bir:
 
 - Güvendikleri: `to` adresi için çağıran (sadece `@` var mı bakar; (unclear: `send` satır sonlarını silmez)), `notice` ve `alert` metinleri için çağıran (çevrilmez), `client_address` için `request.peer` (sunucu koyar; burada yönlendirme header'ları okunmaz).
 - Kontrol ettikleri: `header_text`, `\r` ve `\n` yerine boşluk koyar, konu header ekleyemez; `escape` bütün dinamik metni HTML'e karşı korur; `greeting_name` adı en çok 32 bayt, herhangi bir alfabenin harfleri, rakam, boşluk, `-`, `'`, `_` ile sınırlar; işaretler, resimler ve metnin yönünü çeviren karakterler geçmez; STARTTLS modunda TLS zorunludur (`CURLUSESSL_ALL`, sessiz düşüş yok); `values` istisnasız ayrıştırılır.
-- Plan başvurusu maili hesabı söyler, sahibinin yazdıklarını değil.
+- Plan başvurusu maili hesabı söyler, sahibinin yazdıklarını değil. Günde daha çok mail isteğininki de öyle.
+- `tester_invited`, burada hesabı olmayabilecek ve hiçbir şey istememiş birine gider. İçinde geliştiricinin tek bir kelimesi yoktur, oyunun adı bile, ve geliştiricinin e-postasının yalnızca bir kısmı görünür (`account`). Alt satırı neden geldiğini söyler (`Content::why`).
 - SMTP parolası `core::Config` içindedir ve sadece `smtp_username` boş değilse kullanılır.
 
 ## 7. Performans sınırları

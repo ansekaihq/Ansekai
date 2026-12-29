@@ -16,7 +16,7 @@ Detailed per-function reading: [part 1](../../../guide/en/backend-billing/part-1
         |                        +--> auth (hmac_sha256_hex, same_text), site::settings (environment)
         +--> db (Database, Transaction, thread_connection)
         +--> auth (plans, request_user), usage (month_spend, standing_of)
-        +--> games::enforce_game_limit, loops::apply_plan, network::homes::push_user
+        +--> games::enforce_game_limit, loops::apply_plan, game_mail::try_again, network::homes::push_user
         +--> site (settings, load, alerts, notify, mail, accepted_terms)
 ```
 
@@ -83,7 +83,7 @@ On the last day before a cancel the last charge is made, and from then on nothin
      a server that told nothing since the start: "waiting" in the rules, its part is left out of the limits
 ```
 
-Use only has a price while payments run. What an account used while they were off is on top of its credit (`free` in the rules) and in no debt, whether it pays from its balance or with a card. A month of Solo is only ever paid from the balance. The other way around, what has a price and is in no row the servers read anymore (a server that joined again, or left before it signed anything) comes off `free`, by what it adds to the price of what they do read (`Rest::with_gone` and `Rest::seen`), so the limits hold where the bill says.
+Use only has a price while payments run. What an account used while they were off is on top of its credit (`free` in the rules) and in no debt, whether it pays from its balance or with a card. The other way around, what has a price and is in no row the servers read anymore (a server that joined again, or left before it signed anything) comes off `free`, by what it adds to the price of what they do read (`Rest::with_gone` and `Rest::seen`), so the limits hold where the bill says.
 
 All three open months are measured in every round. The first look of this build at a row of 1.19.0 takes back what that one counted twice, where the numbers show it for sure (`mend`): a server that is on 1.18.0 now, whose signed row stands still (`Told::frozen`) and was added to the unsigned one, or one that joined again once and has more counted than was seen of it. That look waits until gossip told the build of the server and its rows are as new as what was seen (`may_look`). A server that only tells less than before may be back from a backup and is left alone: what was seen stays, and nothing counts until it is past it. Each time is one line in the log. A charge that was made isn't paid back by that.
 
@@ -106,9 +106,23 @@ Accounts whose use and rows went apart have their rules written again after the 
  refresh_limits (public) does the same but WITHOUT pushing: the caller tells the homes
 ```
 
+Who pays the use above the plan depends on whether there is a card:
+
+| Account | Who pays | What the rules allow above the credit |
+|---|---|---|
+| Solo | The balance, every 10 minutes (`charge_solo`) | What the balance has, down to the stops the developer set |
+| A paid plan without a subscription: one the admin gave, also after a subscription that ended in this month | The balance, in the same way | The same, without the stop for more regions. A paid plan has its regions |
+| A subscription | The balance first, then the card every week | The limits of the account and its games, 0 while the card can't be charged or something is unpaid |
+
+A month belongs to the balance when no subscription ran at its end, and the month that runs when none runs now (`subscribed_in`). Such a month is only ever paid from the balance (`leave_to_balance`). A card that comes with a later plan never pays it. An old charge that stayed unpaid holds back an account with a subscription, and none that pays ahead.
+
+Within a month the best plan counts, also when it ended (`plan_of_month`). Its credit and its runs are in the rules (`credit`, `runs`), because the servers know only the plan of now. The bill counts the same way, so the limits hold where the bill says. What was charged for the month already is on top of what the rules allow (`taken`), also what a card paid before its subscription ended: nothing is asked for twice.
+
 ### Admin gives or ends a plan
 
-`give_plan`: transaction, lock user, insert `plan_gifts`, `settle_account`, commit, then `announce` and `refresh_limits`. With a `source` it is given once, however often it is called, and without the mail about a new plan. `cancel_plan`: charge what is owed, cancel Paddle subscriptions at once, then end gifts and settle in a transaction, then `announce` and `refresh_limits`.
+`give_plan`: transaction, lock user, insert `plan_gifts`, `settle_account`, commit, then `refresh_limits` and `announce`. With a `source` it is given once, however often it is called, and without the mail about a new plan. `cancel_plan`: charge what is owed, cancel Paddle subscriptions at once, then end gifts and settle in a transaction, then `refresh_limits` and `announce`. A gift that runs out ends in the same way (`end_gifts`).
+
+The rules are written before `announce`, so the homes hear the plan and its rules in one push. `announce` also asks again about mails that wait for the day of an address of ours (`game_mail::try_again`), the new plan may have more of them.
 
 ## State and where it lives
 
@@ -184,7 +198,7 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 ## How it is tested
 
 - `backend/tests/billing_test.cpp`: unit tests of `money.cpp`: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, called from `main`. See [tests ARCHITECTURE](../../tests/ARCHITECTURE.md).
-- `backend/tests/e2e/billing.py`: end to end against a fake Paddle (`paddle_api_url`) with signed webhooks: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_overage_escapes`, `test_trials`, `test_prices`.
+- `backend/tests/e2e/billing.py`: end to end against a fake Paddle (`paddle_api_url`) with signed webhooks: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_gifted_balance`, `test_balance_after_subscription`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_overage_escapes`, `test_trials`, `test_payment_orders`, `test_payments_switched`, `test_paddle_hangs`, `test_payments_of_many`, `test_payments_on_servers`, `test_use_of_members`, `test_use_of_two_rows`, `test_use_counted_twice`, `test_prices`.
 - `backend/tests/e2e/website.py` and `alerts.py` also touch the billing routes.
 
 ## How to add or change

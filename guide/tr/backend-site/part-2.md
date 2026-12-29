@@ -2,7 +2,7 @@
 
 ## Bu bölüm nedir
 
-Bu bölüm, Ansekai backend'indeki `site` modülünün ikinci yarısıdır. Ansekai oyun backend'idir (hesaplar, oyunlar, odalar, eklentiler, depolama). `site` modülü, web sitesi ve onun yönetici tarafıyla ilgili her şeydir. Bölüm 1 alerts, notify, legal, docs, numbers, observe dosyalarını ve ortak başlık dosyası `site.hpp`'yi anlattı. Bu bölüm, yönetici route'larının çoğunu ve istek kapısını (gate) barındıran altı `.cpp` dosyasını anlatır:
+Bu bölüm, Ansekai backend'indeki `site` modülünün ikinci yarısıdır. Ansekai oyun backend'idir (hesaplar, oyunlar, odalar, eklentiler, depolama). `site` modülü, web sitesi ve onun yönetici tarafıyla ilgili her şeydir. Bölüm 1 alerts, notify, legal, docs, numbers, observe dosyalarını ve ortak başlık dosyası `site.hpp`'yi anlattı. Bu bölüm, yönetici route'larının çoğunu ve istek kapısını (gate) barındıran altı `.cpp` dosyasını ve AWS çağrılarını imzalayan küçük `aws.cpp` dosyasını anlatır:
 
 - `site.cpp`: site ayarlarının bellekteki kopyası, **gate** (bu sunucunun hangi isteklere cevap vereceğine karar veren fonksiyon), kurulum sihirbazı ve yönetici ayar route'ları.
 - `status.cpp`: herkese açık durum sayfasının sayıları (çalışma süresi, olaylar) ve ağın dakika dakika kontrolü.
@@ -38,9 +38,9 @@ request -> site::gate()
              /api/game with two game names? -> 400 game_mismatch
              flood limit (not game, not network, not local, not /api/site) -> limiter's status + Retry-After
              unreadable protocol on member calls -> 426
-             node: only games, network, panel with ticket, /api/site, /api/mail/choices -> else 404
+             node: only games, network, panel with ticket, /api/site, /api/mail/choices and /tester -> else 404
              game on main for a game homed elsewhere -> redirect answer
-             public site -> go on; local or /api/site -> go on; /api/mail/choices -> go on; else 404
+             public site -> go on; local or /api/site -> go on; /api/mail/choices and /tester -> go on; else 404
         -> router finds the route -> handler
              admin route: admin_of(request) checks header X-Ansekai-Admin
                            (constant-time compare with admin_path) + signed-in user + is_admin
@@ -162,17 +162,9 @@ Mesajlar için güzel bir isim: "npm", "the Godot Asset Library", "the Godot Ass
 
 `checking` mutex'ini kilitler. `store_listings` tablosunun her satırı için (id, kind, url, github, version): her depo için GitHub'a bir kez sorar (yerel bir map'te önbelleğe alınır), Unity olmayan türler için mağazaya sorar. Unity, elle yazılan sürümü korur. `behind`, iki sürüm de biliniyorsa ve mağaza GitHub'dan eskiyse doğrudur. `problem` metni, varsa GitHub sorunudur, yoksa mağaza sorunudur. Sonra tek bir UPDATE `version`, `latest` (yenisi boşsa eski değer korunur), `problem`, `checked_at` ve `behind_since` değerlerini yazar (zaten ayarlı değilse şimdiye ayarlanır; geride değilse temizlenir). İkinci bir sorgu `grace_seconds` süresinden uzun süredir geride olan listeleri bulur ve `alerts::raise("store <id>", ...)` çağırır; diğerleri için `alerts::clear` çağrılır. `run` ve `check_now` tarafından çağrılır. Ağ çağrıları tek tek yapılır, bu yüzden çok sayıda listede uzun sürebilir.
 
-#### `bytes_of(hex)`
-
-Onaltılık bir string'i ham baytlara çevirir (onaltılık rakam çiftleri). HMAC adımlarını zincirlemek için kullanılır.
-
-#### `hmac(key, text)`
-
-Ham bayt olarak HMAC-SHA256 döndürür (`auth::hmac_sha256_hex` çağırır, sonra `bytes_of`).
-
 #### `ask_costs(request)`
 
-AWS Cost Explorer'a tek bir çağrı; elle AWS Signature Version 4 ile imzalanır: canonical request'i (POST `/`, header'lar content-type, host, x-amz-date, x-amz-target, gövde hash'i), imzalanacak string'i, `AWS4+secret -> day -> us-east-1 -> ce -> aws4_request` anahtar zincirini oluşturur ve `fetch` ile POST olarak gönderir. Bölge ve servis sabittir (`us-east-1`, `ce`). Bir `Fetched` döndürür.
+AWS Cost Explorer'a tek bir çağrı: `kCostsTarget` hedefiyle `kCostsHost` adresine bir `POST /`. [`aws::signed_headers`](#includeansekaisiteawshpp-ve-srcsiteawscpp-aws-çağrılarının-imzası) imzalar, `fetch` gönderir. Bölge ve servis sabittir (`us-east-1`, `ce`). Bir `Fetched` döndürür.
 
 #### `check_costs(database)`
 
@@ -225,6 +217,18 @@ Kendi `jthread`'inde çalışan arka plan döngüsü. `min(30 s, every)` tick'li
 #### `operations::add_routes(router)`
 
 Altı route kaydeder: `GET /api/admin/operations`, `POST .../listings`, `.../listings/delete`, `.../servers`, `.../servers/delete`, `.../check`.
+
+### `include/ansekai/site/aws.hpp` ve `src/site/aws.cpp`: AWS çağrılarının imzası
+
+AWS bir çağrıya, gizli bir anahtarla atılmış imzayı taşıyorsa inanır: Signature Version 4. Bu dosya yalnızca header satırlarını hazırlar, çağrıyı yapan onları curl ile gönderir. `operations.cpp` onunla maliyetleri sorar, `game_mail/ses.cpp` mail atar ve kuyruğu okur. Bunun için AWS'nin bir kütüphanesi gerekmez.
+
+#### `struct Key`, `struct Call`
+
+`Key`, `id` ve `secret` taşır. `Call` tek bir çağrıyı anlatır: imzadaki adıyla `service` (`ce`, `ses`), `region`, `host`, `path` (verilmezse `/`; içinde kaçış gerektiren bir şey olmaz), gövdenin türü `type`, tek yolu olan servisler için `target` (diğerlerinde boş) ve `body`.
+
+#### `signed_headers(key, call, now, method = "POST")`
+
+`X-Amz-Date` ve `Authorization` satırlarını, çağrıda varsa `Content-Type` ve `X-Amz-Target` satırlarını döndürür. Adımlar: zaman damgası, canonical request (metot, yol, alfabe sırasıyla header'lar, gövdenin SHA-256'sı), imzalanacak metin ve bu gün, bölge ve servis için anahtar: `AWS4+secret -> day -> region -> service -> aws4_request`, arka arkaya HMAC. İmza `now` çevresindeki birkaç dakika için geçerlidir, bu yüzden her çağrıda yeniden atılır. Anonim yardımcılar `bytes_of` (hex'ten ham bayta) ve `hmac` (ham bayt olarak HMAC-SHA256) adımları zincirler.
 
 ### `src/site/plan_requests.cpp` — hesaplar yöneticiden plan ister
 
@@ -408,7 +412,7 @@ Flood sınırı. `kAuthPaths` içindeki yollar için auth sınırını, aksi hal
 
 #### `site::load(database)`
 
-`site_settings` tablosunun tek satırını (35 sütun) yeni bir `Settings` içine okur, eş (peer) taşımasını ayarlar (`network::peers::set_transport`, bilinmiyorsa varsayılan Http), `auth::set_everyone_unlimited(unlimited && role == "main")` ayarlar (yalnızca main karar verir; node'lar planları main'den öğrenir), ana sayfanın sahneleri için `hero::load` çağırır (onların kendi bellek kopyası vardır) ve `current` değerini mutex altında değiştirir. Tabloda satır yoksa döner ve eski kopyayı korur. Başlangıçta ve neredeyse her ayar değişikliğinden sonra birçok modül (network, billing, setup) tarafından çağrılır.
+`site_settings` tablosunun tek satırını (35 sütun) yeni bir `Settings` içine okur, eş (peer) taşımasını ayarlar (`network::peers::set_transport`, bilinmiyorsa varsayılan Http), `auth::set_everyone_unlimited(unlimited && role == "main")` ayarlar (yalnızca main karar verir; node'lar planları main'den öğrenir), ana sayfanın sahneleri için `hero::load` çağırır (onların kendi bellek kopyası vardır) ve `current` değerini mutex altında değiştirir. `ready_mail` ve `ready_mail_...` sütunları `Settings` içinde değildir: onları `game_mail/post.cpp` kendisi okur ve yazar. Tabloda satır yoksa döner ve eski kopyayı korur. Başlangıçta ve neredeyse her ayar değişikliğinden sonra birçok modül (network, billing, setup) tarafından çağrılır.
 
 Sır kolonları (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`) ve `alerts` burada `secrets::open` ve `secrets::open_alerts` ile açılır, böylece bellekteki `Settings` kopyası düz değerler tutar.
 
@@ -442,11 +446,11 @@ Dosyanın en önemli fonksiyonu; `router.set_gate` ile ayarlanır, ayrıca `stor
 3. `homes::games_differ` isteğin iki oyun adlandırdığını söylüyorsa, `/api/game` ya da `/api/game/...` 400 `game_mismatch` verir.
 4. Bir oyun yolu, ağ yolu (`/api/network/`), yerel ya da `/api/site` değilse: `limited` uygulanır.
 5. Bu yapının okuyamadığı bir protokol sürümü belirten bir üye çağrısı (bir ağ yolu ya da `X-Ansekai-Ticket` taşıyan bir istek) en eski ve en yeni sürümlerle birlikte 426 `protocol_unsupported` alır. Hiçbir sürüm belirtmeyen bir çağrı daha sonra imzasına göre değerlendirilir.
-6. Kurulumu yapılmış bir node'da: yalnızca oyun yolları, ağ yolları, aynı oyun için ticket'lı panelin oyun route'ları, `/api/site` ve `/api/mail/choices` geçer; geri kalan her şey 404.
+6. Kurulumu yapılmış bir node'da: yalnızca oyun yolları, ağ yolları, aynı oyun için ticket'lı panelin oyun route'ları, `/api/site`, `/api/mail/choices` ve `/api/mail/tester` geçer; geri kalan her şey 404.
 7. Oyunu başka yerde barındırılan bir oyun yolu `homes::misdirected` cevabını alır (istemciye nereye gideceğini söyler).
 8. Kurulmuş herkese açık bir site geçer.
 9. Yerel bir istek ya da `/api/site` geçer.
-10. Aksi halde: kurulmamışsa ya da oyun/ağ yolu değilse 404; değilse geçer. `/api/mail/choices` da burada geçer: bir oyunun postasının altındaki bağlantıdır ve postayı alan kişi onu o oyunun home'unda açar, site özel olsa da.
+10. Aksi halde: kurulmamışsa ya da oyun/ağ yolu değilse 404; değilse geçer. `/api/mail/choices` da burada geçer: bir oyunun postasının altındaki bağlantıdır ve postayı alan kişi onu o oyunun home'unda açar, site özel olsa da. Birine deneme maili isteyip istemediğini soran mailin bağlantısı `/api/mail/tester` da öyle geçer.
 404, var olmayan bir route'unkiyle aynıdır, bu yüzden özel bir sunucu hiçbir şey göstermez.
 
 #### `site::add_routes(router, config)`

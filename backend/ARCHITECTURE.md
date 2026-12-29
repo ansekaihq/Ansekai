@@ -28,7 +28,7 @@ block SIGTERM/SIGINT
   -> link::Server + thread, optional webtransport, peers tcp/quic
   -> jobs: usage sharing, homes, rollouts, gossip
   -> loops::resume
-  -> jobs: billing, operations, mail, game mail, alerts, metrics, status, telegram, rooms net, remote data, watch, files, cache
+  -> jobs: billing, operations, jams, mail, game mail, mails over Amazon, alerts, metrics, status, telegram, rooms net, remote data, watch, files, cache
   -> ticker thread, signal thread
   -> server.run()  (blocks)
 ```
@@ -49,13 +49,14 @@ client WebSocket / link message
 
 ```
 SIGTERM -> signal thread
-  game mail request_stop   (no new mails, those on their way have the time of the rooms)
+  game mail request_stop, post::close_door   (no new mails, those on their way have the time of the rooms)
   -> rooms::stop_all(20 s) -> rooms::network::send_beats_now
   -> ticker request_stop + join
   -> write_waiting() (usage, loop logs, room logs), up to 4 tries, 1100 ms apart,
      retry only when DatabaseError::passes()
   -> rooms::remote_data::flush_all (30 s at most) -> rooms::network::send_beats_now
-  -> site::alerts::stopping -> game mail join
+  -> site::alerts::stopping -> game mail join -> post::wait_until_quiet (6 s at most, mails on their way to Amazon)
+  -> usage meter flush once more (the mails of these last seconds cost something too)
   -> LSan leak check if present -> cout.flush -> std::_Exit(0)
 ```
 
@@ -67,7 +68,7 @@ SIGTERM -> signal thread
 
 ## Threads and locks
 
-`main` thread runs `server.run()`. Threads (std::jthread): watchdog, link, webtransport (if created), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail (it starts four senders of its own), game mail (`game_mail::run`: it has 72 threads for mail servers, a clock and a cleaner of its own), alerts, metrics, status, telegram, rooms, remote_data, watch, the files (`storage::run`), the cache (`cache::run`), ticker, signal. They are kept by `background()`. Only the ticker and the game mail are joined, in the stop sequence. Threads taking `std::stop_token` end when asked; the others (link, peers, webtransport, gossip) are not stopped by token and die with `std::_Exit`. Signals are blocked in every thread except the signal thread (it uses `sigwait`). The ticker waits on a local `condition_variable_any` so it wakes at once on a stop request. The ticker is joined before the final write so the two never run together. The module has no other locks of its own. Each thread gets its own database connection through `db::thread_connection()`.
+`main` thread runs `server.run()`. Threads (std::jthread): watchdog, link, webtransport (if created), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, jams, mail (it starts four senders of its own), game mail (`game_mail::run`: it has 72 threads for mail servers, 6 for mails from addresses of ours, of which a node uses 2, a clock and a cleaner of its own), mails over Amazon (`game_mail::post::run`: it looks after them on the main and has a thread that hears what became of them; on a node and without the SES settings it ends at once), alerts, metrics, status, telegram, rooms, remote_data, watch, the files (`storage::run`), the cache (`cache::run`), ticker, signal. They are kept by `background()`. Only the ticker and the game mail are joined, in the stop sequence. Threads taking `std::stop_token` end when asked; the others (link, peers, webtransport, gossip) are not stopped by token and die with `std::_Exit`. Signals are blocked in every thread except the signal thread (it uses `sigwait`). The ticker waits on a local `condition_variable_any` so it wakes at once on a stop request. The ticker is joined before the final write so the two never run together. The module has no other locks of its own. Each thread gets its own database connection through `db::thread_connection()`.
 
 ## Failure and recovery
 - Startup exception before the first port opens: prints `startup failed: ...`, returns `EXIT_FAILURE`. After that: prints `the server ends: ...` and leaves with `std::_Exit(EXIT_FAILURE)`, systemd starts it again at once.
@@ -94,7 +95,7 @@ SIGTERM -> signal thread
 
 ## How it is tested
 
-`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `game_mail_test.cpp`, `mail_pictures_test.cpp`, `crashes_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, picture, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `game_mail_test.cpp`, `mail_pictures_test.cpp`, `docs_search_test.cpp`, `crashes_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, picture, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
 
 ## How to add or change
 

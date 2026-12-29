@@ -26,7 +26,7 @@ Modül "kim istek yapıyor ve ne yapabilir?" sorusuna cevap verir. Başlıklar `
                   v
              crypto.cpp  (random_token, sha256_hex, encrypt_text, decrypt_text, Argon2id, hash slotları, Ed25519, X25519, HMAC)
 
- plans.cpp: bağımsız bir tablo; billing, games, cache, loops, homes ve routes.cpp (user_json) okur
+ plans.cpp: bağımsız bir tablo; billing, games, cache, loops, homes, game_mail ve routes.cpp (user_json) okur
 ```
 
 | Parça | İşi | Neye dayanır |

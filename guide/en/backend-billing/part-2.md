@@ -11,7 +11,7 @@ Some words first.
 - **Environment**: Paddle has two separate worlds, `sandbox` (play money, for tests) and `production` (real money). The admin picks which one runs. Almost every table has an `environment` column so the two never mix.
 - **Plan**: `solo` (free), `studio`, `live` (paid), and `unlimited` (a special plan the admin gives by hand; `ansekai::auth::kUnlimited`). A plan has `dollars` (price per month, used here as a rank to compare plans), `included_cents` (credit of usage included) and `included_runs`.
 - **Overage**: usage above the credit of a plan. A developer may allow overage up to a limit (`overage_limit_cents`) and it is charged to the card on top of the plan.
-- **Balance**: money a developer paid ahead (a "top-up"). Solo has no card, so it pays its overage from the balance. Other plans use the balance first too and then the card.
+- **Balance**: money a developer paid ahead (a "top-up"). Solo has no card, so it pays its overage from the balance. The same goes for a paid plan without a subscription: one the admin gave, or one whose subscription ended within the month. Plans with a subscription use the balance first too and then the card.
 - **Rules** (`spend_rules`): a JSON per account that every game server reads. It tells how much an account may spend above its plan. The main computes it (`rules_for`) and pushes it to the **homes** (a **home** is the server that owns a game and decides its rooms).
 - **Gift**: the admin gives an account a paid plan for some months, no payment.
 - **Tsunagi/Kura/Kumi** are not used in this file.
@@ -20,7 +20,7 @@ What the file does in short:
 
 1. Serves the HTTP routes of the panel (checkout, cancel, top-up, limits, stops, state, spend curve) and of the admin (payments switch, prices, revenue).
 2. Receives Paddle's webhook, checks its signature, stores each event once and moves accounts between plans.
-3. Runs a background thread (`run`) that every few seconds does housekeeping: end gifts, end "paid until" periods, charge weekly overage, pay Solo from the balance, send notices, ask Paddle about subscriptions it lost news of, replay failed webhooks.
+3. Runs a background thread (`run`) that every few seconds does housekeeping: end gifts, end "paid until" periods, charge weekly overage, pay Solo and given plans from the balance, send notices, ask Paddle about subscriptions it lost news of, replay failed webhooks.
 4. Offers nine public functions to the rest of the backend: `configure`, `enabled`, `refresh_limits`, `give_plan`, `give_balance`, `cancel_plan`, `subscribed`, `add_routes` and `run`.
 
 ## How it works from start to finish
@@ -46,7 +46,7 @@ money above the plan
   limits (set_account_limit / set_game_limit) -> refresh_rules -> rules_for -> users.spend_rules -> homes
   every week:  charge_usage -> add_charge -> pay_from_balance -> send_charge -> Paddle /charge
   refused twice: unpaid_of().cents > 0 -> rules_for allows nothing above the plan -> POST /api/billing/retry -> send_charge
-  Solo, every usage pass (10 min by default): charge_solo -> pay_from_balance
+  no card (Solo, a given plan), every usage pass (10 min by default): charge_solo -> pay_from_balance
 
 safety nets (run -> run_once)
   paid_until passed          -> drop paid_plan, settle_account
@@ -198,7 +198,7 @@ The heart of plan logic. It decides which plan the account should have and updat
 Returns nothing when nothing changed. The caller must be inside a Transaction (the lock lives until commit). Callers: `take_answer`, `webhook`, `end_gifts`, `run_once`, `switch_payments`, `give_plan`, `cancel_plan`.
 
 #### `announce(database, changed, by_mail = true)`
-After a plan change was committed: for each `(user, plan)` it runs `games::enforce_game_limit` (lock games above the new plan's game limit, or unlock when the plan grew), `loops::apply_plan` (loops take new limits), `network::homes::push_user` (tell the home servers), and sends the `kPlanChanged` mail. Without `by_mail` nobody is mailed, a gift with a source has a mail of its own. Order matters: games are locked BEFORE the homes hear of the account. Never call it inside the transaction (mail and network).
+After a plan change was committed: for each `(user, plan)` it runs `games::enforce_game_limit` (lock games above the new plan's game limit, or unlock when the plan grew), `loops::apply_plan` (loops take new limits), `game_mail::try_again` (mails from an address of ours that wait may have room in the day of the new plan), `network::homes::push_user` (tell the home servers), and sends the `kPlanChanged` mail. Without `by_mail` nobody is mailed, a gift with a source has a mail of its own. Order matters: games are locked BEFORE the homes hear of the account, and the caller runs `refresh_limits` before it, so the homes get the plan and its rules in one push. Never call it inside the transaction (mail and network).
 
 #### `checkout_proof(user_id, customer)` -> string
 HMAC-SHA256 (`auth::hmac_sha256_hex`) over `checkout:<user id>:<customer id>` with the webhook secret of the running environment. It says: this server gave this Paddle customer to this account. `checkout` answers it, the browser puts it into Paddle's custom data, and `store_subscription` compares it.
@@ -272,10 +272,10 @@ Route `GET /api/billing/offers` for the landing page. No account needed. Answers
 What an account used above its plan and didn't pay: `cents` (all of it), `taken_back` (the part that went back through the bank, a card can't pay that again), `asking` (Paddle didn't answer one of the charges yet, it may be paid already).
 
 #### `unpaid_of(database, user_id)` -> `Unpaid`
-Sums it up in the running environment: `overage_charges` that are `uncollectible`, or `failed` or `unsure` with at least `kPausesAfter` attempts, plus the chargebacks in `billing_adjustments` that were not reversed. A charge that is sent again counts until Paddle says it is paid. While `cents` is above 0, `rules_for` allows nothing above the plan. Used by `overage_json` and `rules_for`.
+Sums it up in the running environment: `overage_charges` that are `uncollectible`, or `failed` or `unsure` with at least `kPausesAfter` attempts, plus the chargebacks in `billing_adjustments` that were not reversed. A charge that is sent again counts until Paddle says it is paid. While `cents` is above 0 and a subscription runs, `rules_for` allows nothing above the plan. An account without one pays from its balance, there it stops nothing. Used by `overage_json` and `rules_for`.
 
 #### `overage_json(database, user_id)` -> json
-What the panel shows about overage: `credit`, `used`, `overage`, `reached` (from `usage::standing_of`), `limit` (the account limit), `gamesLimit` (sum of game limits), `chargeable` (a running subscription that is `active`), `unpaid`, `takenBack` and `asking` (from `unpaid_of`), and `games` (id, name, limit for each live game).
+What the panel shows about overage: `credit`, `used`, `overage`, `reached` (from `usage::standing_of`), `limit` (the account limit), `gamesLimit` (sum of game limits), `chargeable` (a running subscription that is `active`), `byBalance` (no subscription runs, so the balance pays what is above the plan and the limits don't matter), `unpaid`, `takenBack` and `asking` (from `unpaid_of`), and `games` (id, name, limit for each live game).
 
 #### `kMaxLimitCents` = 10,000,000
 Maximum one overage limit (the comment says a hundred thousand dollars).
@@ -305,7 +305,7 @@ Route `POST /api/billing/topup` body `{cents, terms...}`. Starts a top-up. Check
 Route `POST /api/billing/extra-regions` body `{gameId, on}`. For Solo games: opens rooms in every region (regions above the free ones count at a multiplier). Needs payments on, valid body, signed in, the game must be the user's (404 `game_not_found`), the plan must be `solo` (409 `has_plan` otherwise), and turning ON needs the balance above `stop_regions_cents` (409 `balance_low`), else regions would stop right away. Writes `games.extra_regions`, `refresh_rules`, answers `{extraRegions}`.
 
 #### `set_stops(const Request &)` -> Response
-Route `POST /api/billing/stops` body `{regionsCents, gameCents}`. Where Solo stops spending balance: first the extra regions, then the game. Floors: regions >= 100, game >= 50, both <= 100000 (400 `invalid_amount`); regions must be >= game (400 `regions_below_game`). Writes both on `users`, `refresh_rules`, answers `{balance}`. (It does not check that payments are on.)
+Route `POST /api/billing/stops` body `{regionsCents, gameCents}`. Where an account without a card stops spending balance: first the extra regions, which only Solo has, then the game. Floors: regions >= 100, game >= 50, both <= 100000 (400 `invalid_amount`); regions must be >= game (400 `regions_below_game`). Writes both on `users`, `refresh_rules`, answers `{balance}`. (It does not check that payments are on.)
 
 #### `spend(const Request &)` -> Response
 Route `GET /api/billing/spend`. Data for the spend curve chart: hourly `samples` of this month from `spend_samples`, `monthStart`, `days` of the month, `usedCents`, `lastMonthCents`, the `curve` (5 points) and `drawn` (true when the user drew it). `usedCents` is `used_this_month`, what the panel shows and has a price. Uses `last_month_cents`, `curve_of`.
@@ -364,13 +364,17 @@ If anything throws, the transaction rolls back, the error becomes a non-2xx and 
 #### `on_last_day(database, subscription_id)` -> bool
 True when the subscription has a cancel less than a day away (or behind it). `charge_usage` makes the last charge on that day, so `rules_for` allows nothing above the plan from then on.
 
+#### `subscribed_in(database, user_id, month)` -> bool
+Did a subscription of the environment that runs still run at the end of this month? For the month that runs the question is whether one runs now. One that ended counts for the months before its last change (`updated_at`), and not for the one it ended in. Without one there is no card behind the plan of the month: it is Solo, a paid plan the admin gave, or what comes after a subscription that ended.
+
 #### `rules_for(database, user_id)` -> json
 Builds the spend rules.
 - No such user: `{}`.
 - Payments off, use that isn't counted yet (`counting`), unknown plan, or `unlimited`: `{"enforced": false}`.
-- `credit` is the credit of the plan plus `free`, what the account used this month while payments were off. The servers compare the whole month with it, so use from before holds nothing back. `waiting` names servers that did not tell their part yet with the cents that count there; every server leaves the rest of them out.
-- **Solo**: `{enforced, credit, free, waiting, account, hard, games, multiplier, extraRegions}`. `taken` = what this month's balance charges already took (`overage_charges` with `transaction_id LIKE 'balance:%'`, summed from the `months` JSON for the current month). `allowed` = taken + (balance - stop_game), at least 0 extra; `hard` = taken + max(balance, 0). Every live game gets `allowed`. `extraRegions` lists games with extra regions ONLY while balance is above the regions stop. `multiplier` comes from `multiplier_of`.
-- **Paid plans**: if the running subscription is `active`, not `on_last_day`, and `unpaid_of` finds nothing, account and games get their limits; else 0. So nothing above the credit is allowed while no card can be charged (no subscription, trial, or past due), while something used before is unpaid, and after the last charge before a cancel.
+- Which plan counts (`counts`): the best one the account had in this month (`plan_of_month`), like on the bill. So a plan that ended within the month keeps its credit, its runs and rooms elsewhere without the multiplier of Solo until the month ends. What was covered yesterday is not above the plan today.
+- `credit` is the credit of that plan plus `free`, what the account used this month while payments were off. The servers compare the whole month with it, so use from before holds nothing back. `runs` is how many plugin runs of the month cost nothing. The servers know only the plan of now, so they need this number. `waiting` names servers that did not tell their part yet with the cents that count there; every server leaves the rest of them out.
+- **The balance pays**: on Solo, and on a paid plan whenever no subscription runs. That is a plan the admin gave, also right after a subscription ended. An old charge that a card never paid doesn't matter here: the balance is paid ahead, and the use goes no further than what is there. The rules are `{enforced, credit, free, waiting, runs, account, hard, games, multiplier, extraRegions}`. `taken` = what was charged for this month already, summed from the `months` JSON of all `overage_charges`. What a card paid earlier in the month is in it too, else the balance would seem to owe that once more. `allowed` = taken + (balance - stop_game), at least 0 extra; `hard` = taken + max(balance, 0). Every live game gets `allowed`. `extraRegions` lists games with extra regions ONLY on Solo and while balance is above the regions stop, a paid plan has its regions. `multiplier` comes from `multiplier_of`.
+- **A subscription pays**: `{enforced, credit, free, waiting, runs, account, games}`. If the running subscription is `active`, not `on_last_day`, and `unpaid_of` finds nothing, account and games get their limits; else 0. So nothing above the credit is allowed while the card can't be charged (trial or past due), while something used before is unpaid, and after the last charge before a cancel.
 
 #### `refresh_everyone(database)`
 `refresh_rules` for every owner of a live game. Only the billing thread does it: at its start, when `measure_all` says so, and at the first round of a month (the credit starts again and `free` of the month before ends).
@@ -391,7 +395,7 @@ The current month and the two before, as `YYYY-MM`, oldest first.
 The plan a month is charged against: `money::plan_of_month` of the plans in `plan_history`.
 
 #### `used_above(database, user_id)` -> `map<month, cents>`
-What the account used above its plan, per open month, before anything charged is taken off. For each month: finds the plans the account had in it (`plan_history`) and picks one with `money::plan_of_month` (so a month on Live then moved to Solo keeps the credit of Live); skips `unlimited`/unknown; prices what `counted::priced` has for the month with `usage::price_of`; then `money::owed_for_month(used, included, limit, 0)`. The limit is the higher one of the account's overage limit and the floor of that month in `overage_floors`. Solo gets a huge limit (it pays from balance only). Used by `keep_used` and `owed`.
+What the account used above its plan, per open month, before anything charged is taken off. For each month: finds the plans the account had in it (`plan_history`) and picks one with `money::plan_of_month` (so a month on Live then moved to Solo keeps the credit of Live); skips `unlimited`/unknown; prices what `counted::priced` has for the month with `usage::price_of`; then `money::owed_for_month(used, included, limit, 0)`. The limit is the higher one of the account's overage limit and the floor of that month in `overage_floors`. A month that the balance pays gets a huge limit (`by_balance`), its rules keep it within the balance already. These are the months of Solo and those without a subscription at their end (`subscribed_in`). For the month that runs that is the same question as in `rules_for`: what the rules allow is also what is owed. The multiplier for rooms elsewhere follows the plan of now. On a paid plan it is 1 for every open month, on Solo it is the one of the plan of that month. Used by `keep_used` and `owed`.
 
 ### `include/ansekai/billing/counted.hpp` and `src/billing/counted.cpp` — which use has a price
 
@@ -428,10 +432,10 @@ What the account still owes above its plan, per open month: `used_above` minus w
 Pays owed use from the balance first. In a transaction: lock the user, `counted::measure_one`, compute `owed`, `money::pay_oldest_first(months, balance)` (oldest months first). If something was paid: insert an `overage_charges` row `status='charged'`, detail "paid from the balance", set `transaction_id = "balance:<id>"` (so it never matches a Paddle transaction), then spend the oldest top-ups first by inserting `balance_entries` of kind `use` (source `use:<charge>:<topup>`) limited by what each top-up still has (cents - refunded + uses). A rest with no top-up (a gift, or a won chargeback) is one entry with source `use:<charge>`. So paid money goes first and a gift after it. Commit and return what is STILL owed. Callers: `add_charge`, `charge_solo`.
 
 #### `leave_to_balance(database, user_id, months)`
-Takes the months of Solo out of what a card pays. Solo has no card: what its balance did not cover waits for a top-up, and a card that comes with a later plan never pays it.
+Takes the months of Solo, and those without a subscription at their end, out of what a card pays. They have no card: what the balance did not cover waits for a top-up, and a card that comes with a later plan never pays it.
 
 #### `add_charge(database, user_id, reason)` -> `optional<int64_t>`
-Makes the card charge row for what is still owed after the balance, without months of Solo (`leave_to_balance`). The account is locked until the row is written, so two calls at once (two cancels, or a cancel and the weekly run) never double-charge. Under `kMinimumCents` it commits and returns nothing (waits for next week). Else inserts `overage_charges` with `months` JSON and returns its id. It does NOT contact Paddle.
+Makes the card charge row for what is still owed after the balance, without the months that only the balance pays (`leave_to_balance`). The account is locked until the row is written, so two calls at once (two cancels, or a cancel and the weekly run) never double-charge. Under `kMinimumCents` it commits and returns nothing (waits for next week). Else inserts `overage_charges` with `months` JSON and returns its id. It does NOT contact Paddle.
 
 #### `send_charge(database, charge_id)` -> bool
 Sends a charge to Paddle. Rules:
@@ -447,7 +451,7 @@ Sends a charge to Paddle. Rules:
 Returns true if charged.
 
 #### `charge_solo(database)`
-Runs on every usage pass of `run_once` (every `usage_every`, 600 s by default; the word "hour" is only the `reason` text written on the charge row) for Solo accounts with balance entries (or extra-region games): `pay_from_balance(..., "hour")` and `refresh_rules` (a new month restarts the credit, a top-up changes what may be spent).
+Runs on every usage pass of `run_once` (every `usage_every`, 600 s by default; the word "hour" is only the `reason` text written on the charge row) for accounts with balance entries that are on Solo or have no running subscription, and for Solo accounts with extra-region games: `pay_from_balance(..., "hour")` and `refresh_rules` (a new month restarts the credit, a top-up changes what may be spent).
 
 #### `dollars(int64_t cents)` -> string
 `"$12.34"` formatting.
@@ -462,7 +466,7 @@ The five points of the spend curve (start, quarters, end). If the user drew 5 po
 The value of the curve now: how far through the month we are (from the database clock) times 4 picks the segment, then linear interpolation.
 
 #### `check_notices(database)`
-For every account with balance entries or an active/past_due subscription in this environment, tells things the account asked to hear of (`site::notify`): balance low (`kBalanceLow`, not for a gift that nothing was taken from yet: it is small and didn't run low), regions stopped (`kRegionsStopped`, Solo with extra regions at or below the regions stop), game stopped (`kGameStopped`, when `standing.reached`), spending faster than the curve (`kSpendFast`, used >= 100 and above the curve now). Each is `tell`-ed and `clear`-ed so it is told once and again only after it cleared. The mails and the samples count `used_this_month`, without use from while payments were off. It also stores an hourly `spend_samples` row (only if none in the last hour) and deletes samples older than 40 days.
+For every account with balance entries or an active/past_due subscription in this environment, tells things the account asked to hear of (`site::notify`): balance low (`kBalanceLow`, not for a gift that nothing was taken from yet: it is small and didn't run low; the text says what happens next, on Solo that regions and the game stop, with a subscription that the card goes on, on a given plan that use above it stops), regions stopped (`kRegionsStopped`, Solo with extra regions at or below the regions stop), game stopped (`kGameStopped`, when `standing.reached`), spending faster than the curve (`kSpendFast`, used >= 100 and above the curve now). Each is `tell`-ed and `clear`-ed so it is told once and again only after it cleared. The mails and the samples count `used_this_month`, without use from while payments were off. It also stores an hourly `spend_samples` row (only if none in the last hour) and deletes samples older than 40 days.
 
 #### `settle_unsure(database)`
 For charges `unsure` for at least 10 minutes: list the subscription's transactions in Paddle. If one is a `subscription_charge` created after the send time (minus a minute), with the same subtotal, and not used by another charge, the charge becomes `charged` with it, less a refund that is here already. If none: the charge becomes `failed` ("it goes again") with `updated_at` pushed back by one hour per attempt so the retry waits properly. If Paddle can't be asked (not 200) it waits. At the end `refresh_rules` of every account it settled.
@@ -480,7 +484,7 @@ Subscriptions that are still `trialing`, have no cancel and began after another 
 Asks Paddle for failed notifications (`GET /notifications?status=failed&per_page=200`) and replays them (`POST /notifications/{id}/replay`). It only replays real events (`origin == "event"`) of types `subscription.*`, `transaction.completed`, `adjustment.*`; skips events already in `billing_events`; at most `kMaxReplays` = 5 times per notification (counted in `billing_replays`). After 5 it logs and alerts the admin.
 
 #### `end_gifts(database)`
-For accounts with a gift whose `ends_at` passed and not `ended`: one transaction per account marks gifts ended and runs `settle_account`. Then `announce` and `refresh_limits` for those that changed.
+For accounts with a gift whose `ends_at` passed and not `ended`: one transaction per account marks gifts ended and runs `settle_account`. Then `refresh_limits` for those that changed, and `announce`: the rules are written first, so the homes hear both together.
 
 #### `run_once(database, next_usage, next_check)`
 One pass of the billing loop: (1) accounts with `paid_until` passed lose `paid_plan`/`paid_until` and are re-settled, then `announce`; (2) when `next_usage` is due (every `usage_every`): `charge_usage`, `charge_solo`, `check_notices`; (3) when `next_check` is due (every `check_every`): `check_overdue`, `end_second_trials`, `replay_failed`.
@@ -535,13 +539,13 @@ True when the running environment is configured AND the admin switched payments 
 Like `refresh_rules` but without the push to homes: it only writes the rules if changed. The caller tells the homes. Called by `end_gifts`, `give_plan`, `cancel_plan` and `games/routes.cpp`.
 
 #### `ansekai::billing::give_plan(database, user_id, plan, months, given_by)` -> `Gift`
-Admin gift. Returns `Invalid` (plan not choosable/paid or months not 1..`kMaxGiftMonths`), `UnknownUser`, `NotAbove` (the account already has this plan or better, unless a gift of the same plan runs and can be extended), or `Done`. In one transaction it locks the user, inserts a gift that starts when the running gift of that plan ends (or now), and `settle_account`. Then `announce` and `refresh_limits`. With a `source` it is given once and without the `plan_changed` mail, see [part 1](part-1.md). Callers: `site/users.cpp`, `site/plan_requests.cpp`, `jams/gifts.cpp`.
+Admin gift. Returns `Invalid` (plan not choosable/paid or months not 1..`kMaxGiftMonths`), `UnknownUser`, `NotAbove` (the account already has this plan or better or is unlimited, unless a gift of the same plan runs and can be extended), or `Done`. In one transaction it locks the user, inserts a gift that starts when the running gift of that plan ends (or now), and `settle_account`. Then `refresh_limits` and `announce`. With a `source` it is given once and without the `plan_changed` mail, see [part 1](part-1.md). Callers: `site/users.cpp`, `site/plan_requests.cpp`, `jams/gifts.cpp`.
 
 #### `ansekai::billing::give_balance(database, user_id, cents, source)` -> `Gift`
 Balance nobody paid for, once for each source: an entry of kind `gift` without a top-up, then `refresh_rules`. `Invalid` for a bad amount, an empty source or while payments are off. Caller: `jams/gifts.cpp`.
 
 #### `ansekai::billing::cancel_plan(database, user_id)` -> `Cancel`
-Admin ends the paid plan now. `UnknownUser`, `NothingToCancel` (free plan with no running subscription), `PaddleFailed` (a cancel call failed; it returns at once, subscriptions cancelled before that one in the loop stay cancelled), `Done`. With payments on: first charges what is owed (`add_charge` + `send_charge`), then cancels every running subscription at once in Paddle (`effective_from: immediately`), `take_answer`, and forces the local row to `canceled` (an answer we could not keep, or an old event arriving late, must not revive it). Then, in a transaction, ends all gifts and `settle_account`; an account with a plan from before gifts goes to `solo`. Then `announce` and `refresh_limits`. Caller: `site/users.cpp`.
+Admin ends the paid plan now. `UnknownUser`, `NothingToCancel` (free plan with no running subscription), `PaddleFailed` (a cancel call failed; it returns at once, subscriptions cancelled before that one in the loop stay cancelled), `Done`. With payments on: first charges what is owed (`add_charge` + `send_charge`), then cancels every running subscription at once in Paddle (`effective_from: immediately`), `take_answer`, and forces the local row to `canceled` (an answer we could not keep, or an old event arriving late, must not revive it). Then, in a transaction, ends all gifts and `settle_account`; an account with a plan from before gifts goes to `solo`. Then `refresh_limits` and `announce`. Caller: `site/users.cpp`.
 
 #### `ansekai::billing::subscribed(database, user_id)` -> bool
 Payments on AND a running subscription exists. Used by `games/routes.cpp` (a plan that comes from Paddle only changes through Paddle).
@@ -619,18 +623,19 @@ The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunE
 - **Paddle has no idempotency keys.** That is why `Unknown` charges are `unsure` and are resolved by listing transactions (`settle_unsure`) and not resent blindly. `send_charge` marks a charge `unsure` before it asks Paddle; anything new that sends a charge must go through it.
 - **Custom data proves nothing by itself.** The browser writes what Paddle carries. A new subscription is placed by `checkout_proof`, so keep `proof` in every checkout the panel opens. A new webhook secret makes the proofs of checkouts that are open at that moment invalid.
 - **Charge matching by amount.** `take_transaction` matches a Paddle transaction to a charge by subscription and subtotal, oldest first. Two equal charges at once are matched in order.
-- **`balance:` transaction ids** mark charges paid from the balance. Several queries use `transaction_id LIKE 'balance:%'` (`rules_for`, `state`). Do not use that prefix for anything else.
+- **`balance:` transaction ids** mark charges paid from the balance. `state` finds them with `transaction_id LIKE 'balance:%'` for `fromBalance`. Do not use that prefix for anything else.
 - **Paddle is never called with `offers_mutex` held.** Only `keep_offers` reads prices. `set_prices` empties `offers_environment` and `offers_tried` and raises `offers_changed`, so a read from before is not kept.
 - **Prices in two places.** Env file (`env_prices`) and admin-picked (`site_settings.prices`). The admin value wins when its `sell` list is not empty. Replaced prices stay in `old` so existing subscriptions still resolve (`price_by_id`); removing them would make `store_subscription` skip those subscriptions.
 - **Admin routes return 404 to non-admins** on purpose (hide the path).
-- **Rules default to "allow nothing".** Without an `active` subscription, with something unpaid (`unpaid_of`), or on the last day before a cancel, a paid plan's rules give account and game limits 0.
+- **Rules default to "allow nothing".** With a subscription that isn't `active`, with something unpaid (`unpaid_of`), or on the last day before a cancel, a paid plan's rules give account and game limits 0. Without any subscription they allow what the balance has, also when an old charge is unpaid.
 - **A lower limit is no way to owe less.** `overage_floors` keeps what was used before it. Anything new that lowers `overage_limit_cents` of an account must call `keep_used` first.
 - **Only the main runs `run`.** Nodes never charge.
-- **Solo has no card.** All Solo spending above credit comes from balance; `owed` gives it a huge limit because `rules_for` already stops it.
+- **Solo has no card, and neither has a given plan.** All their spending above the credit comes from the balance; `owed` gives them a huge limit because `rules_for` already stops them. Who pays is decided in three places, `rules_for`, `used_above` and `leave_to_balance`. Change them together.
+- **The plan of the month isn't the plan of now.** `rules_for` and `used_above` both take the best plan of the month. The servers can't know it, so the credit and the runs travel in the rules.
 - **Money is cents everywhere; strings from Paddle** go through `amount_of` (non-digit text becomes 0, not an error). `std::stoll` on database values assumes valid numbers.
 - **Mixed content-type checks.** Some handlers check sign-in before content type, some after; error codes differ by order. Keep the order when editing.
-- **`announce` before/after:** `enforce_game_limit` first, then homes hear the plan. Keep that order.
-- (unclear: `set_stops` does not check `billing::enabled()`; it may be on purpose because stops only matter to Solo.)
+- **`announce` before/after:** `refresh_limits` first, in `announce` then `enforce_game_limit`, then homes hear the plan. Keep that order.
+- (unclear: `set_stops` does not check `billing::enabled()`; it may be on purpose because stops only matter to an account without a card.)
 
 ## How to change it
 

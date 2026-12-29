@@ -53,7 +53,7 @@ Two kinds of guide files exist for every module:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | The build recipe. Builds `ansekai_core` and the executable `ansekai`. `cmake/luau-saturate.cmake` and `cmake/luau-time.cmake` patch Luau after download, `cmake/box2d-pairs.cmake` and `cmake/box2d-hits.cmake` Box2D, `cmake/jolt-trees.cmake` Jolt |
 | `src/` and `include/ansekai/` | The source (`.cpp`) and the headers (`.hpp`), one folder per module |
-| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (208 files at the time of writing, the last is `208_docs_mcp_docs.sql`). [guide](../backend-migrations/README.md) |
+| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (210 files at the time of writing, the last is `210_ready_mail_docs.sql`). [guide](../backend-migrations/README.md) |
 | `cql/` | Four CQL files for ScyllaDB: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Unit tests, the end to end tests in Python, and fuzzers. [guide](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Local development files: test certificates, mail logo, and the default folders where Kura keeps files and the disk cache |
@@ -98,7 +98,7 @@ Each row: the module, what it does in one line, then its guide and architecture 
 | `logs` | The lines plugins, loops and rooms print, for the developer to read | [backend-logs](../backend-logs/README.md) | [file](../../../backend/src/logs/ARCHITECTURE.md) |
 | `metrics` | Numbers about the server for the admin charts | [backend-metrics](../backend-metrics/README.md) | [file](../../../backend/src/metrics/ARCHITECTURE.md) |
 | `mail` | Sends the emails of the platform | [backend-mail](../backend-mail/README.md) | [file](../../../backend/src/mail/ARCHITECTURE.md) |
-| `game_mail` | The mails of games to their players, through the mail accounts of the developers | [backend-game-mail](../backend-game-mail/README.md) | [file](../../../backend/src/game_mail/ARCHITECTURE.md) |
+| `game_mail` | The mails of games to their players, through the mail accounts of the developers or from an address of ours over Amazon SES | [backend-game-mail](../backend-game-mail/README.md) | [file](../../../backend/src/game_mail/ARCHITECTURE.md) |
 | `migrations` (folder `backend/migrations`) | The SQL history of the tables | [backend-migrations](../backend-migrations/README.md) | [file](../../../backend/migrations/ARCHITECTURE.md) |
 | `tests` (folder `backend/tests`) | Unit, end to end and fuzz tests | [backend-tests](../backend-tests/README.md) | [file](../../../backend/tests/ARCHITECTURE.md) |
 
@@ -125,6 +125,7 @@ Each row: the module, what it does in one line, then its guide and architecture 
 | `install.sh`, `uninstall.sh` | Set a server up (or take it down), run on the server |
 | `push.sh` | Run on your computer: copies the code over SSH and runs `install.sh` |
 | `release.sh`, `release-keys.sh`, `ship.sh` | Build, sign and ship releases for a network; keys that sign them |
+| `ses.sh` | Makes what the addresses for games need in an AWS account, run in AWS CloudShell |
 | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template` | Templates written onto the server |
 | `systemd/` | Services and timers (backend, panel, docs, firewall, certs, backup, OS check, release check...) |
 | `scripts/` | `backup.sh`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` |

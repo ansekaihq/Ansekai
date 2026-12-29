@@ -13,7 +13,7 @@ Terms: Ansekai = the game backend. Tsunagi = its io_uring network engine. Kura =
     +-- limit.cpp   (enforce_game_limit = apply_game_limit + cut local clients)
 ```
 
-- `routes.cpp` validates input and calls setters. It also calls outside: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `limits::parse_policy`, `mail`.
+- `routes.cpp` validates input and calls setters. It also calls outside: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `game_mail::post::release_name`, `limits::parse_policy`, `mail`.
 - `modules.cpp` forwards token and guest settings to `players::`.
 - `games.cpp` uses `auth::find_plan` and `usage::account_totals`.
 - `limit.cpp` uses `loops::stop_game` and `players::follow_hold`.
@@ -52,7 +52,7 @@ apply_game_limit: lock user, order games (preferred_at DESC NULLS LAST, created_
 enforce_game_limit: if changed -> loops::stop_game for locked, players::follow_hold
 ```
 
-Delete: soft delete (`deleted_at`), stop local or remote, empty the passwords of its mail accounts (`game_mail::forget_logins`), `enforce_game_limit`, 60 days later `purge_game` (called from `network/homes.cpp`).
+Delete: soft delete (`deleted_at`), stop local or remote, empty the passwords of its mail accounts (`game_mail::forget_logins`), give up its address of ours (`game_mail::post::release_name`, always on the main), `enforce_game_limit`, 60 days later `purge_game` (called from `network/homes.cpp`).
 
 ## 3. State and where it lives
 

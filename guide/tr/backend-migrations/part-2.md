@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 205 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
+# backend-migrations — bölüm 2: 128 ile 210 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 205 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 210 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -349,11 +349,20 @@ Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde du
 ### `205_jams_by_code_docs.sql`: sadece kodla girilen jam'ler
 `plans-and-billing` ve `admin-side` sayfalarını değiştirir: artık kimse itch.io ile giriş yapmaz, tek giriş yolu koddur ve linki jam'in sayfasında durabilir.
 
+### `206_ready_mail.sql`: oyun mailleri için bizim adreslerimiz
+`game_mail_accounts` tablosuna `kind` (`own` ya da `ready`) ve cevap adresi ekler. Main'de: `ready_names` (@'den önceki kısım ve oyunu), `ready_mails` (Amazon'a verilen her mail, bir ay, adresi olmadan), `ready_blocked`, `mail_testers` ve `mail_limit_requests`. Hesaplar onaylanan günlük mail sayısını ve durdurulma nedenini, site ayarları anahtarı ve kontrolünü alır. `mail_usage` ve `usage_days.mails` bunları fatura için sayar. `players.email_sure_at`, bir oyuncunun adresini bu adreslerden gelen bir mailin ya da Google'ın ne zaman kanıtladığını, `player_codes.ours` ise bir kodun böyle bir adresten gittiğini söyler. Var olan oyuncular için hiçbir şey doldurulmaz: kodlarının hangi yoldan gittiğini kimse bilemez, bunu Google ile sonraki giriş ya da bir kod daha getirir.
+
 ### `207_jam_gifts.sql`: bir game jam'in katılımcılarına hediyeler
 `jam_gifts` (plan ve ay ya da sent; herkes, oyunu olanlar ya da tek kişi için; hemen ya da sonunda; ne zaman başladı, bitti ya da iptal edildi) ve `jam_gift_people` (bir hediyenin her kişide ne olduğu, ikisi için bir kez) tablolarını oluşturur. Benzersiz `plan_gifts.source` sütununu ekler: bir planın ne için verildiği, böylece hiçbir şey iki kez verilmez. Bir bakiye kaydının türü `gift` olabilir. `jams.let_in` durur, artık hiçbir şey onu okumaz.
 
+### `208_docs_mcp_docs.sql`: MCP üzerinden dokümanlar
+`ai-assistants` sayfasını `replace` ile değiştirir: **Connect**'in üstüne **Ask the docs** bölümü, hesap istemeyen `/mcp/docs` adresi ve onu Claude Code'a, Cursor'a, VS Code'a ve diğerlerine ekleme yolu. Hiçbir tablo değişmez, dokümanlardaki aramanın dizini bellektedir.
+
 ### `209_jam_gifts_docs.sql`: hediyelerin belgeleri
 `admin-side` (admin nasıl hediye verir, kim hemen içeridedir) ve `plans-and-billing` (linkle kayıt olan içeridedir, hediye nedir) sayfalarını `replace` ile değiştirir.
+
+### `210_ready_mail_docs.sql`: Ansekai adreslerinin belgeleri
+Dört sayfayı `replace` ile değiştirir: `mail` (bir oyun adresini nasıl alır, deneme alanlar, bir günün mailleri, adresi iyi tutan şeyler, bir e-postanın hangi kanıtının sayıldığı, kodun duyduğu cevaplar), `plans-and-billing` (planların sayıları, fiyat, limitte ne durur, hediye edilen bir planın bakiyeden devam ettiği), `admin-side` (**Mail** sayfası) ve `configuration` (Amazon SES'in altı ayarı). Tablo değişmez, onlar 206'dadır.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -368,6 +377,11 @@ Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde du
 | `game_mail_accounts.port` | 465, 587, 2525 | Bir mail sunucusunun portları |
 | `game_mail_accounts.per_day` | 1 ile 10000000 arası | Sağlayıcının günde aldığı mailler |
 | `game_mails.state` | waiting, sent, unsure, failed | Bir mailin ne olduğu |
+| `game_mail_accounts.kind` | own, ready | Geliştiricinin mail hesabı ya da bizim bir adresimiz. Bir oyunun en çok bir `ready` adresi olur |
+| `ready_mails.kind` | text, code, test, check | Main'in Amazon'a verdiği şey: kodun attığı mail, bir kod, bir deneme ya da adminin kontrolü |
+| `ready_mails.state` | sending, sent, later, unsure, refused | Ne kadar ilerlediği |
+| `users.mail_stopped` | texts, all ya da NULL | Bizim adreslerimizden giden maillerin hangisi bekletiliyor |
+| `balance_entries.kind` | topup, use, refund, gift | Bakiyenin bir satırı nedir |
 | `player_codes.purpose` | reset, verify, change | Bir kodun ne için olduğu |
 | `mail_code_designs.kind` | reset, verify, change | Bir tasarımın hangi kodlu mail için olduğu |
 | `mail_templates.name` | küçük harf, rakam ve `-`, en çok 40 | Kodun bir şablona verdiği ad |
@@ -382,11 +396,11 @@ Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde du
 - 139'un tetikleyicisi plan geçmişinin yazıldığı tek yerdir; elle insert yapmayın.
 - 134 yalnızca eski varsayılana eşit açıklamalara dokunur.
 - 154 ve 162, docs metninin etiketi içermesine bağlıdır.
-- 198, `mail` sayfasının 196'daki metnine, 199 da 198'deki metnine bağlıdır.
+- 198, `mail` sayfasının 196'daki metnine, 199 da 198'deki metnine bağlıdır. 210, bunların `mail` sayfasında bıraktığı metne ve `admin-side` sayfasında 203'e bağlıdır.
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `206_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `211_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143'teki gibi bir bayt sütunu ve bir yardımcı, 177'deki gibi ifade başına tetikleyiciler, bir backfill ve `leave_storage()` güncellemesi.

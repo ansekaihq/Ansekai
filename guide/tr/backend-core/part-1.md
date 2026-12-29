@@ -131,6 +131,8 @@ ScyllaDB (kullanım ve loglar için çoğaltılmış veritabanı)
 Mail
 - `smtp_host` (boşsa mail gönderilmez), `smtp_port`, `smtp_security` (`starttls`, `tls` ya da `none`), `smtp_username`, `smtp_password`, `mail_from`, `mail_reply_to` (boşsa cevaplar gönderene gider).
 - `mail_test_server`: yalnız testler için. Oyunların maillerinin, bu makinede `.test` altındaki tek bir adla gittiği mail sunucusu. `game_mail::configure` kontrol eder (bkz. [game_mail](../backend-game-mail/part-1.md#guardhpp-ve-guardcpp-bir-bağlantı-nereye-gidebilir)).
+- `ses_region`, `ses_key_id`, `ses_secret`, `ses_domain`, `ses_set`, `ses_queue`: oyunların `isim@ansekai.games` gibi bizim adreslerimizden giden mailleri için Amazon SES. Bölge, yalnızca bu alan adından mail atabilen ve kuyruğu okuyabilen bir anahtar, alan adı, configuration set ve maillere ne olduğunu söyleyen kuyruğun adresi. Bunları sadece main kullanır, node maillerini main'e verir. Ya hepsi ya hiçbiri: biri eksikse bu adresler kapalıdır. `deploy/ses.sh` AWS'deki her şeyi kurar ve satırları yazdırır (bkz. [Addresses for games](../../../deploy/README.md#addresses-for-games)).
+- `ses_url`: yalnız testler için, Amazon'un yerine kendi sunucuları.
 
 Paddle (ödeme sağlayıcısı)
 - `paddle_environment`: `sandbox` ya da `production`; admin tarafında admin birini seçene kadar kullanılan ortam.
@@ -337,6 +339,7 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ANSEKAI_REGION`: boş. `ANSEKAI_INSECURE_NETWORK`: yalnızca `true` ise true.
 - `ANSEKAI_SCYLLA_HOSTS` boş, `ANSEKAI_SCYLLA_PORT` 9042, `ANSEKAI_SCYLLA_KEYSPACE` `ansekai`, `ANSEKAI_SCYLLA_REPLICATION` 1 (sınır yok), `ANSEKAI_SCYLLA_DATACENTER`, `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD`, `ANSEKAI_SCYLLA_CA` boş.
 - `ANSEKAI_SMTP_HOST` boş, `ANSEKAI_SMTP_PORT` 587, `ANSEKAI_SMTP_SECURITY` `starttls`, `ANSEKAI_SMTP_USERNAME`, `ANSEKAI_SMTP_PASSWORD`, `ANSEKAI_MAIL_FROM` (`Ansekai <no-reply@ansekai.app>`), `ANSEKAI_MAIL_REPLY_TO`. `ANSEKAI_MAIL_TEST` boş, yalnız testler ayarlar.
+- `ANSEKAI_SES_REGION`, `ANSEKAI_SES_KEY_ID`, `ANSEKAI_SES_SECRET`, `ANSEKAI_SES_DOMAIN`, `ANSEKAI_SES_SET`, `ANSEKAI_SES_QUEUE`: boş. `ANSEKAI_SES_URL` boş, yalnız testler ayarlar.
 - `ANSEKAI_PADDLE_ENVIRONMENT` `sandbox`, `ANSEKAI_PADDLE_API_URL` boş.
 - Paddle hesapları (aşağıda).
 - `ANSEKAI_BILLING_USAGE_EVERY` 600, `ANSEKAI_BILLING_CHECK_EVERY` 3600, `ANSEKAI_BILLING_WEEK` 604800, `ANSEKAI_SPEND_CHECK_EVERY` 30: hepsi en az 1.

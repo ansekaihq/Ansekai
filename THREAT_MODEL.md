@@ -73,6 +73,7 @@ Contents:
 | Game token secret | per game, database | signs player tokens, storage links, realtime cursors |
 | Player passwords and sessions | database (Argon2id hashes, SHA-256 of tokens) | account takeover |
 | Logins of the mail accounts of games | database `game_mail_accounts.password` on the home of the game, locked with AES-256-GCM together with the server they are for | sending mails as the developer |
+| Key of Amazon SES | env file of the main (`ANSEKAI_SES_*`), an IAM user that may only send from the domain of the games and read one queue (`deploy/ses.sh`) | sending mails from the addresses of games |
 | Paddle API key and webhook secret | env file | payments |
 | Telegram token | `site_settings.alerts` (`site/ARCHITECTURE.md`) | alert channel |
 | Player files and cloud saves | Kura (`config.storage_path`) and PostgreSQL | player privacy |
@@ -239,12 +240,14 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/api/games`, `/api/game`, `/api/game/*` (modules, limits, sdks, tokens, players, plugins, loops, rooms, worlds, data, cache, storage, content, usage, metrics) | game owner | `request_user` + ownership; `refuse_held`; locked game 423; non-owner 404 | `site_limit` 3000/min per IP |
 | `/api/deploy-keys*` | owner (cookie session only) | a key can never manage keys | site limit |
 | `/api/game/mail*` | owner in person | sign-in and ownership, no deploy key and no program; on a node a ticket of a person | per owner: 60 changes and 10 tests an hour, 240 designs, 60 previews with a QR code, 120 looks and 600 pictures a minute, 120 saved templates in 10 minutes |
+| `GET /api/mail/ready`, `POST /api/mail/limit`, `/api/mail/testers*` | signed-in user, about the own account | `request_user`, no program; the game has to be of this account | 10 testers, 10 invitations a day, one a day for an address over all accounts |
 | `/api/deploy/whoami` and 26 `kRoutes` | deploy key | key hash, scope read/write/publish/delete, game id; refused on a node and for banned owners (`auth/deploy_keys.cpp`) | per route scope |
 | `/api/billing*` | owner | sign-in, payments on, terms, ranges, game ownership | per account and hour: 10 top-ups, 20 checkouts, 20 customer pages, 3 tries again of a refused charge |
 | `GET /api/costs` | signed-in user | `request_user`; only games of the account; a month from its own list; a node is asked with a member ticket and only speaks for games that live on it | 60 a minute per account |
 | `GET /api/jam`, `/api/jam/logo`, `/api/jams/shown` | anyone | none; say what a jam gives and whether it takes people, never its code; the page of a jam says how many joined, a number and never who; a logo goes out as a picture alone (`nosniff`, a policy that runs nothing) | 1200 a minute per address, one count for the three |
 | `GET /api/jams`, `POST /api/jams/join`, `POST /api/jams/game` | signed-in user | `request_user`; a held account can't join or move a game; only own games go into the places of own jams, with the row of the account held, and the plan never gets a game more than it has room for; the code is the only way in and compared in constant time, its link may be public, so the seats say how many come in; they are taken with the row held, and an account made with the code takes its seat in the same transaction, also while pre-registration is on | joining and moving a game: 10 a minute each per account |
 | `/api/admin/jams*` | admin | `admin_of` (404 to others); addresses of itch.io are reduced to the name of a jam before anything is fetched; a logo is at most 400 KB and told by its bytes; a gift is a paid plan for at most 24 months or at most $1000 a person, goes only to people who are in the jam and aren't banned, once each, and the same one twice within a minute is refused | looking up: 20 a minute |
+| `/api/admin/mail*` | admin | `admin_of` (404 to others); the switch opens only after a check of the same settings came back; a number for a developer is never above what Amazon takes | site limit |
 | `/api/billing/paddle` | Paddle only | HMAC-SHA256 over `ts:rawbody`, constant-time, 300 s window | none besides the signature |
 | `/api/admin/*`, `/api/setup` | admin / local setup | `admin_of` (hidden path + login + `is_admin` + TOTP) else 404; setup: `is_local`, once, setup code | site limit |
 | `/api/plan-requests` | owner | sign-in | site limit |
@@ -254,12 +257,14 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/metrics` | local panel or scraper | `is_local` or bearer token | none |
 | `/api/health`, `/api/site*`, `/api/docs*` | anyone | none | `/api/site` exempt from the site limit |
 | `GET, POST /api/mail/choices` | holder of the link below a mail, also on a node | key of the link, locked by the server | 30 presses a minute for one link |
+| `GET, POST /api/mail/tester` | holder of the link in an invitation or a test | key of the link, made by the server; opening it changes nothing | 30 presses a minute for one link |
 
 #### Member routes (404 to everyone else)
 
 | Route | Who may call | Auth check |
 |---|---|---|
 | `POST /api/network/join` | a new member, on the main only (a node answers 404) | join code (its hash, unused, under an hour, for this name), name, region, format, member key, not taken, not removed |
+| `POST /api/network/mail/send`, `/api/network/mail/name` | a member, on the main only | member ticket; only for a game that lives on this member. The main reads the owner, the plan, the address and every limit from its own database |
 | `POST /api/network/key`, `/rekey` | a member | HMAC proof with member secret and a signature of the member key; new key signed by the old; `/rekey` needs a ticket |
 | `POST /api/network/update` | main to node | ticket |
 | `GET /api/network/release`, `/release/package` | members | `X-Ansekai-Network-Key`; strict package name regex |
@@ -540,7 +545,7 @@ Backups: `deploy/scripts/backup.sh` makes nightly dumps in `/var/backups/ansekai
 
 ## 12. Mails of games
 
-A developer connects own mail accounts to a game, and codes for players and mails of server code go out through them (`backend/src/game_mail/ARCHITECTURE.md`). Everything is on the home of the game. Not trusted here: the mail server of a developer and its name, what a developer typed, server code, the names and addresses of players, and whoever has a mail or its link.
+A developer connects own mail accounts to a game or takes an address below a domain of the site, and codes for players and mails of server code go out from there (`backend/src/game_mail/ARCHITECTURE.md`). Everything but the talk with Amazon is on the home of the game. Not trusted here: the mail server of a developer and its name, what a developer typed, server code, the names and addresses of players, and whoever has a mail or its link.
 
 ### The login of a mail account
 
@@ -582,10 +587,26 @@ A developer connects own mail accounts to a game, and codes for players and mail
 - Below every such mail stand two links: no more of this kind, no more from this address. A link has a random key of 256 bits, locked with a key of the server (`link_with` in `game_mail/choices.cpp`): a made up one ends before the database is asked, and a copy of the table opens nothing.
 - Opening a link changes nothing, only its button does. The page has no address of the player, runs no script and loads nothing. It speaks of the mailbox the mail went to: an old mailbox changes nothing for the new one.
 
+### Addresses of ours
+
+All games share one domain here, so one of them must not be able to spoil it for the others or to look like somebody else.
+
+- Only the main talks to Amazon (`game_mail/post.cpp`). Another server hands a mail over with the ticket of a member, and only for a game that lives there. Address, owner, plan, limits and testers come from the database of the main, what the other server says about them counts for nothing.
+- A name has 3 to 32 letters, digits and single hyphens. Names of the site, of roles like support and of known brands are closed, also with digits in place of letters (`closed_name` in `game_mail/ready.cpp`). A sender name that says only a role or names the site or a brand is refused. A name that sent once stays with its game, and rests for 90 days when the game is gone.
+- Mails of code go only to players who proved the address with a mail of ours or with Google (`players.email_sure_at`). A proof over the mail account of a developer counts for that developer alone, because the server of that account can read its codes. A code to any other address carries no picture, no sender name and no words of the developer in its subject, and leaves apart from all others.
+- Tests go only to the owner and to people who said yes on a page of the server. The invitation comes from the mail server of the site in its own words, and whoever says never again hears from nobody again.
+- Answers go only to the owner or to a tester. Only three headers can be added to a mail, each in one form.
+- An account has a number for each day. Mails of code get three quarters of it, codes to addresses nobody proved stop at 90 percent, so strangers never use up what players with a proven address need. The same steps hold for everything the site may send in a day.
+- Each mail is written down before it leaves, once for a game and a token. Nobody hears "sent" twice for one, and a mail of code whose answer got lost never goes again.
+- What came back is known by the mail it belongs to, over a queue only Amazon writes to. A mailbox that isn't there rests, and one that called a mail spam gets no more mails of code. A developer whose mails do harm is held back alone. For the brake of everybody each mailbox counts once, tests don't count, and no developer counts for more than what holds back that one alone. A mailbox behind an address with a plus is never closed for what became of that address.
+- The page of the admin opens the switch only after a bounce and a complaint found their way back with the same settings, and looks again every day. Without news from the queue mails of code wait.
+- The database of the main keeps no address of a player for this, only a key made from it with a key of the server.
+
 | STRIDE | Threat | Mitigation |
 |---|---|---|
 | S | A stolen session of an owner sends the codes of players elsewhere | another server needs the password again or a new login, an account sends nothing before a test, the owner gets a mail |
 | S | A mail in the name of the site or of somebody else | sender only from connected accounts, no names of the network, no address in the name of a sender |
+| S | An address of ours that looks like support or a brand | closed names, checks of the sender name, a name can be taken away for good |
 | S | The design of a game makes a mail with a code say something else | the words are of the server, all of them stand there and can be read, no text of the developer |
 | S | A code is guessed | 40 bits, five tries for a ticket, limits per player, address and line |
 | T | A line break or HTML in a value | strict forms twice, base64, `html_text` |
@@ -601,11 +622,13 @@ A developer connects own mail accounts to a game, and codes for players and mail
 | D | One customer fills the queue | 2 accounts of a game and 6 of a customer at once, 1000 or 10000 waiting mails, a pace of each minute, whoever waited longest is next |
 | D | A mailbox is flooded | ten mails with codes a day to an address nobody proved, ten mails of code a day to a player |
 | D | Strangers use up the day of an account | codes to addresses nobody proved stop at 90 percent, mails of code at 80 |
+| D | One developer spoils the shared domain for all | tests only to people who agreed, mails of code only to proven addresses, a day for each account, bounces and complaints hold back whoever causes them |
+| D | Amazon is slow or away | calls end after a fixed time, few at once, a pause for all after several failures, codes have places of their own |
 | E | A name that leads into the network of the hoster | the address of every socket is checked when it opens |
 
 ---
 
-This document was written from the state of the code on 2026-12-22, section 12 on 2026-12-27. Update it when a trust boundary, a route or a limit changes.
+This document was written from the state of the code on 2026-12-22, section 12 on 2026-12-28. Update it when a trust boundary, a route or a limit changes.
 
 ## Reporting
 

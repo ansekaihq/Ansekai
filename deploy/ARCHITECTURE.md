@@ -18,6 +18,7 @@ Words: **Ansekai** is the game backend (C++ server plus Next.js site and panel).
 | Templates | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template`, `errors/502.html`, `guard/guard.nft.template`, `guard/sysctl.conf` | filled in by `install.sh` | Config files |
 | Test | `test/run.sh`, `test/stub/*` | a developer machine with docker | End-to-end test |
 | Watcher | `watch/worker.js`, `worker.test.mjs`, `wrangler.toml` | Cloudflare | Alerts when a server is down |
+| Mails of games | `ses.sh` | AWS CloudShell, once | Makes what the addresses for games need in Amazon SES, and a key for the main that can do nothing else |
 
 Units (all copied by `install.sh` into `/etc/systemd/system`):
 
@@ -56,6 +57,12 @@ The Caddy unit comes from the Caddy package, not from this folder.
                               GET <url>/api/network/release?want=approved|latest   (header X-Ansekai-Network-Key)
                               GET <url>/api/network/release/package?name=...
       -> verify -> drain -> install_release -> install.sh --package -> confirm
+
+ AWS CloudShell, an admin of the AWS account
+   ses.sh --aws--> SES (domain, configuration set), SNS topic, SQS queue, IAM user with a key
+          --six lines, by hand--> main /etc/ansekai/ansekai.env
+
+ server (C++) of the main  --HTTPS, signed-->  SES (the mails), SQS (what became of them)
 
  server (C++)  <--files in /var/lib/ansekai/update-->  release.sh
    request.json (root writes: drain deadline)   status.json (server writes: rooms, at, deadline)
@@ -113,6 +120,19 @@ per server: mktemp -d there -> scp 7 files -> remote script: verify with the MAI
 
 Cloudflare cron every minute -> `watch()` -> `check` each server (3 tries, 20 s apart) -> compare with KV `state` -> `send` to Telegram, Discord, email -> write KV only if changed.
 
+### 3.6 Addresses for games (`ses.sh`)
+
+```
+bash ses.sh <domain> [region] [--new-key]
+  domain in SES, mail.<domain> as its sender domain -> the DNS records, printed until both say SUCCESS
+  configuration set (sending on, the suppression list of Amazon off)
+  topic -> queue; the set tells the topic of BOUNCE, COMPLAINT and REJECT
+  user with a policy for this domain and region -> a key, when it has none or with --new-key
+  -> what Amazon allows in a day and in a second -> the six ANSEKAI_SES_ lines for the main
+```
+
+Every step looks first and makes only what is missing, so the script can run again at any time. The names of all it makes beside the domain begin with `ansekai-games`. The suppression list of Amazon is off for this set because the server keeps its own list of mailboxes that came back: the other one would swallow the code of a player, and nobody would hear of it. What the server does with the addresses is in the [architecture of game_mail](../backend/src/game_mail/ARCHITECTURE.md).
+
 ## 4. State and where it lives
 
 | State | Where | Owner / mode | Written by |
@@ -141,6 +161,7 @@ Cloudflare cron every minute -> `watch()` -> `check` each server (3 tries, 20 s 
 | Update counter | `/var/lib/ansekai/os-updates.json` | 0644 | `os-check.sh` |
 | Members | `/var/lib/ansekai/members` | server writes | read by `firewall.sh` |
 | Hold flag | `/etc/ansekai/hold-release` | root | by hand; `ship.sh` and `install.sh` fail while it is there, before anything changes |
+| Addresses for games | in the AWS account: the domain in SES, and the configuration set, topic, queue and user `ansekai-games`. The key of the user is in `ansekai.env` of the main | the AWS account | `ses.sh`; its lines come into `ansekai.env` by hand |
 | Watcher state | Cloudflare KV key `state` | | `worker.js` |
 
 Nothing lives in the memory of the scripts; every run reads its state from files again. The one in-memory structure is the global `failed` array in `ship.sh`.
@@ -178,6 +199,7 @@ What is checked:
 - **The setup page** asks for `ANSEKAI_SETUP_TOKEN`: an account on the machine isn't enough to set the server up. `ship.log`, where it shows for a new server, is `root` 600, and so are the logs of every install. What goes to the journal doesn't have it.
 - **Members**: `firewall.sh` accepts only IPs and writes each one way, so two spellings of one address are one; IPv4 prefixes /16..32, IPv6 /48..128; more than 256 lines means the file is ignored; a line ufw doesn't take is skipped.
 - **Secrets** never go in command-line arguments (they would show in `ps`); they go through env vars, stdin or bash.
+- **The key for Amazon** that `ses.sh` makes sends mails from one domain through one configuration set, makes the tenants of developers, reads how the domain and the account stand, and takes messages out of one queue. It can do nothing else in the account, and only the main has it. The topic takes messages from this configuration set alone, the queue from this topic alone. The script shows the secret once and writes it into no file.
 - **Network key** for member calls is sent as a header file through process substitution.
 - **Downloads**: nghttp3, ngtcp2, the Cassandra driver and Node.js have their sha256 in `install.sh`, Debian of the build container its digest in `release.sh`, the keys of the apt repositories of LLVM and Caddy their fingerprints (`apt_key`). In `.github` the actions are named by commit, the images by digest, Godot by sha512 and the Python packages by the hashes of `e2e-requirements.txt`.
 - **Panel and docs** run as `ansekai-web` and `ansekai-docs` and cannot read settings, data or each other. The frontend secret (`ANSEKAI_FRONTEND_SECRET`) proves to the server that a request came through Caddy / the panel; `docs.env` doesn't have it.
@@ -223,6 +245,8 @@ What is checked:
 | A lying member | Its answer is left out when the signatures don't hold, its package when the hash doesn't, and the next member is asked. |
 | A Caddyfile that Caddy doesn't take | The old one stays, `install.sh` fails with what Caddy says. The docs keep the settings of before, `docs.env` changes only after Caddy. |
 | Backup fails | The `.part` file is removed, the newest three dumps stay whatever their age, and the admins get an alert; so they do when no good one came for two nights or the result can't be read. |
+| `ses.sh` stops in the middle, or somebody changed in AWS what it made | Run it again: it makes what is missing and sets the rest as it was. |
+| The secret of the key for Amazon is lost, or somebody else has it | `ses.sh <domain> <region> --new-key`, then the new lines into `ansekai.env`, a restart, and **Check now** on the page Mail of the admin side: a new key needs a new check. Delete the old key in the console, a user has two at most. |
 | Alert noise | The Worker tells once, reminds every 30 min, tells once on recovery. |
 
 Rollback to other servers: sequences never go down, so `release.sh announce` signs a new manifest (higher sequence) for the old package.
@@ -248,6 +272,8 @@ Rollback to other servers: sequences never go down, so `release.sh announce` sig
 
 Rule: after any deploy change run `test/run.sh`. It asserts on log lines, not time, because `install.sh` can wait 3 minutes for a certificate.
 
+`ses.sh` isn't in any of these tests, it needs an AWS account. What proves its work is **Check now** on the page Mail of the admin side: two mails go to Amazon and have to find their way back through the queue.
+
 ## 10. How to add or change
 
 1. **New `install.sh` option**: add the variable near `panel_port`, the `case` branch, validation, the `put "$CONF"` block (to remember it), and use it (`set_env`, templates, `ufw`, `check_own_ports`). A template needs an `@FOO@` placeholder and a `sed -e`.
@@ -258,5 +284,6 @@ Rule: after any deploy change run `test/run.sh`. It asserts on log lines, not ti
 6. **New port**: also touch `check_own_ports`, the `ufw` section, `guard.nft.template` placeholders and `uninstall.sh`.
 7. **Newer Node.js**: take `SHASUMS256.txt.asc` of the version from nodejs.org, check it with the keys of [nodejs/release-keys](https://github.com/nodejs/release-keys) (`gpg --verify`), and put the version and the sums of `linux-x64.tar.xz` and `linux-arm64.tar.xz` in `install.sh`. CI reads them from there and `node_of` in `release.sh` the version, so `NODE_VERSION=` stays at the start of its line.
 8. **Newer images**: the digest is the one the registry gives for the tag (`docker buildx imagetools inspect debian:13`). Debian is in `release.sh` and in `.github/workflows/backend.yml`, the other two only there.
+9. **Another right of the server in AWS**: add it to `rights.json` in `ses.sh`, for the one resource it needs, and run the script again, it replaces the policy of this domain and region. A new setting also goes into the last lines of the script, into `ansekai.env.template` and into `load_config` in `backend/src/core/config.cpp`. A server that exists gets the line by hand, the template is only read by the first install.
 
 Do not: write the server's folders with plain `>`; read them or the database without the checks above; put secrets in arguments; make `ship.sh` use the package's own `release.sh`; let `firewall.sh` follow links; make `health` stricter than "any HTTP answer"; put a release in place without its `install.sh`; put a lock where another user can open it; end an install without `confirm`, `go_back` or `abandon`; write `previous` anywhere but in `apply` and `go_back`; replace a program or a folder of one under `/opt/ansekai` in place instead of by a rename; call `apt-get` past the function of `install.sh`; run a function of these scripts in a condition when it relies on `set -e` (use `attempt`); switch to a release without writing `trying` first (`leave`); write a migration that takes something away the release before still uses.

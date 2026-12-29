@@ -4,9 +4,9 @@
 
 Ansekai bir oyun backend'idir. Geliştirici, Ansekai panelinde (`Ansekai/frontend` içindeki Next.js uygulaması) bir oyun kaydeder. Bu modül **bir oyunun Mail sayfasıdır**: `/dashboard/games/<gameId>/mail` ve `/dashboard/games/<gameId>/mail/<templateId>` ekranları.
 
-Oyun, oyuncularına kendi adresinden yazar. Geliştirici ilk ekranda oyunun e-postalarını küçük resimler olarak görür: kodun gönderdiği şablonlar ve kendiliğinden giden, kod taşıyan e-postalar. İkinci ekran **düzenleyicidir**: e-posta orada kurulur, metinler durdukları yere yazılır, oyunun ihtiyaç duyduğu kadar dilde.
+Oyun, oyuncularına kendi bir adresinden ya da Ansekai'den aldığı bir adresten yazar. Geliştirici ilk ekranda oyunun e-postalarını küçük resimler olarak görür: kodun gönderdiği şablonlar ve kendiliğinden giden, kod taşıyan e-postalar. İkinci ekran **düzenleyicidir**: e-posta orada kurulur, metinler durdukları yere yazılır, oyunun ihtiyaç duyduğu kadar dilde.
 
-E-postaların çıktığı adresler ayarların Mail sekmesinde bağlanır, [frontend-dashboard-game-settings](../frontend-dashboard-game-settings/part-2.md) sayfasına bakın.
+E-postaların çıktığı adresler ayarların Mail sekmesindedir, [frontend-dashboard-game-settings](../frontend-dashboard-game-settings/part-2.md) sayfasına bakın.
 
 Basit sözlük:
 
@@ -16,7 +16,8 @@ Basit sözlük:
 - **Bileşenler (components)**: tek bir parçaya ait ayarlar: metni, kutusu, bağlantısı, yeri. Söz, oyun motorlarından gelir.
 - **İlk dil**: şablonun bütün metinleri yazılmış olan dili. Diğer dillerde eksik metin olabilir.
 - **Kod taşıyan e-posta**: unutulan parola, e-postayı kanıtlama ve yeni e-posta için giden e-posta. Metinleri sunucunun, görünümü oyunundur.
-- **Adres** ya da **hesap**: oyunun bağladığı tek bir e-posta hesabı, örneğin `no-reply@yourgame.com`. Kodları **ana** adres gönderir.
+- **Adres** ya da **hesap**: bir oyunun e-postalarının çıktığı yer. Bağlanmış bir e-posta hesabıdır, örneğin `no-reply@yourgame.com`, ya da oyunun Ansekai'den aldığı bir addır, örneğin `yourgame@ansekai.games`. Kodları **ana** adres gönderir.
+- **Testçi**: bu geliştiricinin deneme e-postalarına evet demiş kişi. Ansekai'den alınan bir adresten deneme başka kimseye gitmez.
 - **Kanıtlanmış e-posta**: oyuncu bir e-postadaki kodu yazmıştır, yani posta kutusu gerçekten onundur. Şablonlarla yazılan e-postalar yalnızca bu oyunculara gider.
 
 ## Sistemde nerede durur
@@ -32,8 +33,8 @@ MailTemplates, OpenEditor > Editor ---------------+  backend/src/game_mail/route
 ```
 
 - Onu çağıranlar: Next.js yönlendirmesi. Oyun menüsü buraya `@/lib/modules` içindeki `gameModules`'ün `mail` girdisiyle bağlanır, simgesi yan menünün `mail` simgesidir.
-- Onun çağırdıkları: `@/lib/auth` içinden `getGame`, `@/lib/color` içinden `contrast` ve `lettersOn`, ortak arayüz parçaları `ConfirmDialog`, `Select` ve `ColorPicker`, paneldeki QR kodları için `uqr` kütüphanesinin `encode` fonksiyonu, ve `/api/game/mail` altındaki route'lar: `GET /api/game/mail`, `GET templates`, `GET template`, `POST template/save`, `template/delete`, `codes/save`, `GET image`, `POST image`, `preview`, `test`, `GET test`.
-- Onu kullananlar: `../settings/mail-accounts.tsx`, sunucunun söylediklerinin metinlerini `words.ts`'ten alır. `../kumi-area.tsx`, Send mail düğümleri için `templates.ts`'ten `Listed` türünü ve `languageName`'i alır. Ters yönde bu klasör de `../settings/mail-accounts`'tan `Account` türünü alır.
+- Onun çağırdıkları: `@/lib/auth` içinden `getGame`, `@/lib/color` içinden `contrast` ve `lettersOn`, ortak arayüz parçaları `ConfirmDialog`, `Select` ve `ColorPicker`, paneldeki QR kodları için `uqr` kütüphanesinin `encode` fonksiyonu, ve `/api/game/mail` altındaki route'lar: `GET /api/game/mail`, `GET templates`, `GET template`, `POST template/save`, `template/delete`, `codes/save`, `GET image`, `POST image`, `preview`, `test`, `GET test`. Testçiler için, ayarlardaki `askReady` üzerinden `GET /api/mail/ready`.
+- Onu kullananlar: `../settings/mail-accounts.tsx` ve `ready-address.tsx`, sunucunun söylediklerinin metinlerini `words.ts`'ten alır. `../kumi-area.tsx`, Send mail düğümleri için `templates.ts`'ten `Listed` türünü ve `languageName`'i alır. Ters yönde bu klasör de `../settings/mail-accounts`'tan `Account` türünü, `../settings/ready`'den `askReady`'yi ve `../settings/pick-tester`'dan `PickTester`'ı alır.
 - Sunucu tarafı [backend-game-mail](../backend-game-mail/README.md) içindedir. Kodun e-posta göndermek için yazdığı `ansekai.mail.send` ve Kumi'nin düğümü [frontend-dashboard-game-root](../frontend-dashboard-game-root/README.md) ile [frontend-kumi](../frontend-kumi/README.md) içinde anlatılır.
 
 ## Dosyalar
@@ -46,7 +47,7 @@ MailTemplates, OpenEditor > Editor ---------------+  backend/src/game_mail/route
 | `fonts.ts` | adlarıyla bir e-postanın yazı tipleri | [part-1.md](part-1.md#fontsts-bir-e-postanın-yazı-tipleri) |
 | `qr-picture.tsx` | panelde bir QR kodu çizer; şekilleri, renkleri ve logosuyla | [part-1.md](part-1.md#qr-picturetsx-panelde-çizilen-qr-kodu) |
 | `templates.ts` | bir e-postanın türleri, parçanın ilk görünümü, diller, hata metinleri, üç başlangıç, önizlemenin kilidi | [part-1.md](part-1.md#templatests-bir-e-posta-nelerden-oluşur) |
-| `words.ts` | reddedilen kayıtların ve gitmeyen e-postaların metinleri, günlük sayı için ilk tahmin | [part-1.md](part-1.md#wordsts-sunucunun-kodları-ne-demek) |
+| `words.ts` | reddedilen kayıtların, başlamayan denemelerin ve gitmeyen e-postaların metinleri, günlük sayı için ilk tahmin | [part-1.md](part-1.md#wordsts-sunucunun-kodları-ne-demek) |
 | `picture.ts` | herhangi bir resmi base64 olarak küçük bir PNG'ye çevirir | [part-1.md](part-1.md#picturets-her-resimden-küçük-bir-png) |
 | `mail.module.css`, `mail-view.module.css` | ilk ekranın ve çizilen e-postanın stilleri | [part-1.md](part-1.md#mailmodulecss-ve-mail-viewmodulecss-stiller) |
 | `[templateId]/page.tsx` | düzenleyicinin sunucu sayfası | [part-2.md](part-2.md#pagetsx-düzenleyicinin-sunucu-sayfası) |

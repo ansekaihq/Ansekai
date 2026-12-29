@@ -72,7 +72,7 @@ news about  status or region change -> persist() on the Worker thread -> network
 panel -> games/routes.cpp (main)
    homes::place(db, region)      fewest games, healthy first; row written 'pending'
    homes::open_remote(...)       POST /api/network/games  (ticket "create") to the home
-        201 -> games.state = 'ready', account revision recorded
+        201 -> games.state = 'ready', account revision recorded once the home says that it took all of the account
         fail -> stays 'pending'; homes::run -> sweep_pending retries every 10 s,
                 drops it after 2 minutes (and tells the home to drop it too)
 ```
@@ -84,6 +84,7 @@ browser -> main  /api/game/...  (signed-in owner)
    router.set_forward -> homes::forward
         home down -> 503 node_down;  pending -> 503 game_pending
         else call_member(home, same method/path/body, 60 s ticket) -> passed_on: status and bytes, as JSON, a PNG or a file and never as a page
+             an own mail account below the domain of our addresses -> 400 address_of_site, only the main knows that domain
              a change of the mail accounts of the game -> game_mail::tell_owner: a mail of the site to the owner
 game client -> main with a key of a remote game -> homes::misdirected -> 421 wrong_home (+ home), 503 node_down when the home is out of the network
 ```
@@ -128,7 +129,7 @@ rollouts::step every rollout_check_seconds
 | Forgotten keys | table `network_forgotten`, in memory for `certified` | the name is free again, a certificate with the old key isn't good anywhere |
 | Join codes | table `network_invites` | only the SHA-256 of the secret, the name it is for, its end, who used it |
 | Home of a game, pending/ready, `home_stopped`, `purged` | table `games` | `place`, `open_remote`, `sweep_pending`, `stop_remote` |
-| Account copy on a node, delivered revision | `users` (node) and `account_deliveries` (main) | `push_user`, `deliver_account`, `store_user` |
+| Account copy on a node, delivered revision | `users` (node) and `account_deliveries` (main) | `push_user`, `deliver_account`, `store_user`, `store_jam_games`, `store_mail` |
 | Rollouts | tables `rollouts` and `rollout_members` (migration `113_rollouts.sql`) | main only |
 | Live gossip view | memory: gossip `State` (loop thread) and a published copy for `health()` | rebuilt after restart from `network_members` |
 | API key to home name | memory: `remote_keys` in `homes.cpp`, filled by `homes::load` | guarded by `keys_mutex` |
@@ -175,7 +176,7 @@ Locks and rules:
 - **A name server doesn't answer**: calls wait 3 s at most, addresses of members stay in the firewall list, and gossip tries again.
 - **The admin takes a member out**: from the commit on `call_member` sends it nothing, no ticket is made for it and nobody is sent there; its connections close within a second. Its games stay `down`.
 - **A game could not be created**: it stays `pending`; the 10 s job retries it; after 2 minutes it is deleted and the home is told to drop it. `node_create` uses `ON CONFLICT DO NOTHING`, so a retry after a lost answer is safe.
-- **A node missed an account change**: `account_deliveries.revision` is older than `users.account_revision`; the next job round delivers again.
+- **A node missed an account change**: `account_deliveries.revision` is older than `users.account_revision`; the next job round delivers again. A node of an older version takes the account without saying that it knows the limits of game jams or of mails: when the account has any, it counts as not delivered and goes again every round, so the node hears them once it is updated.
 - **A node was offline when the keys changed**: it fetches the new keys through `refresh_key` within about a minute; the old gossip key still opens packets for 2 minutes (`kOldKeyFor`).
 - **A rollout fails**: a node that answers 404 (old build) or reports `failed`, `held` or `nothing` fails the rollout, and so do one that has only the files of the release (`system` in its answer) and one whose install doesn't end in 30 hours; asking stops until the admin retries or skips that node, or the node reaches the release by itself (`unblock`). A newer release replaces the rollout.
 - **The server restarts while updating**: `request.json` is read again on every tick; `status.json` is deleted when the request is gone.

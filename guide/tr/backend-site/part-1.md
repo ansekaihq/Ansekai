@@ -119,7 +119,7 @@ Bir kez olan bir şey (bir chargeback, bir çökme, bir admin'in ikinci faktör 
 ### `include/ansekai/site/legal.hpp` — şartların kabulü
 
 #### `kTermsVersion`
-`inline constexpr std::string_view` = `"2026-12-28"`. Yasal sayfaların (şartlar, gizlilik, iade) en son değiştiği gün. Sayfaların kendisi frontend'de durur; burada yalnızca kabul saklanır. Her kabul satırı, kabul edilen sürümü tutar. Kullanıcılara yeni bir metni kabul ettirmek için bu tarih değiştirilir.
+`inline constexpr std::string_view` = `"2026-12-29"`. Yasal sayfaların (şartlar, gizlilik, iade) en son değiştiği gün. Sayfaların kendisi frontend'de durur; burada yalnızca kabul saklanır. Her kabul satırı, kabul edilen sürümü tutar. Kullanıcılara yeni bir metni kabul ettirmek için bu tarih değiştirilir.
 
 #### `accepted_terms(const nlohmann::json &body)`
 Yalnızca gövdede `true` olan boolean bir `acceptTerms` varsa true döndürür. Çağıranlar: `auth/routes.cpp` (kayıt olma) ve `billing/billing.cpp` (iki satın alma rotası).
@@ -593,7 +593,7 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `kTermsVersion` | `"2026-12-28"` | Her kabulle birlikte saklanan yasal sayfa sürümü |
+| `kTermsVersion` | `"2026-12-29"` | Her kabulle birlikte saklanan yasal sayfa sürümü |
 | alerts `kSendEvery` | 5 s | Uyarı döngüsünün adımı (send/deliver) |
 | alerts `check_every` | 30 s (env `ANSEKAI_ALERTS_EVERY`) | Sunucuların kendilerine ne sıklıkla baktığı |
 | alerts `kRemindEvery` | 30 min | Süren bir sorunun tekrarı |

@@ -33,7 +33,7 @@ The server decides whose games these are. The page shows numbers and names as te
 
 ## Performance limits
 
-One request for each month that is opened, at most 60 a minute. The chart has at most 31 columns of 5 pieces. With more than six games the list shows six and a button for the rest.
+One request for each month that is opened, at most 60 a minute. The chart has at most 31 columns of 6 pieces. With more than six games the list shows six and a button for the rest.
 
 ## Tests
 

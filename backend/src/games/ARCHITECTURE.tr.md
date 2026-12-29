@@ -13,7 +13,7 @@ Terimler: Ansekai = oyun backend'i. Tsunagi = io_uring ağ motoru. Kura = nesne 
     +-- limit.cpp   (enforce_game_limit = apply_game_limit + yerel istemcileri kes)
 ```
 
-- `routes.cpp` girdiyi doğrular ve ayarlayıcıları çağırır. Dışarıyı da çağırır: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `limits::parse_policy`, `mail`.
+- `routes.cpp` girdiyi doğrular ve ayarlayıcıları çağırır. Dışarıyı da çağırır: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `game_mail::post::release_name`, `limits::parse_policy`, `mail`.
 - `modules.cpp` token ve misafir ayarlarını `players::` fonksiyonlarına iletir.
 - `games.cpp`, `auth::find_plan` ve `usage::account_totals` kullanır.
 - `limit.cpp`, `loops::stop_game` ve `players::follow_hold` kullanır.
@@ -52,7 +52,7 @@ apply_game_limit: kullanıcıyı kilitle, oyunları sırala (preferred_at DESC N
 enforce_game_limit: değiştiyse -> kilitliler için loops::stop_game, players::follow_hold
 ```
 
-Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, mail hesaplarının parolalarını boşaltma (`game_mail::forget_logins`), `enforce_game_limit`; 60 gün sonra `purge_game` (`network/homes.cpp` çağırır).
+Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, mail hesaplarının parolalarını boşaltma (`game_mail::forget_logins`), bizdeki adresini bırakma (`game_mail::post::release_name`, her zaman main'de), `enforce_game_limit`; 60 gün sonra `purge_game` (`network/homes.cpp` çağırır).
 
 ## 3. Durum ve nerede yaşar
 

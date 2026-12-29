@@ -21,7 +21,7 @@ Sunucu tarafı `backend/src/usage/costs.cpp` dosyasıdır, bkz. [backend-usage](
 
 ## Ana kavramlar
 
-- **Hizmet**: Rooms, Plugins, Realtime Database (Cache ve Content de burada sayılır), File downloads, Loops. Her biri her yerde kendi rengini korur.
+- **Hizmet**: Rooms, Plugins, Realtime Database (Cache ve Content de burada sayılır), File downloads, Loops, Mails (yalnızca Ansekai'den alınan bir adresten gidenler, kendi hesabından giden mailler burada para tutmaz). Her biri her yerde kendi rengini korur.
 - **Loops and rooms**: ikisi ayrı sayılmadan önceki kullanım. Sadece varsa görünür.
 - **Günsüz**: günler sayılmadan önceki kullanım. Toplamın içindedir, sütunu yoktur, grafiğin altındaki bir satır ne kadar olduğunu söyler.
 - **Sessiz bölge**: cevap vermeyen sunucu. Sayfa adını yazar ve tekrar denemeyi önerir.

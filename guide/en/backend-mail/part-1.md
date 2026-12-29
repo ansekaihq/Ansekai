@@ -39,7 +39,7 @@ Who calls the public functions (checked with grep):
 - `mail::configure`, `mail::run`: only `src/main.cpp`.
 - `mail::enabled`: `src/auth/codes.cpp` (it checks before it issues an email code).
 - `mail::client_address`: `src/auth/routes.cpp` (puts the visitor address into the "signed in" mail).
-- `mail::send` / `mail::send_to_user`: `src/auth/routes.cpp`, `src/auth/codes.cpp`, `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/site/pre_registrations.cpp`, `src/site/alerts.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/site/notify.cpp`, `src/billing/billing.cpp`, `src/game_mail/routes.cpp` (`tell_owner`).
+- `mail::send` / `mail::send_to_user`: `src/auth/routes.cpp`, `src/auth/codes.cpp`, `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/site/pre_registrations.cpp`, `src/site/alerts.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/site/notify.cpp`, `src/billing/billing.cpp`, `src/jams/jams.cpp`, `src/jams/gifts.cpp`, `src/game_mail/routes.cpp` (`tell_owner`), `src/game_mail/testers.cpp`, `src/game_mail/post_routes.cpp`, `src/game_mail/post.cpp` (`stop`).
 
 ## Files
 
@@ -77,6 +77,10 @@ A list of `inline constexpr const char *` names. The string is stored in the `te
 | `kAlert` | `alert` | A server problem, sent to admins. |
 | `kAccountHeld` | `account_held` | Account suspended or banned. |
 | `kAccountReleased` | `account_released` | Account opened again. |
+| `kTesterInvited` | `tester_invited` | A developer wants to send tests of a game to somebody; sent to that person. |
+| `kMailLimitRequested` | `mail_limit_requested` | An account asked for more mails a day from our addresses; sent to admins. |
+| `kMailLimitDecided` | `mail_limit_decided` | It got them, or not. |
+| `kReadyMailStopped` | `ready_mail_stopped` | Mails from an address of ours wait, and why. |
 | `kNotice` | `notice` | An event the developer asked to hear of, like a low balance. |
 
 Note: the comment on `kAlert` in the header has three comments glued on one line (the alert, overage and payments comments got merged); only the first applies to `kAlert`.
@@ -110,7 +114,7 @@ Defined above the anonymous namespace (see the table at the end): `kRound`, `kSe
 `mutex` guards `server`, an `std::optional<core::Config>`. Written by `configure`, read by `current`.
 
 #### `struct Content`
-What a mail says, before it becomes HTML or text. Fields: `subject`, `title` (first line of the text part), `lines` (paragraphs; the first is always the greeting), `facts` (label/value pairs shown in a box, like time and address), `button` (button label), `link` (button target), `note` (small text under the button).
+What a mail says, before it becomes HTML or text. Fields: `subject`, `title` (first line of the text part), `lines` (paragraphs; the first is always the greeting), `facts` (label/value pairs shown in a box, like time and address), `button` (button label), `link` (button target), `note` (small text under the button), `why` (the sentence of the footer for somebody who has no account here, empty for everybody else).
 
 #### `std::string escape(const std::string &text)`
 HTML-escapes `& < > "`. Every dynamic text in the HTML goes through it so a name or title cannot inject HTML. Used by `html_of`.
@@ -159,6 +163,10 @@ The heart of the text. Parameters: template name, language (`tr` means Turkish, 
 - `jam_ending`: `jam`, `date` and `game`. With a `game` it says that this game counts for the plan after that day, goes on with the limits of the plan and that nothing is deleted. With an empty `game` only the place for one more game ends. Facts Game jam, Game (if given) and Ends; button to `dashboard + "/plans"`. Sent by the thread of [backend-jams](../backend-jams/part-1.md#settle_soon-runstop).
 - `jam_gift`: `jam`, and `plan`, `months` and `until` for a plan or `amount` for balance. Says what it is, that it is free, and what comes after it. Facts Game jam, Gift, and Until or Lasts; button to the panel or to `dashboard + "/balance"`. It is the only mail about the gift, `plan_changed` doesn't go out with it. Sent by [backend-jams](../backend-jams/part-1.md#gifts).
 - `plan_requested`: to admins; facts Account (`account`, the email of the account), Kind (`kind`), Plan. The words of the request (name, company) stay on the Plan requests page of the admin side.
+- `tester_invited`: asks somebody whether they want to get test mails of a game. `account` is a part of the developer's email, `link` the page with the answer. It says that nothing comes without a yes, and then 5 mails a day at most. Its first line is a plain hello, `why` says that a developer typed the address, and no word is of the developer.
+- `mail_limit_requested`: to admins; facts Account (`account`) and Mails a day (`wanted`). What the account wants them for stands on the page Mail of the admin side only.
+- `mail_limit_decided`: with `granted` the new number a day for all games together, without it a no and that a mail account of one's own can be connected. Button to dashboard.
+- `ready_mail_stopped`: `why` is `bounces`, `complaints`, `amazon` or anything else for the admin, `level` is `texts` or `all`: with `all` codes don't go out either. Button to dashboard.
 - `plan_request_rejected`: names the `plan`; button to dashboard.
 - `account_held`: `status` equal `banned` gives "banned" else "suspended"; fact Until (`until`, or "For good" if empty), Reason if given.
 - `account_released`: welcome back text.
@@ -168,7 +176,7 @@ The heart of the text. Parameters: template name, language (`tr` means Turkish, 
 Edge cases: `values` must be an object (the caller `send_waiting` swaps in `{}` if parsing failed). Strings are never escaped here; escaping happens in `html_of`.
 
 #### `std::string html_of(content, tr, site, reply_to, logo)`
-Builds the HTML mail. Uses tables and inline styles because mail apps ignore most CSS. Fonts are DM Sans (body) and Fredoka (headline), loaded from Google Fonts when the app allows it, with Helvetica/Arial fallbacks. Layout: a header row with the optional logo image (`cid:logo@ansekai`, 28x28) and the word "Ansekai"; a body with paragraphs (first dark, others grey), the facts table, a pill-shaped button with an arrow (`&rarr;`), the note box; a footer with a sentence ("you get this mail because it is about your Ansekai account"), the site host as link, and a "Support" `mailto:` link when `reply_to` is not empty. A hidden preheader div (preview text in inbox lists) holds the second line, or the title if there is only one line. All dynamic text goes through `escape`. The host is the site URL without the `scheme://` part.
+Builds the HTML mail. Uses tables and inline styles because mail apps ignore most CSS. Fonts are DM Sans (body) and Fredoka (headline), loaded from Google Fonts when the app allows it, with Helvetica/Arial fallbacks. Layout: a header row with the optional logo image (`cid:logo@ansekai`, 28x28) and the word "Ansekai"; a body with paragraphs (first dark, others grey), the facts table, a pill-shaped button with an arrow (`&rarr;`), the note box; a footer with a sentence ("you get this mail because it is about your Ansekai account", or `why` of the content when it has one), the site host as link, and a "Support" `mailto:` link when `reply_to` is not empty. A hidden preheader div (preview text in inbox lists) holds the second line, or the title if there is only one line. All dynamic text goes through `escape`. The host is the site URL without the `scheme://` part.
 
 #### `std::string plain_of(const Content &content)`
 The text-only version: title, blank line, each line, `label: value` rows, `button: link`, note. Not escaped (plain text).

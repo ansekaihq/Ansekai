@@ -2,7 +2,7 @@
 
 ## What this part is
 
-This is the second half of the `site` module of the Ansekai backend. Ansekai is the game backend (accounts, games, rooms, plugins, storage). The `site` module is everything about the website and its admin side. Part 1 described alerts, notify, legal, docs, numbers, observe and the shared header `site.hpp`. This part describes the six `.cpp` files that hold most of the admin routes and the request gate:
+This is the second half of the `site` module of the Ansekai backend. Ansekai is the game backend (accounts, games, rooms, plugins, storage). The `site` module is everything about the website and its admin side. Part 1 described alerts, notify, legal, docs, numbers, observe and the shared header `site.hpp`. This part describes the six `.cpp` files that hold most of the admin routes and the request gate, and the small `aws.cpp` that signs calls to AWS:
 
 - `site.cpp`: the in-memory copy of the site settings, the **gate** (the function that decides which requests this server answers), the setup wizard, and the admin settings routes.
 - `status.cpp`: the public status page numbers (uptime, incidents) and the minute-by-minute check of the network.
@@ -38,9 +38,9 @@ request -> site::gate()
              /api/game with two game names? -> 400 game_mismatch
              flood limit (not game, not network, not local, not /api/site) -> limiter's status + Retry-After
              unreadable protocol on member calls -> 426
-             node: only games, network, panel with ticket, /api/site, /api/mail/choices -> else 404
+             node: only games, network, panel with ticket, /api/site, /api/mail/choices and /tester -> else 404
              game on main for a game homed elsewhere -> redirect answer
-             public site -> go on; local or /api/site -> go on; /api/mail/choices -> go on; else 404
+             public site -> go on; local or /api/site -> go on; /api/mail/choices and /tester -> go on; else 404
         -> router finds the route -> handler
              admin route: admin_of(request) checks header X-Ansekai-Admin
                            (constant-time compare with admin_path) + signed-in user + is_admin
@@ -162,17 +162,9 @@ Nice name for messages: "npm", "the Godot Asset Library", "the Godot Asset Store
 
 Locks `checking`. For every row of `store_listings` (id, kind, url, github, version): it asks GitHub once per repository (cached in a local map), and for non-Unity kinds asks the store. Unity keeps the version typed by hand. `behind` is true when both versions are known and the store is older than GitHub. The `problem` text is the GitHub problem if there is one, else the store problem. Then one UPDATE writes `version`, `latest` (keeping the old value if the new one is empty), `problem`, `checked_at`, and `behind_since` (set to now if not already set; cleared if not behind). A second query finds listings that have been behind longer than `grace_seconds` and calls `alerts::raise("store <id>", ...)`; others call `alerts::clear`. Called by `run` and `check_now`. Network calls happen one by one, so it can take long with many listings.
 
-#### `bytes_of(hex)`
-
-Turns a hex string into raw bytes (pairs of hex digits). Used to chain HMAC steps.
-
-#### `hmac(key, text)`
-
-HMAC-SHA256 returning raw bytes (calls `auth::hmac_sha256_hex` then `bytes_of`).
-
 #### `ask_costs(request)`
 
-One call of AWS Cost Explorer, signed with AWS Signature Version 4 by hand: builds the canonical request (POST `/`, headers content-type, host, x-amz-date, x-amz-target, body hash), the string to sign, the key chain `AWS4+secret -> day -> us-east-1 -> ce -> aws4_request`, and sends it with `fetch` as a POST. Region and service are fixed (`us-east-1`, `ce`). Returns a `Fetched`.
+One call of AWS Cost Explorer: a `POST /` to `kCostsHost` with the target `kCostsTarget`. [`aws::signed_headers`](#includeansekaisiteawshpp-and-srcsiteawscpp-calls-to-aws-that-are-signed) signs it, `fetch` sends it. Region and service are fixed (`us-east-1`, `ce`). Returns a `Fetched`.
 
 #### `check_costs(database)`
 
@@ -225,6 +217,18 @@ The background loop, run on its own `jthread`. A `do ... while (!wake.wait_for(.
 #### `operations::add_routes(router)`
 
 Registers six routes: `GET /api/admin/operations`, `POST .../listings`, `.../listings/delete`, `.../servers`, `.../servers/delete`, `.../check`.
+
+### `include/ansekai/site/aws.hpp` and `src/site/aws.cpp`: calls to AWS that are signed
+
+AWS believes a call when it carries a signature made with a secret key: Signature Version 4. This file makes the header lines and nothing else, whoever calls it sends them with curl. `operations.cpp` asks for costs with it, `game_mail/ses.cpp` sends mails and reads the queue. No library of AWS is needed for that.
+
+#### `struct Key`, `struct Call`
+
+`Key` has the `id` and the `secret`. `Call` describes one call: `service` as the signature names it (`ce`, `ses`), `region`, `host`, `path` (`/` unless set, with nothing in it that needs an escape), `type` of the body, `target` for the services with one path (empty for the others) and `body`.
+
+#### `signed_headers(key, call, now, method = "POST")`
+
+Returns the header lines `X-Amz-Date`, `Authorization`, and `Content-Type` and `X-Amz-Target` when the call has them. Steps: the time as a stamp, the canonical request (method, path, the headers in the order of the alphabet, the SHA-256 of the body), the text to sign, and the key for this day, region and service, `AWS4+secret -> day -> region -> service -> aws4_request`, one HMAC after the other. A signature is good for some minutes around `now`, so it is made for each call. The anonymous helpers `bytes_of` (hex to raw bytes) and `hmac` (HMAC-SHA256 as raw bytes) chain the steps.
 
 ### `src/site/plan_requests.cpp` — accounts ask the admin for a plan
 
@@ -408,7 +412,7 @@ The flood limit. Picks the auth limit for paths in `kAuthPaths`, else the site l
 
 #### `site::load(database)`
 
-Reads the single row of `site_settings` (35 columns) into a new `Settings`, sets the peer transport (`network::peers::set_transport`, default Http if unknown), sets `auth::set_everyone_unlimited(unlimited && role == "main")` (only the main decides; nodes learn plans from the main), calls `hero::load` for the scenes of the landing (they have a memory copy of their own), and swaps `current` under the mutex. If the table has no row it returns and keeps the old copy. Called at start and after almost every settings change by many modules (network, billing, setup).
+Reads the single row of `site_settings` (35 columns) into a new `Settings`, sets the peer transport (`network::peers::set_transport`, default Http if unknown), sets `auth::set_everyone_unlimited(unlimited && role == "main")` (only the main decides; nodes learn plans from the main), calls `hero::load` for the scenes of the landing (they have a memory copy of their own), and swaps `current` under the mutex. The columns `ready_mail` and `ready_mail_...` aren't in `Settings`: `game_mail/post.cpp` reads and writes them itself. If the table has no row it returns and keeps the old copy. Called at start and after almost every settings change by many modules (network, billing, setup).
 
 The secret columns (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`) and `alerts` are opened here with `secrets::open` and `secrets::open_alerts`, so the `Settings` copy in memory holds plain values.
 
@@ -442,11 +446,11 @@ The most important function of the file, set with `router.set_gate`, also called
 3. `/api/game` or `/api/game/...` where `homes::games_differ` says the request names two games gives 400 `game_mismatch`.
 4. If it is not a game path, not a network path (`/api/network/`), not local and not `/api/site`: apply `limited`.
 5. A member call (a network path, or a request with `X-Ansekai-Ticket`) that names a protocol version this build cannot read gets 426 `protocol_unsupported` with the oldest and newest versions. A call that names no version is judged later by its signature.
-6. On a node that is set up: only game paths, network paths, the panel's game routes with a ticket for that same game, `/api/site` and `/api/mail/choices` pass; everything else is 404.
+6. On a node that is set up: only game paths, network paths, the panel's game routes with a ticket for that same game, `/api/site`, `/api/mail/choices` and `/api/mail/tester` pass; everything else is 404.
 7. A game path whose game is homed elsewhere gets the `homes::misdirected` answer (tells the client where to go).
 8. A set-up public site passes.
 9. A local request or `/api/site` passes.
-10. Otherwise: 404 when not set up or not a game/network path; else pass. `/api/mail/choices` passes here too: it is the link below a mail of a game, and whoever got the mail opens it on the home of that game, also when the site is private.
+10. Otherwise: 404 when not set up or not a game/network path; else pass. `/api/mail/choices` passes here too: it is the link below a mail of a game, and whoever got the mail opens it on the home of that game, also when the site is private. So does `/api/mail/tester`, the link in the mail that asks somebody whether they want test mails.
 The 404 is the same as for a route that does not exist, so a private server shows nothing.
 
 #### `site::add_routes(router, config)`

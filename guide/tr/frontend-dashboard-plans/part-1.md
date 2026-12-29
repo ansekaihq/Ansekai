@@ -48,13 +48,13 @@ Paddle ödemeyi aldıktan sonra planı tarayıcı açmaz. Paddle bir webhook gö
 Tarayıcı sekmesi başlığını "Plan · Ansekai" yapar.
 
 #### `Plans()` (özel async fonksiyon)
-Kullanıcıyı ve ödeme bilgisini paralel yükler (`Promise.all`).
+Kullanıcıyı, ödeme bilgisini ve siteyi paralel yükler (`Promise.all`).
 - Kullanıcı yoksa: `/login` sayfasına yönlendirir.
 - `user.plan === "unlimited"` ise: `/dashboard` sayfasına yönlendirir, çünkü bütün limitleri kaldırmış bir sunucuda satın alınacak bir şey yoktur.
 - `subscription`, ödeme açıksa `billing.subscription`'dır, değilse `null`.
 - `yearly`, ödeme açıkken en az bir planın aralıkları arasında `"year"` varsa doğrudur (Paddle o plan için yıllık satar).
-- `SubscriptionCard` yalnızca ödeme açıkken çizilir, sonra `PlanPicker` çizilir; `current=user.plan`, abonelik, `yearly` ve `offers` (ödeme kapalıysa `null`) verilir.
-Yan etkiler: iki backend okuması. Sınır durum: `getBilling` içinde backend çağrısı başarısız olursa davranış o fonksiyona bağlıdır (belirsiz: burada okunmadı).
+- `SubscriptionCard` yalnızca ödeme açıkken çizilir, sonra `PlanPicker` çizilir; `current=user.plan`, abonelik, `yearly`, `offers` (ödeme kapalıysa `null`) ve sitenin oyunların mailleri için adresleri varsa doğru olan `mails` verilir.
+Yan etkiler: üç backend okuması. Sınır durum: `getBilling` içinde backend çağrısı başarısız olursa davranış o fonksiyona bağlıdır (belirsiz: burada okunmadı).
 
 #### `PlansPage()` (varsayılan export)
 Sayfanın kendisi. "Choose your plan" başlığını, kısa bir giriş satırını çizer ve `Plans` bileşenini boş fallback'li bir `Suspense` içine sarar; böylece veri yüklenirken iskelet görünür.
@@ -68,6 +68,7 @@ Seçilen ödeme aralığını state içinde tuttuğu için `"use client"` kullan
 - `subscription`: çalışan abonelik veya `null`.
 - `yearly`: Monthly/Yearly anahtarının gösterilip gösterilmeyeceği.
 - `offers`: Paddle'dan gelen gerçek fiyatlar ve denemeler (trial), veya `null`.
+- `mails`: oyunlar bizim bir adresimizden yazabilir; bir planın kutusu o zaman günde kaç mail verdiğini de söyler (`mailsADay`).
 
 #### `PlanPicker(props)`
 `interval` başlangıçta aboneliğin aralığıdır, yoksa `"month"`. `currentIndex`, mevcut planın `plans` listesindeki (`@/lib/site-data` içinden) konumudur; yani "listede daha sonra" demek "daha pahalı" demektir.
@@ -80,7 +81,7 @@ Her plan için şunları hesaplar:
 
 Fiyat çizimi: deneme varsa gerçek fiyat üstü çizili gösterilir ve sıfır yazılır (`money(0, currency)`); yıllık görünümde ve deneme yoksa "on iki ay" fiyatı üstü çizili, yıllık fiyat yanında gösterilir. Not satırı "<trial>, then <price> <every>" der ya da yalnızca every metnini gösterir; ücretsiz plan kendi `plan.price` ve `plan.note` değerlerini gösterir.
 
-Düğme: plan aktifse veya herhangi bir abonelik varsa tıklanamayan bir span gösterilir ("Your plan" veya "After your subscription ends"). Aksi halde bir `Link`, `/dashboard/plans/checkout?plan=<id>&interval=<interval>` adresine gider; ücretsiz plan aralık göndermez. Alt metin Paddle'ı, vergileri ve plan üstündeki kullanımın ay bittikten sonra ayda bir kez ücretlendirildiğini açıklar. Abonelik varsa önce iptal etmekle ilgili cümleyi ekler.
+Düğme: plan aktifse veya herhangi bir abonelik varsa tıklanamayan bir span gösterilir ("Your plan" veya "After your subscription ends"). Aksi halde bir `Link`, `/dashboard/plans/checkout?plan=<id>&interval=<interval>` adresine gider; ücretsiz plan aralık göndermez. Alt metin Paddle'ı, vergileri ve plan üstündeki kullanımın, bir doları geçince her hafta ücretlendirildiğini açıklar. Abonelik varsa önce iptal etmekle ilgili cümleyi ekler.
 
 Sınır durumlar: `interval` state'i, yalnızca bazı planlar yıllık satsa bile "Yearly" gösterebilir; ödeme sayfası bu aralığı olmayan planı reddeder ve geri yönlendirir.
 

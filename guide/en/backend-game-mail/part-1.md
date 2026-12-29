@@ -164,7 +164,7 @@ One try. It sets the addresses and the size, runs curl, and turns the result int
 ### `letter.hpp` and `letter.cpp`: the bytes of a mail
 
 #### `struct Letter`
-`from`, `sender_name`, `to`, `subject`, `text`, `html` (only `page.cpp` writes it), `pictures` (the name after `cid:` and the PNG), `token` (letters and digits, the same in every try) and `headers` (of this server only).
+`from`, `sender_name`, `to`, `subject`, `text`, `html` (only `page.cpp` writes it), `pictures` (the name after `cid:` and the PNG), `token` (letters and digits, the same in every try) and `headers` (`List-Unsubscribe`, `List-Unsubscribe-Post` and `Reply-To`, no other one).
 
 #### Constants
 `kLine` 76 signs of base64 in a line, `kMaxSubject` 200, `kMaxText` 300000, `kMaxName` 60.
@@ -173,7 +173,7 @@ One try. It sets the addresses and the size, runs curl, and turns the result int
 Base64 in lines, so nothing in a text can end the mail. And the date like mails write it.
 
 #### `write_letter(letter)`
-The whole mail. It checks both addresses, the subject, the text, the name and the token once more and throws when one isn't in its form. The Message-ID is the token with the domain of the sender: a mail app shows two tries as one mail. Headers are `Date`, `From`, `To`, `Subject`, `Message-ID`, `Auto-Submitted: auto-generated` and those of `headers`. A mail with HTML has both versions (`multipart/alternative`), one with pictures holds them beside the HTML (`multipart/related`).
+The whole mail. It checks both addresses, the subject, the text, the name and the token once more and throws when one isn't in its form. The Message-ID is the token with the domain of the sender: a mail app shows two tries as one mail. Headers are `Date`, `From`, `To`, `Subject`, `Message-ID`, `Auto-Submitted: auto-generated` and those of `headers`. One with another name, or with a line break or a letter outside of ASCII in it, throws too: a mail from an address of ours comes to the main from another server, in its parts. A mail with HTML has both versions (`multipart/alternative`), one with pictures holds them beside the HTML (`multipart/related`).
 
 #### `struct CodeWords`, `code_words(type, game, code, tr)`
 The subject and the words of a mail with a code. The types are `reset`, `verify`, `change` for the new address and `move` for the one the account leaves. The words are of this server, in English or Turkish, whoever has the game: players learn to trust them. They have five roles:
@@ -188,8 +188,8 @@ The subject and the words of a mail with a code. The types are `reset`, `verify`
 
 The name of the game is in the subject and the code isn't: a locked phone shows the subject. A code that isn't eight letters throws. The panel shows the same words while somebody designs the mail.
 
-#### `code_letter(type, from, sender_name, to, game, code, tr, design, pictures)`
-The mail with a code. It puts the words of `code_words` into the design of the game with `write_code`. `names` says how the HTML calls the pictures, like `cid:qr-0`. Their bytes come into the letter later.
+#### `code_letter(type, from, sender_name, to, game, code, tr, design, names, to_stranger)`
+The mail with a code. It puts the words of `code_words` into the design of the game with `write_code`. `names` says how the HTML calls the pictures, like `cid:qr-0`. Their bytes come into the letter later. With `to_stranger` the name of the game isn't in the subject: a code from an address of ours to a mailbox nobody proved may reach somebody who never heard of the game, and that name is a text of its developer.
 
 #### `test_letter(from, sender_name, to, game, tr)`
 A mail of text alone that shows an owner that an account works.

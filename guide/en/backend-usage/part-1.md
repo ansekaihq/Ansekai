@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is a game backend. Developers put their games on it, and players play those games. Every game uses some resources: database reads and writes, plugin runs (a plugin is a Luau script that runs on the server), loops (a loop is a script that runs again and again on a timer, a "tick"), rooms (live play sessions), files, and cache. The `usage` module counts all of that, turns it into dollars, and enforces limits.
+Ansekai is a game backend. Developers put their games on it, and players play those games. Every game uses some resources: database reads and writes, plugin runs (a plugin is a Luau script that runs on the server), loops (a loop is a script that runs again and again on a timer, a "tick"), rooms (live play sessions), files, cache, and mails from an address of ours (`name@ansekai.games`, see [backend-game-mail](../backend-game-mail/README.md)). The `usage` module counts all of that, turns it into dollars, and enforces limits.
 
 It does four jobs.
 
@@ -16,13 +16,13 @@ It also has two HTTP routes. `GET /api/costs` gives the page Costs what every ga
 ## How it works from start to finish
 
 ```
-request / loop tick / plugin run / room tick / file transfer
-        |  add_read / add_write / add_run / add_tick / add_files / add_loop_memory
+request / loop tick / plugin run / room tick / file transfer / mail from an address of ours
+        |  add_read / add_write / add_run / add_tick / add_files / add_mail / add_loop_memory
         v
    Meter (memory, per game)            cpu::Scope  --> windows (per game, 1 second)
         |  flush() every few seconds (main.cpp tick "usage")
         v
- PostgreSQL: realtime_usage, plugin_usage, loop_usage, storage_usage (per game, per month), usage_days (per game, per day)
+ PostgreSQL: realtime_usage, plugin_usage, loop_usage, storage_usage, mail_usage (per game, per month), usage_days (per game, per day)
         |
         |  share() thread, every 2 s:
         |     tell()        -> ScyllaDB signed_usage, kind "saves" (bytes per account per node), signed by this server
@@ -71,12 +71,13 @@ Includes `ansekai/db/database.hpp`, `<cstdint>`, `<map>`, `<set>`, `<string>`.
 #### `struct SpendRules`
 What the main tells every server about an account's spending. Fields:
 - `enforced` (default false): off without payments and for the unlimited plan.
-- `credit` (cents): the use of the month that nobody pays for: what the plan has, plus `free`.
+- `credit` (cents): the use of the month that nobody pays for: what the plan has, plus `free`. The plan is the best one the account had in this month, the main works that out.
 - `free` (cents): what the account used this month while payments were off.
 - `waiting` (map server to cents): servers that did not tell yet what they counted before payments ran. They are left out of the month, with these cents in their place.
 - `account` (cents): how much above the credit the account allows. 0 means nothing can be charged.
 - `games` (map game id to cents): the same per game. A game left out allows nothing.
 - `hard` (default -1): cents above the credit where running loops and rooms stop too. Below it the limit only stops new things. -1 means "same as account" (in practice the parser makes it at least `account`).
+- `runs` (default -1): how many plugin runs of the month cost nothing. A better plan that ended within the month still counts here, and this server knows only the plan of now. -1 stands for rules of an older main, then the runs of the plan of now count.
 - `multiplier` (default 1): what use on regions above the free ones counts for. Above 1 only on the Solo plan.
 - `extra_regions`: set of game ids that open rooms in every region. Solo pays for it.
 
@@ -93,7 +94,7 @@ Where an account stands this month, in cents: `used`, `credit`, `free` (the part
 Declared here.
 
 #### `bool over_limit(const std::string &game_id)`
-Is the game over what its overage limits allow? If yes, everything that costs stops until the month ends or a limit goes up. Sign in and Player Data go on, because the plan pays for them.
+Is the game over what its overage limits allow? If yes, everything that costs stops until the month ends or a limit goes up. Sign in and Player Data go on, because the plan pays for them. Of the mails from an address of ours only codes go on.
 
 #### `void check_limits(db::Database &)`
 Compares the use of this server's games with their limits and updates the blocked set. The `share` thread calls it.
@@ -109,15 +110,16 @@ Includes the database, the HTTP router, and standard headers (`<chrono>`, `<mute
 - `kFileDownloadDollarsPerGb = 0.08`: files cost by what leaves the server. Keeping them is inside the plan.
 - `kReadDollarsPerGb = 0.10`, `kWriteDollarsPerGb = 0.20`: the traffic of the Realtime Database, the Cache and Content.
 - `kDollarsPerMillionRuns = 0.20`: only runs above what the plan includes.
+- `kDollarsPerThousandMails = 0.20`: mails from an address of ours. One over a mail server of the developer costs nothing. The settings of a game show the same number (`post::overview` in `game_mail`).
 
 #### `struct Traffic`
-The counts for one game that are not yet in the database. All `int64_t`, default 0: `read`, `write`, `runs`, `errors`, `micros` (time inside plugin code), `cpu_micros` (plugin CPU), `run_byte_seconds` (plugin memory over time), `ticks`, `tick_errors`, `tick_micros`, `tick_cpu_micros`, `loop_byte_seconds`, `file_downloads` (bytes to game clients), `file_uploads`.
+The counts for one game that are not yet in the database. All `int64_t`, default 0: `read`, `write`, `runs`, `errors`, `micros` (time inside plugin code), `cpu_micros` (plugin CPU), `run_byte_seconds` (plugin memory over time), `ticks`, `tick_errors`, `tick_micros`, `tick_cpu_micros`, `loop_byte_seconds`, `file_downloads` (bytes to game clients), `file_uploads`, `mails` (only those from an address of ours).
 
 `room_ticks`, `room_cpu_micros` and `room_byte_seconds` are the part of the three loop counts that rooms used. The bill makes no difference between them, the page Costs does.
 
 #### `class Meter`
 Counts in memory. One change can reach many listeners, so each cannot cost a database write. Members: `mutex_` (guards `games_`), `flush_mutex_` (taken before `mutex_`), `games_` (map game id to `Traffic`). Methods are documented in `usage.cpp` below.
-- `add_read`, `add_write`, `add_run`, `add_tick`, `add_ticks`, `add_files`, `add_loop_memory`, `pending`, `flush`, `hold_flush`.
+- `add_read`, `add_write`, `add_run`, `add_tick`, `add_ticks`, `add_files`, `add_mail`, `add_loop_memory`, `pending`, `flush`, `hold_flush`.
 
 #### `Meter &meter()`
 The one meter of this process.
@@ -200,7 +202,7 @@ Anonymous namespace state: `blocked_mutex` (shared mutex), `blocked` (games over
 Rounds dollars times 100 to whole cents.
 
 #### `SpendRules parse_rules(const std::string &text)`
-Parses the JSON text of `users.spend_rules`. Invalid or non-object JSON gives default rules (not enforced). Reads `enforced`, `credit`, `account`, `hard` (made at least `account`, so a missing `hard` of -1 becomes `account`), `multiplier` (at least 1), `extraRegions` (array of strings), `games` (object of integer cents; non-integers are skipped). Never throws on bad JSON.
+Parses the JSON text of `users.spend_rules`. Invalid or non-object JSON gives default rules (not enforced). Reads `enforced`, `credit`, `free`, `waiting`, `account`, `hard` (made at least `account`, so a missing `hard` of -1 becomes `account`), `runs`, `multiplier` (at least 1), `extraRegions` (array of strings), `games` (object of integer cents; non-integers are skipped). Never throws on bad JSON.
 
 #### `std::string this_month(Database &)`
 Asks PostgreSQL for the current UTC month as `YYYY-MM`.
@@ -212,7 +214,7 @@ Sends the "overage limit" mail once per account, game and month. A node does not
 The core of limit enforcement. The work for one account (steps 3 to 7) is in `compare`, called through `unless_gone`: an account that is deleted at that very moment is left out, and the others still have their turn. Any other error ends the round. Steps:
 1. Read this server's name and the month.
 2. Select owners that have a game that is not deleted, whose home is empty or this server, and whose `spend_rules` has `enforced: true`.
-3. For each owner: parse rules, find the plan, call `month_spend`, turn the total to cents, and compute `overage = max(used - credit, 0)`. No overage means skip.
+3. For each owner: parse rules and ask `used_under` what the month comes to: it calls `month_spend` with the free runs and the multiplier of the rules and without the servers that are `waiting`, turns the total to cents, and adds the cents that stand for those servers. Then `overage = max(used - credit, 0)`. No overage means skip.
 4. `account_reached = overage >= rules.account`; `account_stopped = overage >= rules.hard`.
 5. Sum the per-game weights from `spend.games`. For each live game of the owner on this server, the overage is shared by weight: `share = overage * (game dollars / weights)`. A game that used nothing has no part.
 6. A game is blocked if the account is reached, or its share is at least its own limit (0 if not listed). It is stopped if the account is stopped, or share is at least its limit plus `hard - account`.
@@ -229,10 +231,10 @@ Edge cases: games that are blocked only get unblocked when a later check no long
 Reads `spend_rules` of the user. No row gives default rules. Used by billing and `rooms/rooms.cpp` (checks `extra_regions`).
 
 #### `Standing standing_of(Database &, user_id)`
-Reads plan and rules, calls `month_spend` for the current month, fills `used`, `credit`. `overage` and `reached` are filled only when `enforced`. `reached` needs overage above 0 and at least `account`. Unknown user gives an empty standing. Used by billing.
+Reads the rules, asks `used_under` for the current month, fills `used`, `credit` and `free`. `overage` and `reached` are filled only when `enforced`. `reached` needs overage above 0 and at least `account`. Unknown user gives an empty standing. Used by billing.
 
 #### `bool over_limit(const std::string &game_id)`
-Shared-locks and returns whether the game is in `blocked`. Called by `players/routes.cpp` (for every module except `auth` and `data`), `plugins/routes.cpp`, `loops/loops.cpp`.
+Shared-locks and returns whether the game is in `blocked`. Called by `players/routes.cpp` (for every module except `auth` and `data`), `plugins/routes.cpp`, `loops/loops.cpp`, and for mails from an address of ours by `game_mail` (`routes.cpp`, `order.cpp`, `sender.cpp`).
 
 ### `Ansekai/backend/src/usage/accounts.cpp` — cloud-save sharing between servers
 
@@ -254,7 +256,7 @@ For every account that owns a game here (home empty or this server), computes cu
 Reads all distinct `games.owner_id`, a hundred at a time, and asks `shared::heard` for the signed `saves` rows and `account_usage` with an `IN (...)` list. If one of them fails (no rows result), `answered` becomes false and that batch is skipped. For each answered account it counts `servers` and adds up the signed bytes of the other members into `others`. An unsigned row counts only for a member from before signed rows (`shared::from_before`) that wrote it itself, and in the place of the signed one the same member wrote last; its own row only as a server. Results are stored in `elsewhere` under the mutex with `servers` at least 1. Returns whether everything answered.
 
 #### `void tell_months(Database &, self)`
-Tells ScyllaDB the monthly totals of this server, for the current and the last month (so a server that was away tells its month when it comes back). One PostgreSQL query unions `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` and groups by owner and month (runs, read/write/download/upload bytes, loop byte-seconds); a second does the same for ticks and CPU/memory of loops and plugins. The second query's rows go to `monthly_compute` first, then the first query's rows go to `monthly_usage`. Results are inserted into `monthly_compute` and `monthly_usage` (insert failures are ignored here). All numbers of an account and month together then go out as one signed row with `shared::tell`; that row feeds `remote` on other servers, the two tables only the members from before it. When every row went through, one more says until when this server told everything (`kTold` under the id `kEverybody`): an account without a row has used nothing here until then.
+Tells ScyllaDB the monthly totals of this server, for the current and the last month (so a server that was away tells its month when it comes back). One PostgreSQL query unions `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` and groups by owner and month (runs, read/write/download/upload bytes, loop byte-seconds); a second does the same for ticks and CPU/memory of loops and plugins. The second query's rows go to `monthly_compute` first, then the first query's rows go to `monthly_usage`. Results are inserted into `monthly_compute` and `monthly_usage` (insert failures are ignored here). A third query adds the `mails` of `mail_usage`; they are in the signed row only, the older tables have no column for them. All numbers of an account and month together then go out as one signed row with `shared::tell`; that row feeds `remote` on other servers, the two tables only the members from before it. When every row went through, one more says until when this server told everything (`kTold` under the id `kEverybody`): an account without a row has used nothing here until then.
 
 #### `int64_t account_limit(Database &, user_id, plan_id)`
 Looks up the plan (it dereferences the result without a check, so the plan id must be valid). If nothing is heard about the account, returns the plan's `storage_bytes` (soft). If the numbers are fresh (under 15 s), returns `max(plan - others.total(), 0)`. If stale (cut off from the others), returns what is kept here plus an even share of what is left: `here + left / servers`. Used by `saves_fit`, `data/leases.cpp`, `storage/routes.cpp`, `cache/routes.cpp`.
@@ -314,10 +316,10 @@ A number of a signed row or of a text column. Nothing below zero, and 0 for what
 `kGigabyte` and `kBytesInMegabyte` (decimal, 1000-based), `kSecondsInMinute`, `kSecondsInDay`. The prices are in `usage.hpp`, the page Costs uses them too.
 
 #### `struct Month` (anonymous)
-What a game or account used in a month, as doubles: `read`, `write`, `downloads`, `runs`, `plugin_cpu_micros`, `plugin_byte_seconds`, `ticks`, `loop_cpu_micros`, `loop_byte_seconds`. `operator+` adds fieldwise.
+What a game or account used in a month, as doubles: `read`, `write`, `downloads`, `runs`, `plugin_cpu_micros`, `plugin_byte_seconds`, `ticks`, `loop_cpu_micros`, `loop_byte_seconds`, `mails`. `operator+` adds fieldwise.
 
 #### `struct Costs`
-Dollars: `traffic`, `downloads`, `runs`, `plugin_cpu`, `plugin_memory`, `loop_memory`, `loop_cpu`, `ticks`. Methods `plugins()` (runs + cpu + memory), `loops()` (memory + cpu + ticks), `total()`.
+Dollars: `traffic`, `downloads`, `runs`, `plugin_cpu`, `plugin_memory`, `loop_memory`, `loop_cpu`, `ticks`, `mails`. Methods `plugins()` (runs + cpu + memory), `loops()` (memory + cpu + ticks), `total()`.
 
 #### `struct Running`
 What this server's loops do now: `bytes`, `ticks` per second, `micros` of code per second. Used to estimate the rest of the month.
@@ -326,13 +328,13 @@ What this server's loops do now: `bytes`, `ticks` per second, `micros` of code p
 Converts byte-seconds to megabyte-minutes.
 
 #### `Costs costs_of(const Month &, int64_t included_runs)`
-The price list in code. Traffic: read per GB times 0.10 plus write per GB times 0.20. Downloads at `kFileDownloadDollarsPerGb`. Runs: only above `included_runs`, per million. Plugin CPU seconds, plugin memory, loop memory, loop CPU seconds and ticks per million with the constants from the header.
+The price list in code. Traffic: read per GB times 0.10 plus write per GB times 0.20. Downloads at `kFileDownloadDollarsPerGb`. Runs: only above `included_runs`, per million. Plugin CPU seconds, plugin memory, loop memory, loop CPU seconds, ticks per million and mails per thousand with the constants from the header.
 
 #### Macros `ANSEKAI_MONTH_COLUMNS`, `ANSEKAI_MONTH_JOINS`, `ANSEKAI_CLOSED_MONTH_JOINS`
-SQL text pieces. `ANSEKAI_MONTH_COLUMNS` lists nine `COALESCE` columns (read, write, download, runs, plugin cpu, plugin byte-seconds, ticks, loop cpu, loop byte-seconds). `ANSEKAI_MONTH_JOINS` left-joins the four usage tables (`realtime_usage` as t, `plugin_usage` as p, `loop_usage` as l, `storage_usage` as f) for the running UTC month. `ANSEKAI_CLOSED_MONTH_JOINS` does it for a month given as `$2::date`. The column order must match `month_from`.
+SQL text pieces. `ANSEKAI_MONTH_COLUMNS` lists ten `COALESCE` columns (read, write, download, runs, plugin cpu, plugin byte-seconds, ticks, loop cpu, loop byte-seconds, mails). `ANSEKAI_MONTH_JOINS` left-joins the five usage tables (`realtime_usage` as t, `plugin_usage` as p, `loop_usage` as l, `storage_usage` as f, `mail_usage` as m) for the running UTC month. `ANSEKAI_CLOSED_MONTH_JOINS` does it for a month given as `$2::date`. The column order must match `month_from`.
 
 #### `Month month_from(const Row &, size_t first, const Traffic &pending)`
-Reads nine numbers starting at column `first` and adds the meter's pending counts, so the result includes use not yet flushed.
+Reads ten numbers starting at column `first` and adds the meter's pending counts, so the result includes use not yet flushed.
 
 #### `Month local_month(Database &, account, Running &)`
 For every game of the account on this server (deleted ones too, since their use stays on the bill) sums `month_from` with pending, and adds each game's `loops::live` memory, ticks and micros into `running`.
@@ -349,7 +351,7 @@ The handler of `GET /api/game/usage?id=<game id>`.
 - Takes `meter().hold_flush()` while it reads the database row and `pending`, so a flush in between cannot show a count in neither place or both. Then unlocks.
 - Computes the game's `Month` and `Costs`, the account bytes, cache usage, live loop state.
 - Computes the account bill and a month-end estimate: the remaining time continues at the pace so far (the first day counts as a whole day so a quiet start does not explode). Loops of this server keep their present rate; other servers' loop numbers use the pace.
-- Returns JSON with sections `storage`, `live`, `bill`, `prices`, `realtime`, `plugins`, `loops`, `files`. `cpuPercent` comes from `cpu::percent`; `budgetPercent` is loop micros per second over the plan's `loop_budget_ms`.
+- Returns JSON with sections `storage`, `live`, `bill`, `prices`, `realtime`, `plugins`, `loops`, `files`, `mails` (`count` and `dollars`). `cpuPercent` comes from `cpu::percent`; `budgetPercent` is loop micros per second over the plan's `loop_budget_ms`.
 - Reads the plan with a dereference that assumes the plan id is valid.
 
 #### `Meter::add_read(game_id, bytes)` / `Meter::add_write(game_id, bytes)`
@@ -367,6 +369,9 @@ Adds ticks a room on another server ran for a game of this one. They come togeth
 #### `Meter::add_files(game_id, downloaded, uploaded)`
 Adds file bytes. Called in `storage/routes.cpp`.
 
+#### `Meter::add_mail(game_id)`
+Counts one mail that went out from an address of ours, a test too. Called in `game_mail/sender.cpp` on the home of the game, once, after the outcome is written down. A game above its overage limit isn't counted: only its codes still go out then, and those are on us.
+
 #### `Meter::add_loop_memory(game_id, byte_seconds, room = false)`
 Adds loop memory over time. Called in `loops/loops.cpp`, `rooms/rooms.cpp`, `rooms/network.cpp`.
 
@@ -379,7 +384,7 @@ Copy of the unflushed counts (empty if none).
 Returns a `unique_lock` on `flush_mutex_`. Hold it while reading the database and `pending()` together.
 
 #### `void Meter::flush(Database &)`
-Takes `flush_mutex_`, then moves the whole map out under `mutex_`. For each game it opens a transaction and upserts into `realtime_usage`, `plugin_usage`, `loop_usage` and `storage_usage` (`ON CONFLICT (game_id, month) DO UPDATE` adding the numbers). The insert uses `SELECT ... FROM games WHERE id = $1`, so a deleted game inserts nothing and does not block others. On any exception, the remaining games (the failing one included) are added back into the live map and the exception is rethrown, so money counts are never lost. Called from `main.cpp` (a "usage" tick and at shutdown).
+Takes `flush_mutex_`, then moves the whole map out under `mutex_`. For each game it opens a transaction and upserts into `realtime_usage`, `plugin_usage`, `loop_usage` and `storage_usage` (`ON CONFLICT (game_id, month) DO UPDATE` adding the numbers), and into `mail_usage` when the game sent any mails. The insert uses `SELECT ... FROM games WHERE id = $1`, so a deleted game inserts nothing and does not block others. On any exception, the remaining games (the failing one included) are added back into the live map and the exception is rethrown, so money counts are never lost. Called from `main.cpp` (a "usage" tick and at shutdown).
 
 #### `Meter &meter()`
 Function-local static `Meter`.
@@ -419,10 +424,10 @@ Adds what waited in the meter to the row of today in `usage_days`. `Meter::flush
 Months, days and what still waits in the meter, all under `hold_flush()`. What waits belongs to today.
 
 #### `use_json(games)`, `use_from(body)`
-How servers tell each other. `use_from` takes nothing for granted: ids that are no UUID, days outside of 1 to 31 and lists that are too short are left out, numbers are held between 0 and 1e18.
+How servers tell each other. `use_from` takes nothing for granted: ids that are no UUID, days outside of 1 to 31 and lists with fewer than 12 numbers (`kNumbersBefore`) are left out. A day has 13 (`kNumbers`), a server that knows no mails yet sends 12. Numbers are held between 0 and 1e18.
 
 #### `services_json(parts, paid_runs)`
-Dollars and amounts of `rooms`, `plugins`, `realtime`, `files`, `loops` and `mixed`. A service without any use isn't there.
+Dollars and amounts of `rooms`, `plugins`, `realtime`, `files`, `mails`, `loops` and `mixed`. A service without any use isn't there.
 
 #### `paid_runs(games, included)`
 The plan of that month pays for the first runs over all games. It is the best plan the account had in the month, from `billing::plan_of_month` like on the bill. The day they are used up, each game pays its share of what is above, and after that everything. Day 0 is the use no day is known of, it comes first.
@@ -433,7 +438,7 @@ Deletes days older than the twelve months before this one, 5000 at a time. The t
 #### `show_costs(request)`: `GET /api/costs?month=2026-12`
 Without a month it takes the one that runs. 401 `not_signed_in`, 400 `invalid_month` for a month the account has nothing to pick, 429 above 60 a minute.
 - `ask_homes` asks every server that has games of the account, all at once, with a member ticket of purpose `costs`. A server only speaks for games that live on it. The region of one that doesn't answer goes into `silent`.
-- `games` has each game with `dollars`, `undatedDollars`, `services` and `days` (the day, then dollars of rooms, plugins, realtime, files and loops). A deleted game is there when it cost something.
+- `games` has each game with `dollars`, `undatedDollars`, `services` and `days` (the day, then dollars of rooms, plugins, realtime, files, loops and mails). A deleted game is there when it cost something.
 - In the month that runs: `today`, `estimatedDollars` (the pace so far, the first day counts as a whole one), `free` while payments are off, else `plan` with the credit and what is used of it, the same numbers as on the page Balance.
 
 #### `member_costs(request)`: `GET /api/network/costs?month=`
@@ -450,6 +455,8 @@ The answer of a node: `use_of` for the account of the ticket. Anything else gets
 | `kReadDollarsPerGb` | 0.10 | Realtime/cache reads to clients |
 | `kWriteDollarsPerGb` | 0.20 | Writes |
 | `kDollarsPerMillionRuns` | 0.20 | Plugin runs above the plan's `included_runs` |
+| `kDollarsPerThousandMails` | 0.20 | Mails from an address of ours |
+| `kNumbers`, `kNumbersBefore` (costs) | 13, 12 | Numbers of a day between servers, now and before mails were counted |
 | `kMonths` (costs) | 13 | Months to look at, the one that runs included; older days are deleted |
 | `kLooks` (costs) | 60 a minute | `GET /api/costs` for each user |
 | `kTicket` (costs) | 60 s | How long the ticket for a node holds |
@@ -468,7 +475,7 @@ The answer of a node: `use_of` for the account of the ticket. Anything else gets
 | `spend_every` | `config.spend_check_seconds` | How often `check_limits` runs. Set in `core/config.cpp` from the env var `ANSEKAI_SPEND_CHECK_EVERY`, default 30, at least 1 |
 | `region_multiplier` | 2.0 +0.1 per region after 2, max 3.0 | Cost multiplier of paid regions |
 
-ScyllaDB tables used: `signed_usage`, and `account_usage`, `monthly_usage`, `monthly_compute` for members from before it. PostgreSQL tables: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `usage_days`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`, `network_removed`, `network_forgotten`.
+ScyllaDB tables used: `signed_usage`, and `account_usage`, `monthly_usage`, `monthly_compute` for members from before it. PostgreSQL tables: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `mail_usage`, `usage_days`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`, `network_removed`, `network_forgotten`.
 
 ## Things that bite
 
@@ -486,7 +493,7 @@ ScyllaDB tables used: `signed_usage`, and `account_usage`, `monthly_usage`, `mon
 - `percent` can be above 100 because threads add up.
 - `tell` writes the whole number, not a difference, so a lost insert heals on the next change or the 60 s rewrite.
 - `tell_months` ignores failed inserts and relies on repeating every 30 s.
-- The order of `ANSEKAI_DAY_COLUMNS`, `numbers_of` and `parts_of` in `costs.cpp` is one, and it is what servers tell each other. A new number goes to the end.
+- The order of `ANSEKAI_DAY_COLUMNS`, `numbers_of` and `parts_of` in `costs.cpp` is one, and it is what servers tell each other. A new number goes to the end, and a server that doesn't send it yet still counts (`kNumbersBefore`).
 - The macros' column order and `month_from`'s indexes must stay in sync. In `game_usage` the month columns start at index 10.
 
 ## How to change it

@@ -4,8 +4,8 @@
 
 `Ansekai/backend/tests`, backend'in test klasörüdür. Backend, `ansekai` adlı sunucu programıdır (oyun backend'i: hesaplar, oyunlar, odalar, dosyalar, faturalama ve fazlası). Bu klasörde üç çeşit test var. Her çeşit başka bir soruya cevap verir.
 
-1. **Birim testleri** (C++, `CMakeLists.txt`'in yanındaki 16 program). Birim testi tek bir fonksiyonu ya da sınıfı çağırır ve sonucu kontrol eder. Sunucu, veritabanı, ağ yoktur. Örnek: `auth_test.cpp` içindeki `passwords_verify()` bir parolayı hash'ler, doğru parolanın doğrulandığını, yanlışın doğrulanmadığını kontrol eder.
-2. **Uçtan uca testler, "e2e"** (Python, `e2e/` içinde). Çalıştırıcı `e2e/__main__.py` gerçek `ansekai` programını gerçek bir PostgreSQL veritabanıyla (ağ kullanımı için bir ScyllaDB konteyneriyle) başlatır, sahte dış servisleri (sahte Google, sahte Paddle, sahte itch.io, sahte mail sunucusu, sahte Discord/Telegram, sahte GitHub/mağaza/AWS) açar, sonra sunucuyla gerçek bir istemci gibi HTTP, WebSocket, TCP, UDP ve QUIC üzerinden konuşur. Küçük Node betikleri (`*.mjs`) Web SDK'yı oynar. Bir kontrol başarısız olursa çalışma `FAILED in <test>: <ad>` yazar ve 1 koduyla çıkar.
+1. **Birim testleri** (C++, `CMakeLists.txt`'in yanındaki 17 program). Birim testi tek bir fonksiyonu ya da sınıfı çağırır ve sonucu kontrol eder. Sunucu, veritabanı, ağ yoktur. Örnek: `auth_test.cpp` içindeki `passwords_verify()` bir parolayı hash'ler, doğru parolanın doğrulandığını, yanlışın doğrulanmadığını kontrol eder.
+2. **Uçtan uca testler, "e2e"** (Python, `e2e/` içinde). Çalıştırıcı `e2e/__main__.py` gerçek `ansekai` programını gerçek bir PostgreSQL veritabanıyla (ağ kullanımı için bir ScyllaDB konteyneriyle) başlatır, sahte dış servisleri (sahte Google, sahte Paddle, sahte itch.io, sahte mail sunucusu, sahte Amazon SES, sahte Discord/Telegram, sahte GitHub/mağaza/AWS) açar, sonra sunucuyla gerçek bir istemci gibi HTTP, WebSocket, TCP, UDP ve QUIC üzerinden konuşur. Küçük Node betikleri (`*.mjs`) Web SDK'yı oynar. Bir kontrol başarısız olursa çalışma `FAILED in <test>: <ad>` yazar ve 1 koduyla çıkar.
 3. **Fuzzer'lar** (libFuzzer ile C++, `fuzz/` içinde). Fuzzer, bir ayrıştırıcıya, resim okuyucusuna ya da Luau sandbox'ına rastgele bayt verir; çökme, sızıntı ya da kural ihlali olmadığını kontrol eder. Sadece clang ve `ANSEKAI_FUZZ=ON` ile derlenir.
 
 Bir de küçük bastırma dosyaları var (`lsan.supp`, `tsan.supp`, `ubsan.supp`). Sanitizer'lara hangi bilinen üçüncü taraf bulgularını yok sayacaklarını söyler. `ubsan-no-descriptors.supp` ise yalnızca descriptor'ları bilerek tüketen `test_file_limit` sunucusu içindir.
@@ -35,7 +35,7 @@ geliştirici / CI                     (testleri kim çağırır)
 backend/tests
   |-- birim testleri -- ansekai_core (sunucu kodunun kütüphanesi) ile bağlanır, fonksiyonlarını çağırır
   |-- e2e çalıştırıcı - gerçek `ansekai` programını ve node'ları başlatır, sonra onlarla konuşur
-  |      |-- sahteler: Google, Paddle, itch.io, SMTP, Discord/Telegram alıcısı, operations sahteleri
+  |      |-- sahteler: Google, Paddle, itch.io, SMTP, Amazon SES, Discord/Telegram alıcısı, operations sahteleri
   |      |-- PostgreSQL ve ScyllaDB önünde FaultProxy (bağlantıyı kesebilir)
   |      |-- gerçek PostgreSQL (psql, createdb, dropdb) ve ScyllaDB (docker içinde cqlsh)
   |      '-- yardımcılar: ansekai_smoke (native SDK derlemesi), Node betikleri (Web SDK), aioquic (WebTransport)
@@ -66,6 +66,8 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/fuzz.py` | rastgele düşmanca istekler | [part 2](part-2.md#ansekaibackendtestse2efuzzpy--rastgele-düşmanca-istekler) |
 | `e2e/game_mail.py` | oyunların mail hesapları, oyuncuların kodları, şablonlar, QR kodlar ve resimler, tercihler ve kuyruk | [part 2](part-2.md#ansekaibackendtestse2egame_mailpy-oyunların-oyuncularına-mailleri) |
 | `e2e/mailserver.py` | bir müşterinin olabilecek her kötü alışkanlığı taşıyan mail sunucusu | [part 2](part-2.md#ansekaibackendtestse2emailserverpy-kötü-alışkanlıkları-olan-bir-mail-sunucusu) |
+| `e2e/ready_mail.py` | oyunların mailleri için bizim adreslerimiz: kontrol, adlar, testçiler, sınırlar, Amazon ile dertler, node'lar | [part 2](part-2.md#ansekaibackendtestse2eready_mailpy-bizim-adreslerimizden-giden-mailler) |
+| `e2e/amazon.py` | testlerin Amazon SES'i, tenant'ları ve kuyruğuyla | [part 2](part-2.md#ansekaibackendtestse2eamazonpy-testlerin-amazon-sesi) |
 | `e2e/games.py` | oyunlar, modüller, oyuncular, SDK erişimi | [part 2](part-2.md#ansekaibackendtestse2egamespy--oyunlar-modüller-oyuncular-sdk-erişimi) |
 | `e2e/jams.py` | game jam'ler: kodlar, yerler, limitler ve bitişleri, kodla kayıt, hediyeler, node'lar | [part 7](part-7.md#ansekaibackendtestse2ejamspy--game-jamler) |
 | `e2e/kumi.mjs` | panelin Kumi derleyicisine Node köprüsü | [part 2](part-2.md#ansekaibackendtestse2ekumimjs--panelin-kumi-derleyicisine-node-köprüsü) |
@@ -132,7 +134,7 @@ Her test fonksiyonunun ne kanıtladığını gösteren tek satırlık liste içi
 - **Tek bir başarısız kontrol tüm e2e çalışmasını durdurur.** `e2e/harness.py` içindeki `check(condition, name)`, `FAILED in <test>: <ad>` yazar ve `sys.exit(1)` çağırır. Bir test, iddiaların listesidir; ilk yanlış iddia her şeyi bitirir. Ayrıntı: [part 2, harness](part-2.md#ansekaibackendtestse2eharnesspy--her-e2e-dosyasının-ortak-tabanı).
 - **Planın bir sırası var.** `e2e/__main__.py` içindeki `PLAN`, `Step(suite, test, gives, needs, named)` listesidir. Sıra önemlidir, çünkü sonraki testler önceki testlerin durumunu kullanır. `named=True` adımlar (fuzz, soak, load, latency, stress) sadece adıyla isterseniz çalışır. Bkz. [part 1, çalıştırıcı](part-1.md#ansekaibackendtestse2e__main__py--e2e-çalıştırıcı-plan-ad-seçimi-ortam-sunucu-başlatma-ve-durdurma).
 - **İki kimlik.** *Sahip* (panel oturum cookie'si, `/api/game/...` ile konuşur) ve *oyuncu* (`X-Ansekai-Key` başlığındaki oyun anahtarı ve bearer token, `/api/realtime/...`, `/api/rooms/...` ile konuşur).
-- **Gerçek servis yok, sahte var.** Google, Paddle, SMTP, Discord/Telegram, GitHub/npm/mağaza/AWS testlerin içindeki küçük sahte sunuculardır. Gerçek dış dünyaya hiçbir şey çıkmaz.
+- **Gerçek servis yok, sahte var.** Google, Paddle, SMTP, Amazon SES, Discord/Telegram, GitHub/npm/mağaza/AWS testlerin içindeki küçük sahte sunuculardır. Gerçek dış dünyaya hiçbir şey çıkmaz.
 - **Hata enjeksiyonu.** Sunucu PostgreSQL ve ScyllaDB'ye `FaultProxy` üzerinden bağlanır (modlar `up`, `down`, `hang`); testler veritabanlarını durdurmadan bozabilir. Bkz. [part 2, faultproxy](part-2.md#ansekaibackendtestse2efaultproxypy--bir-hattı-bozabilen-tcp-proxysi).
 - **Sanitizer'lar ve fuzzer'lar.** Aynı e2e çalışması CI'da ThreadSanitizer ve AddressSanitizer + UndefinedBehaviorSanitizer ile tekrarlanır. Fuzzer'lar her gece çalışır.
 

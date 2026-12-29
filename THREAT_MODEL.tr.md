@@ -73,6 +73,7 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 | Oyun token sırrı | oyun başına, veritabanı | oyuncu tokenlarını, depolama linklerini, realtime imleçlerini imzalar |
 | Oyuncu parolaları ve oturumları | veritabanı (Argon2id özetleri, token'ın SHA-256'sı) | hesap ele geçirme |
 | Oyunların mail hesaplarının girişleri | oyunun home'undaki veritabanı `game_mail_accounts.password`, ait oldukları sunucuyla birlikte AES-256-GCM ile kilitli | geliştirici adına mail göndermek |
+| Amazon SES anahtarı | main'in ayar dosyası (`ANSEKAI_SES_*`); yalnız oyunların domain'inden mail atabilen ve tek bir kuyruğu okuyabilen bir IAM kullanıcısı (`deploy/ses.sh`) | oyunların adreslerinden mail atmak |
 | Paddle API anahtarı ve webhook sırrı | env dosyası | ödemeler |
 | Telegram token'ı | `site_settings.alerts` (`site/ARCHITECTURE.md`) | uyarı kanalı |
 | Oyuncu dosyaları ve bulut kayıtları | Kura (`config.storage_path`) ve PostgreSQL | oyuncu gizliliği |
@@ -239,12 +240,14 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/games`, `/api/game`, `/api/game/*` (modüller, limitler, sdk'lar, tokenlar, oyuncular, plugin'ler, loop'lar, odalar, world'ler, data, cache, storage, content, usage, metrics) | oyun sahibi | `request_user` + sahiplik; `refuse_held`; kilitli oyun 423; sahibi olmayan 404 | IP başına `site_limit` 3000/dk |
 | `/api/deploy-keys*` | sahip (yalnız çerez oturumu) | bir anahtar asla anahtar yönetemez | site sınırı |
 | `/api/game/mail*` | sahibin kendisi | giriş ve sahiplik, deploy anahtarı ve program değil; node'da bir insanın bileti | sahip başına: saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım, QR kodlu 60 önizleme, 120 bakış ve 600 resim, 10 dakikada 120 kaydedilen şablon |
+| `GET /api/mail/ready`, `POST /api/mail/limit`, `/api/mail/testers*` | giriş yapmış kullanıcı, kendi hesabı için | `request_user`, program giremez; oyun bu hesabın olmalı | 10 test kullanıcısı, günde 10 davet, bir adrese bütün hesaplardan günde bir |
 | `/api/deploy/whoami` ve 26 `kRoutes` | deploy anahtarı | anahtar özeti, kapsam read/write/publish/delete, oyun id; node'da ve banlı sahip için reddedilir (`auth/deploy_keys.cpp`) | route kapsamı |
 | `/api/billing*` | sahip | giriş, ödemeler açık, şartlar, aralıklar, oyun sahipliği | hesap başına saatte: 10 bakiye yükleme, 20 checkout, 20 müşteri sayfası, reddedilen tahsilat için 3 yeniden deneme |
 | `GET /api/costs` | giriş yapmış kullanıcı | `request_user`; sadece hesabın oyunları; kendi listesindeki bir ay; node'a üye biletiyle sorulur ve sadece kendinde yaşayan oyunlar için konuşur | hesap başına dakikada 60 |
 | `GET /api/jam`, `/api/jam/logo`, `/api/jams/shown` | herkes | yok; bir jam'in ne verdiğini ve insan alıp almadığını söyler, kodunu asla; bir jam'in sayfası kaç kişinin katıldığını söyler, sadece bir sayı, kim oldukları asla; logo sadece resim olarak gider (`nosniff`, hiçbir şey çalıştırmayan bir politika) | adres başına dakikada 1200, üçü için tek sayaç |
 | `GET /api/jams`, `POST /api/jams/join`, `POST /api/jams/game` | giriş yapmış kullanıcı | `request_user`; askıdaki hesap katılamaz ve oyun taşıyamaz; sadece kendi oyunları kendi jam'lerinin yerine girer, hesabın satırı tutularak, ve plana asla yerinden fazla oyun gelmez; tek giriş yolu koddur ve sabit zamanda karşılaştırılır, linki herkese açık olabilir, bu yüzden kaç kişinin gireceğini yer sayısı söyler; kişilik yerler satır tutularak alınır ve kodla açılan hesap yerini aynı transaction'da alır, ön kayıt açıkken de | katılma ve oyun taşıma: hesap başına dakikada 10'ar |
 | `/api/admin/jams*` | admin | `admin_of` (başkasına 404); itch.io adresleri bir şey çekilmeden önce jam'in adına indirilir; logo en çok 400 KB'tır ve türü baytlarından anlaşılır; bir hediye en çok 24 aylık ücretli bir plan ya da kişi başına en çok 1000 dolardır, sadece jam'de olan ve yasaklı olmayanlara, her birine bir kez gider, aynısı bir dakika içinde ikinci kez kabul edilmez | arama: dakikada 20 |
+| `/api/admin/mail*` | admin | `admin_of` (diğerlerine 404); anahtar ancak aynı ayarlarla yapılan bir kontrol geri dönünce açılır; bir geliştiriciye verilen sayı Amazon'un aldığını geçmez | site limiti |
 | `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
 | `/api/admin/*`, `/api/setup` | admin / yerel kurulum | `admin_of` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404; kurulum: `is_local`, bir kez, kurulum kodu | site sınırı |
 | `/api/plan-requests` | sahip | giriş | site sınırı |
@@ -254,12 +257,14 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/metrics` | yerel panel veya scraper | `is_local` veya bearer token | yok |
 | `/api/health`, `/api/site*`, `/api/docs*` | herkes | yok | `/api/site` site sınırından muaf |
 | `GET, POST /api/mail/choices` | bir mailin altındaki linkin sahibi, node'da da | linkin sunucuca kilitlenmiş anahtarı | bir link için dakikada 30 basış |
+| `GET, POST /api/mail/tester` | bir davetteki ya da test mailindeki linki elinde tutan | linkin sunucunun yaptığı anahtarı; açmak hiçbir şeyi değiştirmez | bir link için dakikada 30 basış |
 
 #### Üye route'ları (diğer herkese 404)
 
 | Route | Kim çağırabilir | Auth kontrolü |
 |---|---|---|
 | `POST /api/network/join` | yeni üye, yalnız main'de (node 404 cevaplar) | katılım kodu (hash'i, kullanılmamış, bir saatten genç, bu ad için), ad, bölge, format, üye anahtarı, alınmamış, kaldırılmamış |
+| `POST /api/network/mail/send`, `/api/network/mail/name` | bir üye, yalnız main'de | üye bileti; yalnız bu üyede yaşayan bir oyun için. Main sahibi, planı, adresi ve bütün limitleri kendi veritabanından okur |
 | `POST /api/network/key`, `/rekey` | üye | üye sırrıyla HMAC kanıtı ve üye anahtarının imzası; yeni anahtar eskisiyle imzalı; `/rekey` bilet ister |
 | `POST /api/network/update` | main'den node'a | bilet |
 | `GET /api/network/release`, `/release/package` | üyeler | `X-Ansekai-Network-Key`; katı paket adı regex'i |
@@ -542,7 +547,7 @@ Yedekler: `deploy/scripts/backup.sh` yalnız root'un okuduğu (700) `/var/backup
 
 ## 12. Oyunların mailleri
 
-Bir geliştirici oyununa kendi mail hesaplarını bağlar; oyuncuların kodları ve sunucu kodunun mailleri bunlardan gider (`backend/src/game_mail/ARCHITECTURE.tr.md`). Her şey oyunun home'undadır. Burada güvenilmeyenler: geliştiricinin mail sunucusu ve adı, geliştiricinin yazdığı şeyler, sunucu kodu, oyuncuların adları ve adresleri, bir maili ya da linkini elinde tutan herkes.
+Bir geliştirici oyununa kendi mail hesaplarını bağlar ya da sitenin bir domain'inde adres alır; oyuncuların kodları ve sunucu kodunun mailleri buradan gider (`backend/src/game_mail/ARCHITECTURE.tr.md`). Amazon'la konuşmak dışında her şey oyunun home'undadır. Burada güvenilmeyenler: geliştiricinin mail sunucusu ve adı, geliştiricinin yazdığı şeyler, sunucu kodu, oyuncuların adları ve adresleri, bir maili ya da linkini elinde tutan herkes.
 
 ### Bir mail hesabının girişi
 
@@ -584,10 +589,26 @@ Bir geliştirici oyununa kendi mail hesaplarını bağlar; oyuncuların kodları
 - Böyle her mailin altında iki link durur: bu tipte istemiyorum, bu adresten istemiyorum. Bir linkin 256 bitlik rastgele bir anahtarı vardır ve sunucunun bir anahtarıyla kilitlidir (`game_mail/choices.cpp` içindeki `link_with`): uydurma bir link veritabanına sorulmadan biter ve tablonun bir kopyası hiçbir şey açmaz.
 - Bir linki açmak hiçbir şeyi değiştirmez, yalnız düğmesi değiştirir. Sayfada oyuncunun adresi yoktur, script çalıştırmaz ve hiçbir şey yüklemez. Mailin gittiği posta kutusundan söz eder: eski bir posta kutusu yenisi için hiçbir şeyi değiştirmez.
 
+### Bizim adreslerimiz
+
+Burada bütün oyunlar tek bir domain'i paylaşır. Bu yüzden biri onu diğerleri için bozamamalı ve başkası gibi görünememelidir.
+
+- Amazon'la yalnız main konuşur (`game_mail/post.cpp`). Başka bir sunucu maili üye biletiyle ve yalnız kendisinde yaşayan bir oyun için verir. Adres, sahip, plan, limitler ve test kullanıcıları main'in veritabanından gelir; diğer sunucunun bunlar için söylediği sayılmaz.
+- Bir ad 3 ile 32 arası harf, rakam ve tek tire alır. Sitenin adları, support gibi roller ve bilinen markalar kapalıdır, harf yerine rakam yazılsa da (`game_mail/ready.cpp` içindeki `closed_name`). Yalnız bir rol söyleyen, siteyi ya da bir markayı anan gönderen adı reddedilir. Bir kez mail atan ad oyununda kalır, oyun gidince 90 gün bekler.
+- Kodun mailleri yalnız adresini bizim bir mailimizle ya da Google ile kanıtlamış oyunculara gider (`players.email_sure_at`). Bir geliştiricinin mail hesabı üzerinden gelen kanıt yalnız o geliştirici için geçerlidir, çünkü o hesabın sunucusu kodları okuyabilir. Başka bir adrese giden kod; resim, gönderen adı ve konusunda geliştiricinin sözünü taşımaz, diğerlerinden ayrı çıkar.
+- Testler yalnız sahibine ve sunucunun bir sayfasında evet diyenlere gider. Davet, sitenin kendi mail sunucusundan ve onun sözleriyle gelir; bir daha asla diyene kimse yazamaz.
+- Cevaplar yalnız sahibine ya da bir test kullanıcısına gider. Bir maile yalnız üç başlık eklenebilir, her biri tek bir biçimdedir.
+- Bir hesabın her gün için bir sayısı vardır. Kodun mailleri bunun dörtte üçünü alır, kanıtlanmamış adreslere giden kodlar yüzde 90'da durur; yani yabancılar, adresini kanıtlamış oyuncuların payını bitiremez. Aynı basamaklar sitenin bir günde atabileceği bütün mailler için de geçerlidir.
+- Her mail çıkmadan önce yazılır, bir oyun ve bir token için bir kez. Cevabı kaybolan mailler içinden yalnız oyuncunun istediği kodlar bir kez daha denenir, sunucu kodunun maili bir daha atılmaz.
+- Geri dönenler, yalnız Amazon'un yazabildiği bir kuyruktan ve ait oldukları mailden tanınır. Olmayan bir posta kutusu bekletilir, bir maile spam diyen kutuya kodun maili bir daha gitmez. Mailleri zarar veren geliştirici tek başına durdurulur. Herkesi bekleten frende her posta kutusu bir kez sayılır, testler sayılmaz ve hiçbir geliştirici kendisini tek başına durduran sayıdan fazlasıyla katılmaz. Artı işaretli bir adresin başına gelen, o adresin arkasındaki kutuyu kapatmaz.
+- Admin sayfasındaki anahtar, aynı ayarlarla bir geri dönüş ve bir şikâyet yolunu bulduktan sonra açılır ve bunu her gün yeniden dener. Kuyruktan haber gelmezse kodun mailleri bekler.
+- Main'in veritabanı bunun için hiçbir oyuncunun adresini tutmaz, yalnız sunucunun anahtarıyla ondan yapılmış bir anahtar tutar.
+
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
 | S | Bir sahibin çalınmış oturumu oyuncuların kodlarını başka yere gönderir | başka bir sunucu parolayı yeniden ya da yeni bir giriş ister, bir hesap denemeden önce hiçbir şey göndermez, sahip bir mail alır |
 | S | Sitenin ya da başkasının adına bir mail | gönderen yalnız bağlı hesaplardan, ağın adları yok, gönderen adında adres yok |
+| S | Bizim adreslerimizden birinin destek ya da marka gibi görünmesi | kapalı adlar, gönderen adının kontrolü, bir ad tamamen geri alınabilir |
 | S | Bir oyunun tasarımı kodlu bir maile başka bir şey söyletir | sözler sunucunundur, hepsi orada durur ve okunur, geliştiricinin metni yoktur |
 | S | Bir kod tahmin edilir | 40 bit, bilet başına beş deneme, oyuncu, adres ve hat başına sınırlar |
 | T | Bir değerde satır sonu ya da HTML | iki kez katı biçimler, base64, `html_text` |
@@ -603,6 +624,8 @@ Bir geliştirici oyununa kendi mail hesaplarını bağlar; oyuncuların kodları
 | D | Bir müşteri kuyruğu doldurur | aynı anda bir oyunun 2, bir müşterinin 6 hesabı, 1000 ya da 10000 bekleyen mail, dakika başına bir hız, en uzun bekleyen sıradadır |
 | D | Bir posta kutusu mail seline uğrar | kimsenin kanıtlamadığı bir adrese günde on kodlu mail, bir oyuncuya günde on kod maili |
 | D | Yabancılar bir hesabın gününü tüketir | kimsenin kanıtlamadığı adreslere kodlar yüzde 90'da, kodun mailleri yüzde 80'de durur |
+| D | Bir geliştiricinin ortak domain'i herkes için bozması | testler yalnız kabul edenlere, kodun mailleri yalnız kanıtlanmış adreslere, her hesap için günlük sayı, geri dönüş ve şikâyetler buna yol açanı durdurur |
+| D | Amazon'un yavaş ya da kapalı olması | çağrılar belli bir sürede biter, aynı anda az sayıda, birkaç hatadan sonra herkes için ara, kodların kendi yerleri var |
 | E | Barındıranın ağına çıkan bir ad | her soketin adresi açılırken kontrol edilir |
 
 ---

@@ -4,7 +4,7 @@
 
 Ansekai bir oyun backend'idir (oyunlar için hesapları, odaları, scriptleri ve veriyi barındıran bir servis). Web sitesinde gizli bir admin alanı vardır. Bu alanın adresi gizli bir kelimeyle başlar, buna "admin path" (admin yolu) denir (örneğin `/some-secret/docs`). Kodda klasör `frontend/src/app/[admin]` olarak durur ve `[admin]`, bu gizli kelimeyi tutan Next.js dinamik segmentidir (dynamic segment).
 
-Bu bölüm iki tür dosyayı kapsar. Birincisi, her biri bir admin sekmesini (ya da sekmenin bir parçasını) çizen yedi client bileşeni: docs editörü, oyun seçici, olaylar (incidents), operasyonlar ("stores behind" bannerı ile birlikte), plan istekleri, ön kayıtlar ve gelir. İkincisi, her admin sekme adresi için bir tane olan on üç küçük `page.tsx` dosyası. Bu sayfaların her biri yalnızca çağıranın gerçekten admin olduğunu kontrol eder ve ortak `AdminPanel` bileşenini (`admin-panel.tsx` içinde, bölüm 1'de) bir `tab` adıyla çizer. Büyük iskelet, sekme çubuğu ve diğer sekmeler bölüm 1'dedir.
+Bu bölüm iki tür dosyayı kapsar. Birincisi, her biri bir admin sekmesini (ya da sekmenin bir parçasını) çizen sekiz client bileşeni: docs editörü, oyun seçici, olaylar (incidents), operasyonlar ("stores behind" bannerı ile birlikte), plan istekleri, ön kayıtlar, gelir ve mail. İkincisi, her admin sekme adresi için bir tane olan on dört küçük `page.tsx` dosyası. Bu sayfaların her biri yalnızca çağıranın gerçekten admin olduğunu kontrol eder ve ortak `AdminPanel` bileşenini (`admin-panel.tsx` içinde, bölüm 1'de) bir `tab` adıyla çizer. Büyük iskelet, sekme çubuğu ve diğer sekmeler bölüm 1'dedir.
 
 Her bileşen sunucuyla aynı şekilde konuşur. `fetch("/api/admin/...")` çağırır ve her zaman `X-Ansekai-Admin` başlığını (header) değer olarak admin yoluyla gönderir. Bu başlık olmadan sunucu reddeder. Ekrandaki yazılar `words` prop'u ile gelir; bu, üst bileşenin seçtiği çeviri sözlüğünün (İngilizce ya da Türkçe) bir dilimidir. CSS, CSS modüllerinden gelir (sınıf adları dosya başına benzersiz yapılan bir `.module.css` dosyası).
 
@@ -22,6 +22,7 @@ browser opens /<admin>/<tab>
    |    tab=docs               -> <DocsEditor>
    |    tab=pre-registrations  -> <PreRegistrations>
    |    tab=plan-requests      -> <PlanRequests>
+   |    tab=mail               -> <AdminMail>
    |    tab=jams               -> <Jams> (frontend-jams)
    |    tab=incidents          -> <Incidents>
    |    tab=operations         -> <Revenue> + <Operations>
@@ -33,7 +34,7 @@ component useEffect -> fetch /api/admin/... with X-Ansekai-Admin
 ```
 
 1. Proxy (Next.js'in önündeki middleware) yabancıları zaten 404 sayfasına yollar. Sayfa ikinci bir kontrol olarak `adminState`'e tekrar sorar. Hiçbir şey dönmezse `notFound()` 404'ü gösterir.
-2. `AdminPanel`'e `tab` adı verilir ve eşleşen bileşeni gösterir. Her bileşen göründükten sonra kendi verisini yükler. `DocsEditor`, `Incidents`, `Operations`, `PlanRequests` ve `PreRegistrations` yüklemeyi `window.setTimeout(..., 0)` içinde başlatır; bu, işi bir tick geciktirir (React'in effect içinde state'i eşzamanlı ayarlamayı yasaklayan kuralından kaçınmak içindir). `Revenue`, `StoresBehind` ve `GamePicker` effect içinde doğrudan `fetch` çağırır.
+2. `AdminPanel`'e `tab` adı verilir ve eşleşen bileşeni gösterir. Her bileşen göründükten sonra kendi verisini yükler. `DocsEditor`, `Incidents`, `Operations`, `PlanRequests`, `PreRegistrations` ve `AdminMail` yüklemeyi `window.setTimeout(..., 0)` içinde başlatır; bu, işi bir tick geciktirir (React'in effect içinde state'i eşzamanlı ayarlamayı yasaklayan kuralından kaçınmak içindir). `Revenue`, `StoresBehind` ve `GamePicker` effect içinde doğrudan `fetch` çağırır.
 3. Admin bir şeyi değiştirdiğinde bileşen, `/api/admin/...` altındaki bir route'a JSON POST eder. Sonra ya listeyi yeniden yükler ya da cevaptan yeni tam durumu alır.
 
 ## Dosyalar
@@ -231,6 +232,57 @@ Paddle ödeme sağlayıcısıdır. Bu kart geliri ve ön ödemeli bakiyeyi göst
 
 Ekran: bir başlık, ortam sandbox ise "sandbox" rozeti, iki panel (bu ay, "expected" yenilemeler ve kullanımla birlikte; ve toplam, since tarihiyle) ve bir bakiye bloğu: tutulan (held) tutar, sonra eklenen, harcanan, verilen (kod `balance.refundedCents`'i "given" olarak okur) ve hesap sayısı. `feeCents` tipin parçasıdır ama gösterilmez. Çağıran: `tab === "operations"` iken `AdminPanel`.
 
+### `Ansekai/frontend/src/app/[admin]/admin-mail.tsx` — oyunların mailleri için bizim adreslerimiz
+
+Bir oyun oyuncularına bu sunucunun bir domain'inin altındaki bir addan yazabilir, örneğin `moonfall@your-games.domain`. Mailler main ve Amazon SES üzerinden gider, bkz. [maillerin 3. bölümü](../backend-game-mail/part-3.md). Admin bu sekmede bu adresleri açar, neyin geri döndüğünü görür ve kimin daha fazla gönderebileceğine karar verir. Bütün geliştiriciler tek bir domain'in iyi adını paylaşır, bu yüzden sayfanın asıl işi derdi erken fark ettirmektir.
+
+Sayfa tek bir cevaptır, `GET /api/admin/mail?page=`. Her değişiklik `/api/admin/mail/<route>` adresine POST eder ve sayfanın tamamını geri alır.
+
+#### `Words`, `MailRequest`, `Sender`, `View`, `Asked` (tipler)
+`View` cevabın kendisidir:
+
+| Alan | Anlamı |
+|---|---|
+| `configured`, `region`, `domain` | `deploy/ses.sh`'in ayarları var mı ve hangileri |
+| `on`, `checkedAt`, `checking`, `check` | anahtar, son iyi kontrol, süren bir kontrol olup olmadığı ve en yenisinin nereye kadar geldiği |
+| `account`, `trouble` | Amazon'un bizden günde ve saniyede kaç mail aldığı, kaç tane gönderdiğimiz, hesabımız için kullandığı söz ve hesapta ya da domain'de neyin yanlış olduğu |
+| `week` | yedi günde gönderilen, geri dönen ve spam denen |
+| `holdTexts`, `holdUnproven`, `strangersOff`, `deaf` | şu an bekleyenler: kodun mailleri, yeni adreslere giden kodlar (bizim ya da Amazon'un yüzünden) ve kuyruktan haber gelmemesi |
+| `requests` | günde daha fazla mail isteyenler (`MailRequest`) |
+| `senders`, `more` | adresi olanlar, sayfa başına 50 |
+| `promised` | bütün gönderenlerin planlarının ve sayılarının söylediği günlük maillerin toplamı |
+
+`Sender` tek bir geliştiricidir: adları, günlük mail sayısı, bir admin'in verdiği sayı (`limit`) ya da null, planı, bugünü, haftası, durdurulup durdurulmadığı ve sebebi. `Asked` açık olan sorudur: kapatmak, durdurmak ya da bir adı geri almak.
+
+#### `askEvery`, `liftCommand(region, tenant)`
+`askEvery`, bir kontrol sürerken iki bakış arasındaki 2 saniyedir. `liftCommand`, Amazon bir tenant'ı durdurduktan sonra onu yeniden gönderten bir `aws` komutunun metnidir. Sunucunun anahtarının buna hakkı yoktur, bu yüzden sayfa komutu yalnızca gösterir.
+
+#### `AdminMail({ adminPath, words, language })`
+State: `view`, `senders` (şimdiye kadarki sayfalar birleşik), `page`, `busy`, `problem`, `said` (iyi bir haber), `asked`, `mailbox` (alttaki alan).
+
+- `load(upTo)`: tek bir sayfayı çeker. İlki gönderenlerin yerine geçer, sonrakiler eklenir, her geliştirici bir kez.
+- İki effect: biri istenen sayfayı yükler. Diğeri `checking` true iken 2 saniyede bir yeniden bakar. Bir bakış başarısız olursa eldeki sayfayla devam eder, yani kaybolan tek bir cevap izlemeyi bitirmez.
+- `change(route, body, done)`: POST eder, bir reddi `words.errors` ile söze çevirir, yoksa yeni sayfayı alır ve gönderenlerin başına döner.
+- `confirm()`: açık sorunun istediğini yapar.
+
+Ekran, yukarıdan aşağıya:
+
+1. Ayarlar yokken yalnızca onların nasıl yapılacağını söyleyen bir kart.
+2. Anahtar. Yalnızca iyi bir kontrolden sonra açılır, kapatmadan önce sorar. Altında yanlış giden her şey kendi satırında durur. Bütün oyunlarda çok fazla mail geri döndüyse "Baktım, devam etsin" sayımı o andan yeniden başlatır. Amazon yeni adreslere kod gönderen tenant'ı durdurduysa (`strangersOff`) bir kutu bunu söyler ve `liftCommand`'ın `strangers` için komutunu gösterir.
+3. Kontrol: "Şimdi kontrol et" ve üç adımı: Amazon mailleri alır, geri dönüş gelir, şikâyet gelir. Her gün kendiliğinden tekrarlanır.
+4. Hesabımızın son 24 saati bir çubukla ve haftanın sayıları. Geri dönenler yüzde 3'ten, spam denenler binde 1'den başlayarak kırmızı olur. Yanlarında bütün gönderenlerin birlikte günde kaç mail gönderebileceği durur.
+5. "Daha fazlasını isteyenler", yalnızca isteyen varsa (`RequestRow`).
+6. "Mail atanlar" (`SenderRow`) ve "Daha fazla göster".
+7. "Bir adresi yeniden aç": geri dönmüş ya da bir maile spam demiş bir adres yeniden mail alır. Artık davet istemeyen biri davetsiz kalır.
+
+#### `planName(id)`, `RequestRow(...)` (özel)
+Tek bir istek: günde kaç tane, kim, hangi planda, ne zamandan beri ve ne için. Sayı bir alanda durur ve "Ver"den önce değiştirilebilir. "Reddet" hemen olur. Geliştirici iki durumda da bir mail alır.
+
+#### `SenderRow(...)` (özel)
+Tek bir geliştirici, katlanmış. Açılınca haftası, neden durdurulduğu, adresleri ve günlük bir sayı görünür. "Planınkine dön" sayıyı kaldırır. "Durdur" oyunlarının bütün maillerini tutar, "Devam etsin" bunu bitirir. Amazon'un durdurmasında düğme yoktur, `liftCommand`'ın komutu ve kopyalama düğmesi vardır. Bir adresin yanındaki çarpı adı geri alır: oyunu onu kaybeder ve bir daha kimse alamaz.
+
+Çağıran: `tab === "mail"` iken `AdminPanel`.
+
 ### İnce sekme sayfaları (`page.tsx`)
 
 Hepsi aynı biçimde server bileşenleridir, şu sırayla: `title: "Admin · Ansekai"` ve `robots: { index: false, follow: false }` içeren metadata (arama motorları bunu indekslememeli); `params.admin`'i okuyan, `@/lib/site-fetch` içinden `adminState(admin, cookieString, x-ansekai-client header)` çağıran ve hiçbir şey dönmezse `notFound()` çağıran iç async `Admin` fonksiyonu; ve `Admin`'i `<Suspense fallback={null}>` içine saran bir varsayılan dışa aktarım olan `AdminPage`. `PageProps<"/[admin]/...">` tipi, Next.js'in ürettiği route tipidir. `x-ansekai-client` başlığı, proxy'nin koyduğu istemcinin gerçek adresini taşır (belirsiz: nasıl kullanıldığı `adminState` içindedir).
@@ -244,6 +296,7 @@ Bu sayfaların hepsi `state.secondStep` değerini de kontrol eder. `false` ise (
 | `[admin]/incidents/page.tsx` | `incidents` |
 | `[admin]/jams/page.tsx` | `jams` |
 | `[admin]/landing/page.tsx` | `landing` |
+| `[admin]/mail/page.tsx` | `mail` |
 | `[admin]/network/page.tsx` | `network` |
 | `[admin]/observe/page.tsx` | `observe` |
 | `[admin]/operations/page.tsx` | `operations` |
@@ -260,8 +313,9 @@ Tek fark `network/page.tsx`'tedir: `adminState` ile paralel olarak (`Promise.all
 - `docs-editor.module.css`: docs listesinin, tam ekran editörün, çubuğunun, bölmelerinin, yan kartlarının ve yeni sayfa diyaloğunun düzeni.
 - `incidents.module.css`: olaylar için kartlar, satırlar, rozetler ve düğmeler; `operations.tsx` tarafından da yeniden kullanılır.
 - `plan-requests.module.css`: plan isteklerinin liste öğeleri ve hediye formu.
-- `pre-registrations.module.css`: başlık, satırlar, yöntem etiketi, onayla/reddet düğmeleri, "more" düğmesi ve not; `plan-requests.tsx` tarafından da ödünç alınır.
+- `pre-registrations.module.css`: başlık, satırlar, yöntem etiketi, onayla/reddet düğmeleri, "more" düğmesi ve not; `plan-requests.tsx` ve `admin-mail.tsx` tarafından da ödünç alınır.
 - `revenue.module.css`: gelir kartı, paneller, tablo, rozet ve bakiye bloğu.
+- `admin-mail.module.css`: adımlarıyla kontrol, çubuk ve sayılar, Mail sayfasının listeleri ve kopyalanacak komut.
 - `admin.module.css`: ortak admin stilleri (burada `game-picker.tsx` ve `operations.tsx` içindeki banner tarafından kullanılır); bölüm 1'e aittir.
 - `admin-hero.module.css`: `admin-hero.tsx`'in sahne listesi, önizlemeleri ve formu; bölüm 1'e aittir.
 
@@ -285,13 +339,16 @@ Tek fark `network/page.tsx`'tedir: `adminState` ile paralel olarak (`Promise.all
 | incident türleri | outage, maintenance, notice | Olay türleri |
 | incident nedenleri | `""`, `region_down`, `stopped` | Olayı kimin açtığı |
 | istek durumları | pending, approved, rejected | Her iki istek listesi için |
+| `askEvery` (mail) | 2 sn | Bir kontrol sürerken iki bakış arasında |
+| günlük mail | en çok 10.000.000 | Mail sayfasının alanlarının kabul ettiği. Sunucu ayrıca planın üstünde olmayan ve Amazon'un bizden aldığından büyük bir sayıyı reddeder |
 
 ## Isıran şeyler
 
 - Her fetch için `X-Ansekai-Admin` gerekir. Unutmak hata cevabı verir. Yeni her çağrıda aynı başlığı kullanın.
 - Sayfalı listeler (`PlanRequests`, `PreRegistrations`) her değişiklikte 0'dan şu anki sayfaya kadar her sayfayı yeniden yükler. Çok sayfada bu çok sayıda istek demektir.
 - Gizli/otomatik olaylar: sunucunun açtığı olaylar kind, region ve zamanları kilitler. Bunların düzenlenmesine izin vermeyin, yoksa sunucu üzerine yazabilir (belirsiz: sunucu davranışı).
-- Silme ve kaldırma düğmeleri (incidents, listings, servers, plan isteği reddi, ön kayıt reddi) onay sormadan hemen çalışır. Yalnızca docs silme ve çıkma `ConfirmDialog` kullanır.
+- Silme ve kaldırma düğmeleri (incidents, listings, servers, plan isteği reddi, ön kayıt reddi) onay sormadan hemen çalışır. Yalnızca docs silme ve çıkma `ConfirmDialog` kullanır, Mail sayfasında da kapatmak, durdurmak ve bir adı geri almak. Sonuncusu geri alınamaz.
+- Mail sayfasındaki bir değişiklik gönderenlerin ilk sayfasını geri getirir. Oraya bir liste ekleyen onu her route'un cevabına koymalıdır, onu `post_routes.cpp` içindeki `admin_page` yazar.
 - Birkaç hata yedeği sabit kodlanmış İngilizcedir. Diğer metinler sözlükten gelir, bu yüzden yeni metin eklerken iki dili de ekleyin.
 - `Revenue` her başarısızlıkta `null` döner, yani kart sessizce kaybolur.
 - `Revenue` içindeki "net" toplam yalnızca USD'yi sayar; diğer para birimleri yalnızca tablodadır.

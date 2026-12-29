@@ -123,7 +123,7 @@ The one function pages call. `stored` is `site.content` (type unknown, from the 
 Holds the text of three legal pages and a function that fills in who sells. The admin sets the seller's details; the text has placeholders `{name}`, `{address}`, `{email}`, `{country}` and `{site}` (the domain). The backend stores which version a user accepted and has the same version string.
 
 #### `export const legalVersion`
-`"2026-12-28"`: the day of the last change to the legal text. The comment says the backend keeps it with every acceptance and has the same one. If you change the legal text, change this date, and change the backend copy too (unclear: where exactly the backend keeps it; this file only says it "has the same one"). Used by `components/legal/legal-page.tsx`.
+`"2026-12-29"`: the day of the last change to the legal text. The comment says the backend keeps it with every acceptance and has the same one. If you change the legal text, change this date, and change the backend copy too (unclear: where exactly the backend keeps it; this file only says it "has the same one"). Used by `components/legal/legal-page.tsx`.
 
 #### `export type LegalDocument`
 `"terms" | "privacy" | "refunds"`.
@@ -139,8 +139,8 @@ Map from document to URL path: `/terms`, `/privacy`, `/refunds`. Used by the hom
 
 #### `const english` and `const turkish` (private)
 `Record<LegalDocument, Text>` for each language. What they say, in short (read from the text, not a legal opinion):
-- Terms: ten sections (who we are, the service, your account, plans and payment, refunds, acceptable use, your games and player data, liability, ending, changes and law). Mentions: rooms live in memory and 24 hours at most; Paddle.com is Merchant of Record; included use per month $2 Solo, $20 Studio, $75 Live; overage only up to limits the user sets, charged weekly once above one dollar; moving plan means cancel and buy new.
-- Privacy: nine sections in English. Turkish has ten (it adds "collection method") and its title also names KVKK (the Turkish data law) and GDPR. Account data kept until 30 days after closing; no ad or tracking cookies.
+- Terms: ten sections (who we are, the service, your account, plans and payment, refunds, acceptable use, your games and player data, liability, ending, changes and law). Mentions: rooms live in memory and 24 hours at most; Paddle.com is Merchant of Record; included use per month $2 Solo, $20 Studio, $75 Live; overage only up to limits the user sets, charged weekly once above one dollar; mails from an address of ours are use too, and may only go to players who expect them; moving plan means cancel and buy new.
+- Privacy: nine sections in English. Turkish has ten (it adds "collection method") and its title also names KVKK (the Turkish data law) and GDPR. Account data kept until 30 days after closing; no ad or tracking cookies. Among who receives data is Amazon Web Services, for the mails games send from an address of ours.
 - Refunds: four sections, 14 days full refund on the first payment, renewals and overage not refunded except where law requires.
 Because the two languages are separate texts, a change in one must be copied by hand to the other.
 
@@ -372,7 +372,7 @@ Four fake games with player counts (Ashen Pact, Neon Drift 9, Hollow Keep, Orbit
 `"solo" | "studio" | "live"`.
 
 #### `export const plans`
-List of `{ id, name, action, featured?, price, note, perks[] }`. Studio has `featured: true`. Prices `$0`, `$49`, `$299`. Perks here are shorter than the ones in `landing.ts` (they do not mention rooms or regions) and end with "Every module, any region". Used as the price fallback by `monthlyPrice`.
+List of `{ id, name, action, featured?, price, note, perks[], mailsADay }`. Studio has `featured: true`. Prices `$0`, `$49`, `$299`. Perks here are shorter than the ones in `landing.ts` (they do not mention rooms or regions) and end with "Every module, any region". `mailsADay` are the mails a day from an address of ours (0, 1,000 and 10,000). It is no perk of its own because the admin may have these addresses off: `PlanPicker` adds the line when they are on, and the page Mail of the admin takes no smaller number than it. Used as the price fallback by `monthlyPrice`.
 Trap: the plan numbers exist in three places (this list, `planStats`, and the pricing perks in `landing.ts`), and in the backend; keep them in step by hand.
 
 #### `export const planStats`
@@ -386,7 +386,7 @@ Two tabs, `TypeScript` and `Luau`, each with `label` and `code`. The TypeScript 
 Kept apart from the helpers of pages: the proxy (`proxy.ts`) runs it before any page and cannot read their headers. No `server-only` import, so it can run anywhere on the server side of Next.
 
 #### `export type Site`
-What `/api/site` returns: `setup` (first-run wizard needed), `local` (request came from the machine the server runs on), optional `setupToken` (the setup asks for the code `install.sh` printed), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (the stored landing changes), optional `hero` (`SavedHero` of `hero.ts`: the order and the scenes behind the headline that are shown), `role` (`"main"` or `"node"`; a node has no site, every page is missing), and optional `unlimited` (all limits lifted, no plans to buy), `preRegistration` (a sign up leaves a request the admin lets in), `planRequests` (accounts may ask the admin for a plan with a form), `docsUrl` (empty hides the docs link), `legal` (seller details).
+What `/api/site` returns: `setup` (first-run wizard needed), `local` (request came from the machine the server runs on), optional `setupToken` (the setup asks for the code `install.sh` printed), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (the stored landing changes), optional `hero` (`SavedHero` of `hero.ts`: the order and the scenes behind the headline that are shown), `role` (`"main"` or `"node"`; a node has no site, every page is missing), and optional `unlimited` (all limits lifted, no plans to buy), `preRegistration` (a sign up leaves a request the admin lets in), `planRequests` (accounts may ask the admin for a plan with a form), `readyMail` (games can write to their players from an address of ours), `docsUrl` (empty hides the docs link), `legal` (seller details).
 
 #### `export const backendUrl`
 `process.env.ANSEKAI_BACKEND_URL` or `http://127.0.0.1:4000`.
@@ -521,7 +521,7 @@ Makes a file of primitives the way the panel editor saves it: no binary data, so
 
 | Name | Value | Meaning |
 |---|---|---|
-| `legalVersion` | `"2026-12-28"` | Day of last legal text change; the backend keeps the same one with each acceptance |
+| `legalVersion` | `"2026-12-29"` | Day of last legal text change; the backend keeps the same one with each acceptance |
 | `backendUrl` | env `ANSEKAI_BACKEND_URL`, default `http://127.0.0.1:4000` | Where the Next server talks to the backend |
 | `ANSEKAI_FRONTEND_SECRET` | env, default empty | Secret sent as `x-ansekai-frontend` so the backend believes the visitor address |
 | `fallbackSite` | closed site | Used when the backend can't be reached |

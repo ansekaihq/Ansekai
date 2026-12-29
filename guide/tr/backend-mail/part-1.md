@@ -39,7 +39,7 @@ Herkese açık fonksiyonları kimlerin çağırdığı (grep ile kontrol edildi)
 - `mail::configure`, `mail::run`: yalnızca `src/main.cpp`.
 - `mail::enabled`: `src/auth/codes.cpp` (mail kodu vermeden önce bunu kontrol eder).
 - `mail::client_address`: `src/auth/routes.cpp` (ziyaretçi adresini "giriş yapıldı" mailine koyar).
-- `mail::send` / `mail::send_to_user`: `src/auth/routes.cpp`, `src/auth/codes.cpp`, `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/site/pre_registrations.cpp`, `src/site/alerts.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/site/notify.cpp`, `src/billing/billing.cpp`, `src/game_mail/routes.cpp` (`tell_owner`).
+- `mail::send` / `mail::send_to_user`: `src/auth/routes.cpp`, `src/auth/codes.cpp`, `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/site/pre_registrations.cpp`, `src/site/alerts.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/site/notify.cpp`, `src/billing/billing.cpp`, `src/jams/jams.cpp`, `src/jams/gifts.cpp`, `src/game_mail/routes.cpp` (`tell_owner`), `src/game_mail/testers.cpp`, `src/game_mail/post_routes.cpp`, `src/game_mail/post.cpp` (`stop`).
 
 ## Dosyalar
 
@@ -77,6 +77,10 @@ Başlık dosyası hangi maillerin var olduğunu (şablon adları) ve dört fonks
 | `kAlert` | `alert` | Bir sunucu sorunu, yöneticilere gönderilir. |
 | `kAccountHeld` | `account_held` | Hesap askıya alındı veya yasaklandı. |
 | `kAccountReleased` | `account_released` | Hesap yeniden açıldı. |
+| `kTesterInvited` | `tester_invited` | Bir geliştirici birine oyununun deneme maillerini yollamak istiyor; o kişiye gider. |
+| `kMailLimitRequested` | `mail_limit_requested` | Bir hesap bizim adreslerimizden günde daha çok mail istedi; yöneticilere gönderilir. |
+| `kMailLimitDecided` | `mail_limit_decided` | İsteği onaylandı ya da onaylanmadı. |
+| `kReadyMailStopped` | `ready_mail_stopped` | Bizim adresimizden giden mailler bekliyor ve nedeni. |
 | `kNotice` | `notice` | Geliştiricinin haber almak istediği bir olay, örneğin düşük bakiye. |
 
 Not: başlık dosyasında `kAlert` üzerindeki yorum, tek satıra yapışmış üç yorumdur (uyarı, aşım ve ödeme yorumları birleşmiş); yalnızca ilki `kAlert` için geçerlidir.
@@ -159,6 +163,10 @@ Metnin kalbi. Parametreler: şablon adı, dil (`tr` Türkçe demektir, başka he
 - `jam_ending`: `jam`, `date` ve `game`. `game` doluysa o günden sonra bu oyunun plandan sayıldığını, planın limitleriyle devam ettiğini ve hiçbir şeyin silinmediğini söyler. `game` boşsa yalnızca bir oyunluk fazladan yer biter. Game jam, Game (verilmişse) ve Ends bilgileri; düğme `dashboard + "/plans"` adresine. [backend-jams](../backend-jams/part-1.md#settle_soon-runstop) thread'i gönderir.
 - `jam_gift`: `jam`, planda `plan`, `months` ve `until`, bakiyede `amount`. Ne olduğunu, ücretsiz olduğunu ve sonrasını söyler. Game jam, Gift ve Until ya da Lasts bilgileri; düğme panele ya da `dashboard + "/balance"` adresine. Hediyeyle ilgili tek mail budur, yanında `plan_changed` gitmez. [backend-jams](../backend-jams/part-1.md#hediyeler) gönderir.
 - `plan_requested`: yöneticilere; Account (`account`, hesabın e-postası), Kind (`kind`), Plan bilgileri. Başvuruda yazılanlar (ad, şirket) admin tarafındaki Plan başvuruları sayfasında kalır.
+- `tester_invited`: birine bir oyunun deneme maillerini almak isteyip istemediğini sorar. `account` geliştiricinin e-postasının bir kısmı, `link` cevabın verildiği sayfadır. Onay olmadan hiçbir şeyin gelmeyeceğini ve günde en çok 5 tane geleceğini söyler. İlk satırı düz bir merhabadır, `why` adresi bir geliştiricinin yazdığını söyler ve içinde geliştiricinin tek bir kelimesi yoktur.
+- `mail_limit_requested`: yöneticilere; Account (`account`) ve Mails a day (`wanted`) bilgileri. Hesabın bunu ne için istediği yalnızca admin tarafındaki Mail sayfasında durur.
+- `mail_limit_decided`: `granted` varsa bütün oyunlar için toplam yeni günlük sayı, yoksa hayır cevabı ve kendi mail hesabının bağlanabileceği. Dashboard'a düğme.
+- `ready_mail_stopped`: `why` `bounces`, `complaints`, `amazon` ya da başka bir şeyse admin demektir; `level` `texts` ya da `all`: `all` ise kodlar da gitmez. Dashboard'a düğme.
 - `plan_request_rejected`: `plan` adını belirtir; dashboard'a düğme.
 - `account_held`: `status` değeri `banned` ise "banned", değilse "suspended"; Until bilgisi (`until`, boşsa "For good"), verilmişse Reason.
 - `account_released`: tekrar hoş geldin metni.
@@ -168,7 +176,7 @@ Metnin kalbi. Parametreler: şablon adı, dil (`tr` Türkçe demektir, başka he
 Uç durumlar: `values` bir nesne olmalıdır (çağıran `send_waiting`, ayrıştırma başarısız olursa yerine `{}` koyar). Metinler burada hiçbir zaman kaçırılmaz (escape edilmez); kaçırma `html_of` içinde olur.
 
 #### `std::string html_of(content, tr, site, reply_to, logo)`
-HTML mailini oluşturur. Mail uygulamaları çoğu CSS'i yok saydığı için tablolar ve satır içi stiller kullanır. Yazı tipleri DM Sans (gövde) ve Fredoka (başlık) olup uygulama izin verirse Google Fonts'tan yüklenir, yedek olarak Helvetica/Arial vardır. Yerleşim: isteğe bağlı logo resmi (`cid:logo@ansekai`, 28x28) ve "Ansekai" sözcüğünü içeren bir üst satır; paragrafları (ilki koyu, diğerleri gri), bilgiler tablosunu, oklu (`&rarr;`) hap biçimli bir düğmeyi ve not kutusunu içeren bir gövde; bir cümle ("bu maili Ansekai hesabınızla ilgili olduğu için alıyorsunuz"), bağlantı olarak site host'u ve `reply_to` boş değilse bir "Support" `mailto:` bağlantısı içeren bir alt bilgi. Gizli bir preheader div'i (gelen kutusu listelerindeki önizleme metni) ikinci satırı, yalnızca tek satır varsa başlığı taşır. Tüm dinamik metin `escape` içinden geçer. Host, site URL'sinin `scheme://` kısmı olmayan halidir.
+HTML mailini oluşturur. Mail uygulamaları çoğu CSS'i yok saydığı için tablolar ve satır içi stiller kullanır. Yazı tipleri DM Sans (gövde) ve Fredoka (başlık) olup uygulama izin verirse Google Fonts'tan yüklenir, yedek olarak Helvetica/Arial vardır. Yerleşim: isteğe bağlı logo resmi (`cid:logo@ansekai`, 28x28) ve "Ansekai" sözcüğünü içeren bir üst satır; paragrafları (ilki koyu, diğerleri gri), bilgiler tablosunu, oklu (`&rarr;`) hap biçimli bir düğmeyi ve not kutusunu içeren bir gövde; bir cümle ("bu maili Ansekai hesabınızla ilgili olduğu için alıyorsunuz" ya da içeriğin `why` alanı doluysa o), bağlantı olarak site host'u ve `reply_to` boş değilse bir "Support" `mailto:` bağlantısı içeren bir alt bilgi. Gizli bir preheader div'i (gelen kutusu listelerindeki önizleme metni) ikinci satırı, yalnızca tek satır varsa başlığı taşır. Tüm dinamik metin `escape` içinden geçer. Host, site URL'sinin `scheme://` kısmı olmayan halidir.
 
 #### `std::string plain_of(const Content &content)`
 Yalnızca metin sürümü: başlık, boş satır, her satır, `label: value` satırları, `button: link`, not. Kaçırılmaz (düz metin).

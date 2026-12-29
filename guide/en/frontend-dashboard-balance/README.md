@@ -9,7 +9,7 @@ The page shows the money a user has inside Ansekai, counted in cents:
 - **Plan credit**: an amount the plan gives every month. It starts again each month.
 - **Added balance**: money the user tops up. It never expires.
 
-The page lets the user add balance (paying through **Paddle**, a payment company that takes the card and sends the invoice), shows the history, and for the Solo plan lets the user set two "stops" (amounts of balance at which new rooms in extra regions, and then the whole game, stop starting new things).
+The page lets the user add balance (paying through **Paddle**, a payment company that takes the card and sends the invoice), shows the history, and for the Solo plan lets the user set two "stops" (amounts of balance at which new rooms in extra regions, and then the whole game, stop starting new things). A paid plan without a subscription, like one the admin gave, also goes on from the balance. It has the stop of the game alone.
 
 Words used here: a **server component** runs on the server and sends ready HTML; a **client component** (`"use client"`) runs in the browser. A **webhook** is a call from Paddle to the Ansekai server. A **room** is one running game session; a **region** is a place (data center) where rooms can run.
 
@@ -40,10 +40,10 @@ Also see the [settings table](part-1.md#settings-constants-and-limits), [things 
 
 ## Key concepts
 
-- **Plan credit first, then added balance, then card** (card not for Solo). This is the order the page tells the user.
+- **Plan credit first, then added balance, then card** (the card only with a subscription, `byBalance` says that there is none). This is the order the page tells the user.
 - **Available** = plan credit left + added balance. Added balance can be negative.
 - **Webhook then poll**: the UI never adds money. Paddle calls the server, the server adds money, the page polls `/api/billing` every 1.5 s (up to 60 s) and then calls `router.refresh()`.
-- **Solo stops**: `stopRegionsCents` and `stopGameCents`, saved through `/api/billing/stops`.
+- **Stops**: `stopRegionsCents` (only Solo has this one) and `stopGameCents`, saved through `/api/billing/stops`.
 - **Paused billing**: when `billing.enabled` is false, only a note is shown.
 - **unlimited plan**: redirected to `/dashboard`.
 

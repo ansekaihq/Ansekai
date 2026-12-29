@@ -2,7 +2,7 @@
 
 Files: `backend/include/ansekai/mail/mail.hpp`, `backend/src/mail/mail.cpp`, table `mail_outbox` (`backend/migrations/047_mail_outbox.sql`, `166_codes_and_mail_order.sql`). Per-function detail: [guide part-1](../../../guide/en/backend-mail/part-1.md). Index: [README](../../../guide/en/backend-mail/README.md). Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
 
-Terms: Ansekai is the game backend platform; "main" is its central server (main database and panel); a "template" is a kind of mail. The mails of games to their players are another module with an own queue, own threads and the mail accounts of developers: [game_mail](../game_mail/ARCHITECTURE.md). It calls this one only to tell an owner that a mail account of a game changed (`security_changed` with `mail_account`).
+Terms: Ansekai is the game backend platform; "main" is its central server (main database and panel); a "template" is a kind of mail. The mails of games to their players are another module with an own queue, own threads and the mail accounts of developers: [game_mail](../game_mail/ARCHITECTURE.md). It calls this one for mails of the site only: a mail account of a game changed (`security_changed` with `mail_account`), somebody is asked to get test mails (`tester_invited`), a request for more mails a day (`mail_limit_requested`, `mail_limit_decided`), and mails from an address of ours that are stopped (`ready_mail_stopped`).
 
 ## 1. The parts and how they talk
 
@@ -79,7 +79,8 @@ run, once a minute:
 
 - Trusts: the caller for the `to` address (only checks it has `@`; (unclear: no line-break strip in `send`)), the caller for `notice` and `alert` texts (not translated), `request.peer` for `client_address` (the server sets it; forwarding headers are not read here).
 - Checks: `header_text` replaces `\r` and `\n` so a subject cannot add headers; `escape` HTML-escapes all dynamic text; `greeting_name` keeps names to 32 bytes of letters of any alphabet, digits, space, `-`, `'`, `_`, without signs, pictures and marks that turn text around; STARTTLS mode requires TLS (`CURLUSESSL_ALL`, no silent fallback); `values` is parsed without exceptions.
-- The mail about a plan request names the account, not the words its owner typed.
+- The mail about a plan request names the account, not the words its owner typed. So does the one about a request for more mails a day.
+- `tester_invited` goes to somebody who may have no account here and asked for nothing. No word in it is of the developer, not even the name of the game, and it shows only a part of the developer's email (`account`). Its footer says why it came (`Content::why`).
 - SMTP password lives in `core::Config`, only used when `smtp_username` is not empty.
 
 ## 7. Performance limits

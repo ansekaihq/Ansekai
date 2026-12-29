@@ -35,7 +35,9 @@ Bakiye ekleme:
   (sunucu tarafı, bu modülde değil: Paddle webhook'u parayı ekler)
 ```
 
-Solo stops: `saveStops()` -> POST `/api/billing/stops {regionsCents, gameCents}` -> tamam: "Saved." notu + `router.refresh()`.
+Stops: `saveStops()` -> POST `/api/billing/stops {regionsCents, gameCents}` -> tamam: "Saved." notu + `router.refresh()`.
+
+Kimin ne gördüğü `overage.byBalance` değerine bağlıdır: çalışan abonelik yoktur, planın üstünü bakiye öder. Bu, Solo ve yöneticinin verdiği ücretli bir plandır. İkisi de stop'ların kartını alır; Solo iki stop'la, diğeri yalnızca oyununkiyle. Abonelikle kart, kredinin, bakiyenin ve ödeme kartının hangi sırayla ödediğini söyler.
 
 ## State ve nerede durduğu
 
@@ -76,7 +78,7 @@ Tarayıcı kodu tek thread'lidir. Kilit yok. Tek eşzamanlılık riski `setTimeo
 
 - Yeni hızlı seçim tutarı: backend faturalama ayarını değiştirin; `balance.amounts` otomatik çizilir.
 - Yeni bakiye ekleme hata metni: `topUp()` içinde `answer.error` koşul zincirini uzatın; backend aynı kodu göndermeli.
-- Yeni Solo stop: `stops` state'ine alan, bir input, `saveStops()` gövdesi, hata metni, `lib/billing.ts` içindeki `Balance` tipi ve backend işleyicisi ekleyin.
+- Yeni stop: `stops` state'ine alan, bir input, `saveStops()` gövdesi, hata metni, `lib/billing.ts` içindeki `Balance` tipi ve backend işleyicisi ekleyin.
 - Geçmişe yeni satır türü: `history`'ye bir dizi ekleyin, veriyi `Balance()` içinden `Props` ile geçirin.
 - Faturalama kapalıyken metin: `page.tsx` içindeki `billing.enabled` dalını veya `lib/billing.ts` içindeki `pausedNote` değerini değiştirin.
 - Yeni stil: `balance.module.css` içine sınıf ekleyin, `styles.name` ile kullanın.

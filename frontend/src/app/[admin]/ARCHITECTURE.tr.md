@@ -18,7 +18,7 @@ proxy.ts (ara katman) ---> [admin]/<tab>/page.tsx (sunucu bileşeni)
    setup kartları Network    Users   Observe   AdminMetrics  bölüm 2 sekmeleri  StoresBehind
  (alerts,email, +AdminServers                                (docs, incidents, operations
   legal,payments +AdminRollout                                +Revenue, plan-requests,
-  +prices,security)                                           pre-registrations, Jams, GamePicker)
+  +prices,security)                                           pre-registrations, Jams, Mail, GamePicker)
    landing sekmesi: AdminHero (video-file.ts) + bölüm editörü
       \___________ her biri fetch("/api/admin/...", başlık X-Ansekai-Admin) ____________/
 ```
@@ -48,7 +48,15 @@ dosya -> readVideo: bu tarayıcı oynatıyor mu, boyut, süre, ilk kare -> resim
                -> sahne listede durur, başka kimse görmez
 "kaydet"       -> POST /api/admin/hero {order, scenes} -> açılış sayfası gösterir, artık hiçbir sahnede olmayan dosyalar silinir
 ```
-Yoklama: `Network`/`AdminRollout` 3 sn, `Observe` 5 sn, `useDatabases` (her sunucunun hangi veritabanlarına ulaştığı) 15 sn, `AdminMetrics` 60 sn; hepsinde `active` bayrağı ya da `AbortController` var.
+Yoklama: `Network`/`AdminRollout` 3 sn, `Observe` 5 sn, `useDatabases` (her sunucunun hangi veritabanlarına ulaştığı) 15 sn, `AdminMetrics` 60 sn; hepsinde `active` bayrağı ya da `AbortController` var. `AdminMail` 2 sn'de bir sorar, ama yalnızca bir kontrol sürerken, ve kaybolan bir cevaptan sonra devam eder.
+
+Oyunların mailleri için bizim adreslerimiz (`admin-mail.tsx`):
+```
+GET /api/admin/mail -> ayar yok: nasıl kurulacağı (deploy/ses.sh)
+"Şimdi kontrol et" -> POST check  -> bir geri dönüş ve bir şikâyet gelene kadar 2 sn'de bir sorar
+anahtar            -> POST switch -> bir kontrol iyi geçmeden check_first ile reddedilir
+bir istek, sayı, durdurma, ad, posta kutusu -> POST decide | limit | stop | name | mailbox -> yine sayfanın tamamı
+```
 
 Sırlar: Telegram token'ı, Discord webhook'u, ödeme anahtarları ve ScyllaDB şifresi sadece yukarı gider. Sunucu cevapta onları geri vermez. Bir katılım kodu bir kez, onu yapan cevapta gelir.
 
@@ -69,7 +77,7 @@ Tarayıcıda JavaScript tek thread'dir; kilit yoktur. Asıl risk, bileşen kapan
 - Her `fetch` `try/catch` içindedir; ağ hatası `role="status"` ya da `role="alert"` ile "başarısız" mesajına döner.
 - İyimser güncellemeler (`pickTransport`, `openRequests`, `turnTrial`) geri alınır; sunucu cevabına dayananlar (`move`, `save`) hata olursa hiçbir şeyi değiştirmez.
 - `Revenue` hatada `null` döner, yani kart sessizce kaybolur.
-- Sayfalı listeler (`PlanRequests`, `PreRegistrations`) her değişiklikten sonra 0'dan mevcut sayfaya kadar tüm sayfaları yeniden yükler.
+- Sayfalı listeler (`PlanRequests`, `PreRegistrations`) her değişiklikten sonra 0'dan mevcut sayfaya kadar tüm sayfaları yeniden yükler. `AdminMail` ilk sayfaya döner, bir değişikliğin cevabında o vardır.
 - Bazı hata yedek metinleri sabit İngilizcedir.
 
 ## 7. Güvenlik sınırları
@@ -82,7 +90,8 @@ Tarayıcıda JavaScript tek thread'dir; kilit yoktur. Asıl risk, bileşen kapan
 - `page.tsx` dosyaları `robots: { index: false, follow: false }` koyar.
 - Docs markdown önizlemesi için `dangerouslySetInnerHTML` kullanılır; güvenlik bu modülün dışındaki `renderMarkdown`'a bağlıdır.
 - İkinci adım ve uyarı testi route'ları backend'de özel listelenmiştir (`/api/admin/second-factor`, `/api/admin/alerts/test`); (unclear: listenin tam anlamı site.cpp içinde).
-- Yıkıcı düğmelerin çoğu onay istemez (incidents, listings, servers, reddetmeler). `cancelPlan` `window.confirm` kullanır; network işlemleri ve docs silme `ConfirmDialog` kullanır.
+- Yıkıcı düğmelerin çoğu onay istemez (incidents, listings, servers, reddetmeler). `cancelPlan` `window.confirm` kullanır; network işlemleri, docs silme ve `AdminMail` içinde adresleri kapatmak, bir geliştiriciyi durdurmak ve bir adı geri almak `ConfirmDialog` kullanır.
+- Amazon'un anahtarı bu sayfaya hiç gelmez, yalnızca bölge ve domain gelir. AWS hesabında hak isteyen bir iş, örneğin Amazon'un durdurmasını kaldırmak, bir düğme değil kopyalanacak bir komuttur.
 
 ## 8. Performans sınırları
 
@@ -93,7 +102,7 @@ Tarayıcıda JavaScript tek thread'dir; kilit yoktur. Asıl risk, bileşen kapan
 
 ## 9. Nasıl test edilir
 
-Bu klasörün içinde test dosyası yok. `/api/admin/...` çağıran backend uçtan uca testleri `backend/tests/e2e/` içindedir: `website.py` (sahneleri `test_hero` kapsar), `alerts.py`, `operations.py`, `network.py`, `metrics.py`, `billing.py`, `security.py`, `oauth.py`, `faults.py`, `native.py` ve yardımcı `harness.py`. (unclear: hangi doğrulama hangi sekmeyi kapsıyor.) Frontend kodunu TypeScript ve ESLint (`frontend/eslint.config.mjs`) denetler (unclear: burada çalıştırılmadı).
+Bu klasörün içinde test dosyası yok. `/api/admin/...` çağıran backend uçtan uca testleri `backend/tests/e2e/` içindedir: `website.py` (sahneleri `test_hero` kapsar), `alerts.py`, `operations.py`, `network.py`, `metrics.py`, `billing.py`, `security.py`, `oauth.py`, `faults.py`, `native.py`, `jams.py`, `ready_mail.py` (Mail sayfası) ve yardımcı `harness.py`. (unclear: hangi doğrulama hangi sekmeyi kapsıyor.) Frontend kodunu TypeScript ve ESLint (`frontend/eslint.config.mjs`) denetler (unclear: burada çalıştırılmadı).
 
 ## 10. Nasıl eklenir ya da değiştirilir
 

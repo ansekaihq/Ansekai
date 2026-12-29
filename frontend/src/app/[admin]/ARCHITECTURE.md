@@ -18,7 +18,7 @@ proxy.ts (middleware) ---> [admin]/<tab>/page.tsx (server component)
    setup cards  Network     Users   Observe   AdminMetrics  part-2 tabs  StoresBehind
  (alerts,email, +AdminServers                                (docs, incidents, operations
   legal,payments +AdminRollout                                +Revenue, plan-requests,
-  +prices,security)                                           pre-registrations, Jams, GamePicker)
+  +prices,security)                                           pre-registrations, Jams, Mail, GamePicker)
    landing tab: AdminHero (video-file.ts) + section editor
       \___________ each fetch("/api/admin/...", header X-Ansekai-Admin) ____________/
 ```
@@ -48,7 +48,15 @@ file -> readVideo: does this browser play it, size, length, first frame -> pictu
                   -> the scene stands in the list, nobody else sees it
 "save"            -> POST /api/admin/hero {order, scenes} -> the landing shows it, files no scene has any more are deleted
 ```
-Polling: `Network`/`AdminRollout` every 3 s, `Observe` 5 s, `useDatabases` (which databases every server reaches) 15 s, `AdminMetrics` 60 s, each with an `active` flag or `AbortController`.
+Polling: `Network`/`AdminRollout` every 3 s, `Observe` 5 s, `useDatabases` (which databases every server reaches) 15 s, `AdminMetrics` 60 s, each with an `active` flag or `AbortController`. `AdminMail` asks every 2 s, but only while a check runs, and goes on after an answer that got lost.
+
+Addresses of ours for the mails of games (`admin-mail.tsx`):
+```
+GET /api/admin/mail -> not configured: how to set it up (deploy/ses.sh)
+"Check now"  -> POST check  -> asks every 2 s until a bounce and a complaint came back
+the switch   -> POST switch -> refused with check_first until a check went well
+a question, a number, a stop, a name, a mailbox -> POST decide | limit | stop | name | mailbox -> the whole page again
+```
 
 Secrets: Telegram token, Discord webhook, payment keys and the password of ScyllaDB go up only. The server answers without them. A join code comes down once, in the answer that made it.
 
@@ -69,7 +77,7 @@ Browser JavaScript is single-threaded; there are no locks. The real risk is a la
 - Every `fetch` is in `try/catch`; a network failure becomes a "failed" message with `role="status"` or `role="alert"`.
 - Optimistic updates (`pickTransport`, `openRequests`, `turnTrial`) roll back; server-answer updates (`move`, `save`) change nothing on failure.
 - `Revenue` returns `null` on failure, so the card vanishes silently.
-- Paged lists (`PlanRequests`, `PreRegistrations`) reload pages 0..current after each change.
+- Paged lists (`PlanRequests`, `PreRegistrations`) reload pages 0..current after each change. `AdminMail` goes back to the first page, the answer of a change has it.
 - Fallback texts for some errors are hard-coded English.
 
 ## 7. Security boundaries
@@ -82,7 +90,8 @@ Browser JavaScript is single-threaded; there are no locks. The real risk is a la
 - `page.tsx` sets `robots: { index: false, follow: false }`.
 - `dangerouslySetInnerHTML` is used for the docs markdown preview; safety depends on `renderMarkdown` (outside this module).
 - The second-factor routes and alert test are listed specially in the backend (`/api/admin/second-factor`, `/api/admin/alerts/test`); (unclear: exact meaning of that list, it is in site.cpp).
-- Destructive buttons often have no confirm (incidents, listings, servers, rejects). `cancelPlan` uses `window.confirm`; network actions and docs delete use `ConfirmDialog`.
+- Destructive buttons often have no confirm (incidents, listings, servers, rejects). `cancelPlan` uses `window.confirm`; network actions, docs delete, and in `AdminMail` turning the addresses off, stopping a developer and taking a name away use `ConfirmDialog`.
+- The key for Amazon never comes to this page, only the region and the domain. What needs rights in the AWS account, like lifting a stop of Amazon, is a command to copy and not a button.
 
 ## 8. Performance limits
 
@@ -93,7 +102,7 @@ Browser JavaScript is single-threaded; there are no locks. The real risk is a la
 
 ## 9. How it is tested
 
-There are no test files inside this folder. The backend end-to-end tests that call `/api/admin/...` are in `backend/tests/e2e/`: `website.py` (`test_hero` covers the scenes), `alerts.py`, `operations.py`, `network.py`, `metrics.py`, `billing.py`, `security.py`, `oauth.py`, `faults.py`, `native.py`, and `harness.py` (helper). (unclear: which assertions cover which tab.) The frontend code is checked by TypeScript and ESLint (`frontend/eslint.config.mjs`) (unclear: not run here).
+There are no test files inside this folder. The backend end-to-end tests that call `/api/admin/...` are in `backend/tests/e2e/`: `website.py` (`test_hero` covers the scenes), `alerts.py`, `operations.py`, `network.py`, `metrics.py`, `billing.py`, `security.py`, `oauth.py`, `faults.py`, `native.py`, `jams.py`, `ready_mail.py` (the page Mail), and `harness.py` (helper). (unclear: which assertions cover which tab.) The frontend code is checked by TypeScript and ESLint (`frontend/eslint.config.mjs`) (unclear: not run here).
 
 ## 10. How to add or change
 

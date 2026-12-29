@@ -4,12 +4,13 @@
 
 `Ansekai/deploy`, Ansekai'yi gerçek bir Linux sunucusuna koyan ve güncel tutan klasördür. Ansekai oyun arka ucudur (bir C++ sunucusu ile yönetim paneli olan bir Next.js sitesi). Tsunagi, sunucunun üzerine kurulduğu io_uring ağ motorudur, Kura nesne deposudur (object store), Docs dokümantasyon sitesidir. Dördü yan yana klasör olarak durur: `Ansekai`, `Tsunagi`, `Kura`, `Docs`.
 
-Bu parçadaki dosyaların çoğu bash betiğidir. Dört iş yaparlar:
+Bu parçadaki dosyaların çoğu bash betiğidir. Beş iş yaparlar:
 
 1. Bir sunucuyu kaynaktan (`push.sh` + `install.sh`) ya da imzalı bir paketten (`install.sh --package`) **kurmak**.
 2. **Sürüm çıkarmak**: "main" sunucu (bir ağın ilk sunucusu, yönetim tarafına sahip olan), kodu bir Debian 13 konteynerinde bir kez derler, paketler ve imzalar (`release.sh`, `release-keys.sh`). Diğer sunucular ("node"lar) yalnızca paketi kurar, asla derlemez. `ship.sh` paketi node'lara gönderir. Bir node paketi kendisi de çekebilir (`release.sh update` / `take`).
 3. Her sunucuda çalışan **küçük zamanlayıcılar (timer)**: gece veritabanı yedeği (`backup.sh`), diğer üyeler için güvenlik duvarı (`firewall.sh`), güvenlik güncellemesi sayacı (`os-check.sh`), sertifika kopyalama (`sync-certs.sh`).
 4. **Test ve izleme**: `test/run.sh` tüm deploy'u iki Debian konteynerinde çalıştırır; `watch/worker.js` her sunucuya dışarıdan ping atan ve uyarı gönderen bir Cloudflare Worker'dır.
+5. **Oyunlar için adresler**: `ses.sh`, main'in oyunların maillerini Amazon SES üzerinden göndermesi için gerekenleri bir AWS hesabında oluşturur.
 
 Bu parçada olmayan ama bu parçanın kullandığı dosyalar: `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template`, `errors/502.html`, `guard/guard.nft.template`, `guard/sysctl.conf`, `systemd/*` (unit dosyaları), `README.md`. Bir betik bunlardan birini okuyorsa belirtiyorum.
 
@@ -498,6 +499,45 @@ Akış: istenen adresler `install.conf` içindeki `members=` değeri artı `/var
 
 `ansekai-certs.timer` tarafından (açılıştan 5 dakika sonra, sonra her saat) ve `install.sh` tarafından (en fazla 36 deneme) çalıştırılır. Domain, varsa `/etc/ansekai/game-domain`, yoksa `/etc/ansekai/domain` dosyasıdır. `/var/lib/caddy/.local/share/caddy/certificates` altındaki en yeni `<domain>.crt` dosyasını bulur (Let's Encrypt ya da ZeroSSL). Yoksa: mesaj, 1 koduyla çıkış. `as_caddy` fonksiyonu `find`'ı ve okumaları 10 sn `timeout` ile `caddy` kullanıcısı olarak çalıştırır: klasör o kullanıcınındır, bu yüzden içindeki bir bağlantı Caddy'nin kendisinin okuyamayacağı hiçbir şeye götürmez. Kopyalar `openssl` için bir sertifika ve onun kendi anahtarı olmalıdır, değilse 1 koduyla çıkış: Caddy ikisini art arda yazar ve bir sunucu birbirine uymayan bir çiftle başlamaz. Sertifika, anahtar ve `tls.env` zaten `/etc/ansekai` içindekilerse: 0 ile çıkış, yapacak bir şey yok. Aksi halde üçünü de diske yazar, sonra adlarını verir (640, `root:ansekai`; aradaki bir kesintiyi sonraki çalıştırma düzeltir): `cert.pem`, `key.pem`, ve `ANSEKAI_TLS_CERT` ile `ANSEKAI_TLS_KEY` içeren `tls.env`; sonra `systemctl try-restart ansekai-backend` uygular (o an çalışan odalar biter; yenileme yaklaşık iki ayda bir olur). Yeniden başlarken `/run/ansekai-keep-release`, `ansekai-release-check`'e bu başlangıcın sertifika için olduğunu söyler; sürüm alınmaz. O yeniden başlatma yapılana kadar `/run/ansekai-new-certificate` oradadır: ondan önce durdurulan ya da systemd'den cevap alamayan bir çalıştırma, sunucuyu bir sonrakinde yeniden başlatır.
 
+### `Ansekai/deploy/ses.sh` — oyunların adreslerinin Amazon SES'te istediği her şey
+
+Bir oyun oyuncularına bizim bir adresimizden yazabilir, örneğin `moonfall@your-games.domain`. Bu mailler AWS'in mail servisi Amazon SES üzerinden gider. Bu betik onların orada istediği her şeyi ve main için başka hiçbir şey yapamayan bir anahtar oluşturur. Onu AWS hesabının bir admin'i, tarayıcıdaki ve oturumu zaten açık bir terminal olan **AWS CloudShell**'de çalıştırır. Hiçbir sunucuda çalışmaz, onu başka hiçbir betik çağırmaz. Bir insan için adımlar [README.md](../../../deploy/README.md#addresses-for-games) içindedir.
+
+Amazon'un kelimeleri: **configuration set**, her mailin adını verdiği bir ayar grubudur. **Topic** (SNS) bir mesajı iletir, **kuyruk** (SQS) onu biri alana kadar saklar. **Tenant**, hesabın tek bir geliştiriciyi temsil eden parçasıdır: Amazon ötekilere dokunmadan birini durdurabilir. Tenant'ları bu betik değil, sunucu kendisi oluşturur.
+
+Her adım önce neyin orada olduğunu sorar. İkinci bir çalıştırma eksik olanı yapar, gerisini yeniden ayarlar; onunla hiçbir şey bozulmaz.
+
+#### Argümanlar ve adlar
+`bash ses.sh <domain> [bölge] [--new-key]`; bölge yazılmazsa `eu-central-1`'dir. Başka biçimde bir domain ya da bölge, ya da `--new-key` olmayan üçüncü bir kelime kullanımı yazdırır ve 1 koduyla çıkar. `NAME`, `ansekai-games`'tir: configuration set, topic, kuyruk ve kullanıcı bu adı taşır. Tam adlar (ARN) bölgeden, hesabın numarasından (`aws sts get-caller-identity`) ve addan kurulur. Betiğin yazdıkları, o bitince giden bir `mktemp -d` klasöründedir.
+
+#### `say`
+Boş bir satır ve `== <metin>`, bir adımın başlığı.
+
+#### Domain
+`get-email-identity` onu bulamazsa domain'i SES'te oluşturur, başka her hata betiği bitirir. Sonra henüz yoksa gönderen domain'i olarak `mail.<domain>`'i koyar, geri dönen mailler ona gelir. DKIM'in (domain'in imzası) ve gönderen domain'in durumunu yazdırır. Biri `SUCCESS` olmadıkça DNS kayıtlarını da yazdırır: DKIM'in her anahtarı için bir `CNAME`, gönderen domain için `MX` ve `TXT`, DMARC için `p=none` ile bir `TXT`. Amazon onlara kendiliğinden bakar.
+
+#### Configuration set
+Yoksa set'i oluşturur, gönderimi açar ve suppression listesini boşaltır. Amazon'un bu listesi, bir kez geri dönmüş bir posta kutusuna giden maili alır ve hata vermeden hiçbir yere göndermez. Sunucunun kendi listesi vardır ve bunu kodu bekleyene söyler.
+
+#### Topic ve kuyruk
+Topic yalnızca SES'ten, o da yalnızca bu hesaptan ve bu set'ten mesaj kabul eder. Kuyruk yalnızca topic'ten kabul eder, bir mesajı 14 gün saklar ve birinin aldığını 60 saniye gizler. Kuyruğun policy'si JSON içinde JSON'dur, bu yüzden dosyasını küçük bir Python parçası yazar. Kuyruğa topic'in zarfı olmadan olayın kendisi gelir (`RawMessageDelivery`). Son olarak set, topic'e üç tür olayı bildirir: `BOUNCE`, `COMPLAINT` ve `REJECT`.
+
+#### Kullanıcı ve hakları
+Kullanıcının, betiğin çalıştığı her domain ve bölge için bir policy'si vardır, bir çalıştırma yalnızca kendisininkini yenisiyle değiştirir:
+
+| Hak | Neyin üstünde |
+| --- | --- |
+| mail göndermek | bu domain, bu set ve tenant'lar |
+| tenant oluşturmak, birine bakmak, ona domain'i ve set'i vermek | tenant'lar, bu domain ve bu set |
+| domain'in durumunu okumak | bu domain |
+| hesabın durumunu okumak | hesap, AWS burada daha dar bir seçenek vermez |
+| mesaj almak ve silmek | bu kuyruk |
+
+Anahtar, kullanıcının hiç anahtarı yoksa ya da `--new-key` ile oluşturulur. Eskisi o zaman kalır, yenisi çalışınca konsolda sil.
+
+#### Son
+Amazon'un hesaba ne kadar gönderttiğini (production access, günde ve saniyede kaç mail, hesabın durumu) ve main'in `/etc/ansekai/ansekai.env` dosyası için altı satırı yazdırır: `ANSEKAI_SES_REGION`, `ANSEKAI_SES_KEY_ID`, `ANSEKAI_SES_SECRET`, `ANSEKAI_SES_DOMAIN`, `ANSEKAI_SES_SET` ve `ANSEKAI_SES_QUEUE`. Sır yalnızca bu bir kez görünür. Yeni bir anahtar yoksa anahtarın iki satırı yalnızca elindekini kullanmanı söyler. Ondan sonra: `ansekai-backend`'i yeniden başlat, admin tarafında **Mail**'i aç ([sayfası](../frontend-app-admin/part-2.md#ansekaifrontendsrcappadminadmin-mailtsx--oyunların-mailleri-için-bizim-adreslerimiz)) ve **Şimdi kontrol et**'e bas.
+
 ### `Ansekai/deploy/ship.sh` — main'in son sürümünü diğer sunuculara gönderir
 
 Main üzerinde root olarak çalıştırılır. Seçenekler: `--wave N` (varsayılan 5), `--now`, `--new <server> -- <install.sh options>` (sürümden yeni bir sunucu kurar), `root@ip` ya da `admin@ip` gibi sunucu argümanları (root dışındaki bir kullanıcı `sudo` kullanır). Node'lar sürümleri kendileri alır hale geldikten sonra (1.2.0+ dağıtımı) sıradan güncellemeler için değildir.
@@ -630,6 +670,9 @@ main.test iki kez başarısız olur, üçüncüde yanıt verir (3 istek, uyarı 
 | Caddy reload/restart zaman aşımı | 120 sn | `install.sh` |
 | `ship.sh` `--wave` | 5 | Kanaryadan sonra paralel sunucular |
 | ship izleme | yoklama 15 sn, 20 kayıp okuma, not her 300 sn | |
+| `NAME` (ses.sh) | `ansekai-games` | AWS'teki configuration set, topic, kuyruk ve kullanıcı |
+| `ses.sh`'in kuyruğu | 14 gün, 60 sn | Bir mesajı ne kadar sakladığı, alınmış birinin ne kadar gizli kaldığı |
+| `ANSEKAI_SES_REGION`, `_KEY_ID`, `_SECRET`, `_DOMAIN`, `_SET`, `_QUEUE` | boş | Oyunlar için adresler, main'in `ansekai.env` dosyasında. Altısı birden, yoksa hiç yoktur |
 | watch worker | 3 deneme, 20 sn arayla, 10 sn zaman aşımı, 30 dk'da bir hatırlatma | cron her dakika |
 | `put`/`backup`/`os-check` dosyaları | yazarken 0600 | Sonra yeniden adlandırılır |
 | `IMAGE` | digest'iyle `docker.io/library/debian:13` | Derleme konteyneri |
@@ -655,6 +698,8 @@ main.test iki kez başarısız olur, üçüncüde yanıt verir (3 istek, uyarı 
 - **`ship.sh` doğrulamayı main'in `release.sh` dosyasıyla yapar**, paketten hiçbir şey çalıştırmadan önce. Bunu paketin kendi kopyasını kullanacak şekilde değiştirme: kötü bir paket root olarak çalışırdı.
 - **Sürümlerde Docs**, yalnızca derleme sırasında main'in `install.conf` dosyasında `docs=` varsa bulunur.
 - **`hold-release`** dosyası `/etc/ansekai` içinde bir sunucunun sürümünü dondurur: `ship.sh`, `install.sh` ve `apply` hata verir ve hiçbir şeyi değiştirmez, `update` ve bir başlangıç ona dokunmaz.
+- **`ANSEKAI_SES_` satırları yalnızca main içindir.** Node'lardaki oyunların mailleri main üzerinden gider. Anahtarın bir node'daki kopyası ortada durmaktan başka bir şey yapmaz.
+- **Başka `ANSEKAI_SES_` ayarları yeni bir kontrol ister.** Yeni bir anahtar da: **Şimdi kontrol et** yeniden iyi geçene kadar hiçbir oyun bizim adreslerimizden göndermez.
 - **Cloudflare modu** 443'ü Cloudflare aralıkları dışında herkese kapatır; liste okunamazsa ve eski kopya yoksa kurulum başarısız olur.
 - **Güvenlik duvarı betiği symlink bir members dosyasını yok sayar** (test edilmiştir). Bağlantıları izleyecek şekilde "düzeltme".
 - **Bir sürüm `confirm`'e kadar denemededir.** Geçişten öncesinden kontrolüne kadar onu `trying` dosyası adlandırır, bu sunucu ona geri dönerken de. Bir kurulumdan çıkan her yol `confirm`, `go_back` ya da `abandon` ile bitmeli ya da `trying`'i bir sonraki başlangıca bırakmalıdır.

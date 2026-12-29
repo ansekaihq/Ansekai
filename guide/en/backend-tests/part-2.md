@@ -4,7 +4,7 @@
 
 Ansekai is a game backend: a C++ server that gives game developers accounts, player login, data storage, rooms, plugins and more. Tsunagi is its io_uring network engine. "main" is the first server process; a "node" is another server that joins main, and "home" is the node a game lives on. These files are the **end-to-end (e2e) tests** written in Python. They start the real server binary, talk to it over the real network (HTTP, HTTPS, TCP, UDP, WebSocket) and check the answers. They live in `Ansekai/backend/tests/e2e/`.
 
-This part covers eleven files: the shared base (`harness.py`), tests of the player link and limits (`connections.py`), content (`content.py`), games and players (`games.py`), Kumi graphs (`kumi.py`, `kumi.mjs`), failure tests (`faults.py`, `faultproxy.py`), a random-request attacker (`fuzz.py`) and the mails of games (`game_mail.py`, `mailserver.py`). Words used below: a **link** is a direct encrypted TCP or UDP channel between a game client and the server, opened over HTTPS first; a **module** is one feature of a game (auth, data, content...) that has its own settings (mode, delivery, encryption, key exchange, limits); a **plugin** is Luau code that runs on the server; **Kumi** is the visual scripting that draws a graph and compiles it to Luau; a **room** is a live match on the server; a **loop** is a plugin that runs on a timer; **Kura** is the object store (files).
+This part covers thirteen files: the shared base (`harness.py`), tests of the player link and limits (`connections.py`), content (`content.py`), games and players (`games.py`), Kumi graphs (`kumi.py`, `kumi.mjs`), failure tests (`faults.py`, `faultproxy.py`), a random-request attacker (`fuzz.py`) and the mails of games (`game_mail.py`, `mailserver.py`, and for addresses of ours `ready_mail.py`, `amazon.py`). Words used below: a **link** is a direct encrypted TCP or UDP channel between a game client and the server, opened over HTTPS first; a **module** is one feature of a game (auth, data, content...) that has its own settings (mode, delivery, encryption, key exchange, limits); a **plugin** is Luau code that runs on the server; **Kumi** is the visual scripting that draws a graph and compiles it to Luau; a **room** is a live match on the server; a **loop** is a plugin that runs on a timer; **Kura** is the object store (files).
 
 Every test function here returns nothing. On a bad result it calls `check(False, name)` which prints `FAILED in <test>: <name>` and exits the whole run with status 1. So one failing check stops everything.
 
@@ -14,7 +14,7 @@ The runner is `__main__.py` (another file, not in this part). It builds a list o
 
 ```
 __main__.py
-  start fake Google (FakeGoogle), fake SMTP (FakeSmtp)
+  start fake Google (FakeGoogle), fake SMTP (FakeSmtp), fake Amazon (FakeAmazon)
   proxies["database"] = FaultProxy(4117 -> 5432 PostgreSQL)
   proxies["scylla"]   = FaultProxy(4118 -> ScyllaDB)
   server binary runs, talks to the DB through those proxies
@@ -24,6 +24,7 @@ __main__.py
   Step connections.test_exclusive_connections
   Step content.test_content, test_content_module, test_content_storage
   Step game_mail.test_game_mail_*   (beside content, test_game_mail_nodes with the network tests)
+  Step ready_mail.test_ready_mail_* (after them, test_ready_mail_nodes with the network tests)
   Step kumi.test_kumi
   Step faults.test_database_outage, test_slow_statement, test_refused_upload, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
        test_start_waits_for_database, test_migrations_wait, test_file_limit
@@ -432,6 +433,86 @@ An address is taken out while its mail is with the server: the mail is `unsure`,
 #### `test_game_mail_names()`
 Templates that swap their names: a no counts for the template and for the name it had then, a yes to one leaves the no to the other.
 
+### `Ansekai/backend/tests/e2e/amazon.py`: an Amazon SES of the tests
+
+The mails of [addresses of ours](../backend-game-mail/part-3.md) go over Amazon SES. This file answers in its place, on `AMAZON_PORT` (4149). It is as strict as the real one: it takes no wrong signature, no tenant without the domain and the configuration set, and no sender of another domain.
+
+#### `KEY`, `SECRET`, `REGION`, `DOMAIN`, `SET`, `QUEUE`, `ENVIRONMENT`
+Made up settings, the domain is `games.example`. `ENVIRONMENT` has them as the server reads them, with `ANSEKAI_SES_URL`, which leads the calls to this file. The runner gives it to the main.
+
+#### `amazon`, `lock`
+Everything it knows, in one dict that tests read and change:
+
+| Field | Meaning |
+|---|---|
+| `mails` | the mails it took: sender, recipient, tenant, tags and the read message |
+| `tenants` | the developers it knows, with what belongs to them |
+| `events`, `taken` | what waits in the queue, and what somebody took and didn't delete yet |
+| `calls`, `wrong` | every call, and the signatures that didn't fit |
+| `answer` | an error the next mails get in place of a yes |
+| `after` | an error they get although it took the mail |
+| `slow` | seconds until it answers a mail |
+| `most`, `rate`, `sent`, `standing` | what the account may send in a day and a second, what it sent, how it stands |
+| `domain` | how DKIM of the domain stands |
+| `queue` | False: the queue is gone |
+| `simulate` | the two addresses of a check come back by themselves |
+| `off` | the tenants it stopped |
+
+#### `signed(handler, body)`
+Makes the signature of the call again and compares. A text says what is wrong with it, None is right. One that is older than five minutes counts for nothing.
+
+#### `class FakeAmazon`
+The HTTP handler. `handle_call` looks at the signature first and hands the call on: `queue` is the queue, which waits as long as it was asked to, `tenant` makes and shows tenants, `mail` takes a mail. The account and the domain are answered right there. `refuse` answers an error in the form of Amazon.
+
+#### `happened(mail, type, **more)`
+Something became of a mail: puts a `Bounce` or a `Complaint` into the queue, with the tags of the mail like the real one.
+
+#### `mails_to(address, kind=None)`, `text_of(mail)`, `start_amazon()`
+The mails to an address, the plain text of one, and the start of the server in a daemon thread.
+
+### `Ansekai/backend/tests/e2e/ready_mail.py`: mails from addresses of ours
+
+A game can send from `name@` a domain of ours, over the main and Amazon. Here is who may have such an address, what may go out in a day, and what happens when Amazon, a stranger or a developer does something wrong. All tests need the admin. The first one makes the check and turns the switch on.
+
+#### `class Desk`, `calm()`
+`Desk` is the page Mail of the admin: `show` reads it, `post` changes something, `open` turns the switch on when it is off. `calm` makes Amazon good again and ends the rest of every address.
+
+#### `class Ours`
+A `Writer` of `game_mail.py` whose game has an address of ours. `take` asks for a name, `ready` is what the settings show, `test_to` presses the button and waits. `proven` makes a player whose address was proven with a mail of ours, or with `ours=False` over the server of the developer. `filled` writes rows as if so many mails went out before, `forget` takes them away. `last` is the state of the newest mail, `used` counts the mails on the bill.
+
+#### `arrived(address, count, kind, seconds)`
+Waits until Amazon has so many mails to an address and gives the last one.
+
+#### `test_ready_mail_check(admin, path)`
+Proves that nothing goes out before a check. A developer sees nothing of the addresses then, and nobody but the admin reads or changes the page. A check that doesn't come back leaves the switch off, a bounce alone too. A domain that lost its keys is told in words. A check of other settings counts for nothing.
+
+#### `test_ready_mail_names(admin, path)`
+Proves the rules of the name before the @. Ten forms are none, fifteen names could be somebody else, and so could seven sender names, also with letters of another alphabet that look the same. It may change until the first mail, and the old one is free at once. After that the game keeps it, also when the address is taken out and comes back. No own account stands below our domain. The name of a deleted game rests and only its developer gets it. One the admin took away nobody gets again.
+
+#### `test_ready_mail_testers(admin, path)`
+Proves that Solo sends tests and nothing else, and only to people who said yes. An invitation has no text of the developer, and opening its link is no yes, the button is. Five tests a day for a tester, a hundred for a developer, ten testers, one invitation a day for a mailbox, whoever sends it and whatever stands behind a plus. "Never again" holds for every developer. Answers go to the own address or to a tester. An own account beside it sends the codes meanwhile.
+
+#### `test_ready_mail_sending(admin, path)`
+Proves what arrives. A code to an address nobody proved has no words of the developer on the outside, and stands for a tenant of its own. A mail of code has the two choices below it and goes once for a key. Three mails are three on the page and $0.0006 on the bill. No address stays on the main. A mailbox that is gone gets nothing more from anybody. One whose server only refused a mail gets no mails of code from this developer for some days, but still the codes. An address with a plus that isn't there says nothing about the mailbox before it. Whoever calls a mail spam gets no more mails of code from this developer, but still the codes.
+
+#### `test_ready_mail_proof(admin, path)`
+Proves whose word counts. The server a code goes over can read it, so a proof over the mail account of a developer is worth nothing to an address of ours: `ansekai.mail.send` says `not_verified` and the logs say why, while a mail over the own account goes. The player may prove the address once more, with a code that comes from us and has no words of the developer on the outside. After it the mails go, and a third time is refused.
+
+#### `test_ready_mail_moves(admin, path)`
+Proves that the address follows what is around it. On Solo it sends no codes, with Studio it becomes the main one by itself. When the admin turns the addresses off or takes the name away, a player gets a 503 in place of a ticket nobody sends a code for, or the own account beside it does the work. A new own account doesn't take the codes away from the address of ours, it has no test yet. A code that waits already doesn't stay behind either: when the addresses are turned off or the name goes, it comes over the own account, and its ticket isn't `ours` any more. Another name works at once. A suspended developer invites nobody and asks for nothing.
+
+#### `test_ready_mail_limits(admin, path)`
+Proves the parts of a day: three quarters for mails of code, then only codes, and the last of those for players who proved their address. What waits loses no try. `queue_full` when more waits than three days can send. The last question for more counts, the admin can't give more than Amazon takes from us or less than the plan has, and the number belongs to the plan. When all games together used half of the total only small senders go on with mails of code, from four fifths on only codes go.
+
+#### `test_ready_mail_trouble(admin, path)`
+Proves that no mail is lost and no mail of code goes twice. Only a code nobody confirmed goes once more, with the same words. Amazon answers an error after it took the mail, refuses because our own domain has trouble, refuses the mail itself, says that it is too much for a second, or lost the tenant. It stops one developer: they and their players hear of it, everybody else goes on, and it ends when Amazon lifts it. When it says nothing three times in a row, nobody tries for a moment and the server goes on.
+
+#### `test_ready_mail_stops(admin, path)`
+Proves the brakes. Three people who call mails spam stop the mails of code of a developer, and each counts once. Codes go on, the admin lets the rest go again, and what came before doesn't count any more. A stranger who types dead addresses into a game stops nobody: only codes to new addresses wait. Tests that come back hold back nobody else, and neither does one game alone, however many come back there. Trouble in many games at once does: codes to new addresses wait for everybody until the admin looked at it, and no developer is stopped for it.
+
+#### `test_ready_mail_nodes(admin, path)`
+Starts a node with a game. The name is on the main and the address at the home, the code goes over the main, and the home counts it. Only servers of the network hand a mail over. A number and a stop of the admin reach the node, and a player there hears at once that no code comes.
+
 ### `Ansekai/backend/tests/e2e/games.py` — games, modules, players, SDK access
 
 Same big import block as `connections.py`.
@@ -487,6 +568,7 @@ Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and 
 | `E2E_OLDER_NODE`, `E2E_OLDER_NODE_DIR` | | A build of an older release and the backend folder it came from, for `test_older_node` |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, fake Google, HTTPS, TCP, UDP, gossip, fake SMTP, peer |
 | `PADDLE_PORT` | 4108 | fake Paddle |
+| `AMAZON_PORT` | 4149 | fake Amazon SES |
 | `DATABASE_PROXY_PORT` / `SCYLLA_PROXY_PORT` | 4117 / 4118 | fault proxies for PostgreSQL and ScyllaDB |
 | `SILENT_PROXY_PORT` | 4129 | proxy for the silent player |
 | `START_PROXY_PORT` | 4138 | proxy for the start-waits test |
@@ -512,6 +594,7 @@ Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and 
 - Sleeps like `time.sleep(2.2)` match block times of 2 s; changing a rule's `blockSeconds` means changing the sleep.
 - Fault tests that set a proxy `down` or `hang` must put `up` back in `finally`, or every later test fails.
 - `test_disk_full` skips itself without user namespaces; `test_scylla_outage` skips without ScyllaDB.
+- A test of `ready_mail.py` that changes `amazon` calls `calm()` before it goes on, or every later mail meets the same trouble. `calm` leaves `domain`, `simulate` and `after` as they are, put these back by hand.
 - The fuzz `PATHS` regex reads the C++ source: a route not written as a plain `"/api/..."` string is not fuzzed.
 - In `test_links` the counter and message numbers of `UdpLink` and `TcpLink` are copied by hand between objects (`crossed.counter = stream.counter`) because the server checks replays; forgetting this makes the packet silently dropped.
 

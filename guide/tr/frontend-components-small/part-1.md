@@ -63,7 +63,7 @@ Tek bir oyun için hızlı tutarlar, sent cinsinden: 0, 500, 1000, 2500. Hesabı
 Hata kodundan kullanıcı mesajına giden bir eşlemedir (map). `limit_below_games` ("önce onların limitlerini düşürün") ve `invalid_limit` ("Dolar cinsinden bir tutar yazın, en fazla 100.000 $") `save` içindir; `rate_limited` ("bir saat bekleyin") ve `not_subscribed` ("önce bir plan seçin") `retry` içindir. `limit_above_account` kodu bu eşlemede yoktur, çünkü mesajı bir sayı gerektirir; bu yüzden `save` onu elle kurar.
 
 #### `SpendLimit({ initial, gameId })`
-Parametreler: `initial` bir `Overage` nesnesidir (tipi `lib/billing.ts` içinde: `credit`, `used`, `overage`, `reached`, `limit`, `gamesLimit`, `chargeable`, `unpaid`, `takenBack`, `asking`, `games[]`; tüm para değerleri sent cinsindendir). `gameId` isteğe bağlıdır. Kartı döndürür; `gameId` verilmiş ama `overage.games` içinde bulunamamışsa `null` döndürür.
+Parametreler: `initial` bir `Overage` nesnesidir (tipi `lib/billing.ts` içinde: `credit`, `used`, `overage`, `reached`, `limit`, `gamesLimit`, `chargeable`, `byBalance`, `unpaid`, `takenBack`, `asking`, `games[]`; tüm para değerleri sent cinsindendir). `gameId` isteğe bağlıdır. Kartı döndürür; `gameId` verilmiş ama `overage.games` içinde bulunamamışsa `null` döndürür.
 
 State: `overage` (yerel bir kopya, her başarılı kayıttan ya da yeniden denemeden sonra değiştirilir), `text` (girdi alanındaki metin, dolar cinsinden, `current / 100` ile başlar), `pending` (bir kayıt ya da yeniden deneme sürüyor), `message` (bir not ya da hata satırı).
 
@@ -85,7 +85,7 @@ Hook notu: tüm `useState` çağrıları erken `return null` satırından önce 
 
 Form `save(typed)` ile gönderilir. Kaydet düğmesi, `pending` iken, `chargeable` değilken ya da `typed === current` iken devre dışıdır. Girdi alanı `chargeable` değilse devre dışıdır. Hızlı tutar düğmeleri doğrudan `save(cents)` çağırır. Bir oyun için, `left > 0` ve `left` adımlardan biri değilse ek bir "All X" düğmesi görünür.
 
-Alt satır, varsa `message` değerini gösterir; yoksa duruma göre bir yardım metni gösterir: ücretli değilse (`/dashboard/plans` bağlantısı), oyun ise (hesap limitini ve açık kalan miktarı gösterir, `/dashboard/account` bağlantısı) ya da hesap notu ("1 $'ı geçtiğinde her hafta tahsil edilir"). Oyunlar varsa, hesap için oyunların limitleriyle birlikte bir listesi görünür; her biri `/dashboard/games/<id>/settings` adresine bağlanır.
+Alt satır, varsa `message` değerini gösterir; yoksa duruma göre bir yardım metni gösterir: `byBalance` ise (abonelik yok: planın üstü, durduğu yere kadar bakiyeden ödenir, `/dashboard/balance` bağlantısı), ücretli değilse (`/dashboard/plans` bağlantısı), oyun ise (hesap limitini ve açık kalan miktarı gösterir, `/dashboard/account` bağlantısı) ya da hesap notu ("1 $'ı geçtiğinde her hafta tahsil edilir"). Oyunlar varsa, hesap için oyunların limitleriyle birlikte bir listesi görünür; her biri `/dashboard/games/<id>/settings` adresine bağlanır.
 
 #### `save(cents)` (iç fonksiyon)
 `cents` `null` ise (geçersiz girdi) `invalid_limit` mesajını gösterir ve durur. Aksi halde girdi metnini ayarlar, `pending` yapar, mesajı temizler, ardından `{ gameId, cents }` ile `/api/billing/game-limit` adresine ya da `{ cents }` ile `/api/billing/limit` adresine JSON olarak POST eder. `response.ok` ve `body.overage` varsa state'i değiştirir ve "Saved." gösterir. `limit_above_account` hatasında hesabın ne kadar bıraktığını söyler (`body.left`). Diğer hatalarda `problems` ya da "Couldn't save that. Try again." kullanılır. Ağ hatasında "Can't reach the server. Check your connection." gösterilir. Her zaman `pending` false olarak biter. Yan etki: limiti saklayan backend'e tek bir ağ çağrısı. Gerçek hakem sunucudur; istemci kontrolleri yalnızca kolaylık içindir.
@@ -399,10 +399,10 @@ Yerel select yerine bir hap (pill) sırası. `radio` düğmelerinden oluşan bir
 `260`. Düğmenin altında bundan az yer varsa ve üstünde daha çok yer varsa, liste yukarı doğru açılır.
 
 #### `Select(props)`
-Tarayıcınınkinin yerine geçen, siteye göre biçimlendirilmiş bir select. Liste `document.body` içine `createPortal` ile çizilir; böylece her şeyin üstünde yüzer ve yakınlaştırılmış bir tuvaldeki düğüm onu tam gösterebilir. Düğme `combobox` rolünü ve `nodrag nowheel` sınıflarını taşır (tuval sürüklenmesin ve yakınlaşmasın diye). State: `open`, `active` (vurgulanan sıra), `place`.
+Tarayıcınınkinin yerine geçen, siteye göre biçimlendirilmiş bir select. Liste `document.body` içine `createPortal` ile çizilir; böylece her şeyin üstünde yüzer ve yakınlaştırılmış bir tuvaldeki düğüm onu tam gösterebilir. Açık bir `<dialog>` içinde listenin yeri o penceredir, çünkü onun arkasındaki hiçbir şeye ulaşılamaz. Düğme `combobox` rolünü ve `nodrag nowheel` sınıflarını taşır (tuval sürüklenmesin ve yakınlaşmasın diye). State: `open`, `active` (vurgulanan sıra), `place`.
 
 Effect'ler:
-- `open` üzerindeki layout effect: tetikleyiciyi ölçer ve `place` değerini ayarlar (6px boşluk; genişlik en az 140).
+- `open` üzerindeki layout effect: tetikleyiciyi ölçer ve `place` değerini ayarlar (6px boşluk; genişlik en az 140; `host`, listenin içine girdiği öğe).
 - `open` üzerindeki effect: açıkken tetikleyicinin ve listenin ikisinin de dışında bir pointerdown ya da wheel ve her pencere yeniden boyutlandırması listeyi kapatır (liste asla uçup gitmesin diye).
 - `active`/`open` üzerindeki effect: etkin öğeyi görünür alana kaydırır (`block: "nearest"`).
 

@@ -2,7 +2,7 @@
 
 Klasör: `Ansekai/frontend/src/app/dashboard/games/[gameId]/mail`. Fonksiyon ayrıntıları: [part-1](../../../../../../../guide/tr/frontend-dashboard-game-mail/part-1.md) (e-posta listesi, bir e-postanın yapısı) ve [part-2](../../../../../../../guide/tr/frontend-dashboard-game-mail/part-2.md) (düzenleyici). Dizin: [README](../../../../../../../guide/tr/frontend-dashboard-game-mail/README.md). İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Sözlük: **şablon** = parçalardan ve parametrelerden oluşan e-posta, kod onu adıyla gönderir. **satır** = yan yana en fazla üç parça. **bileşenler** = tek bir parçanın ayarları, düzenleyicide onun yanında durur. **ilk dil** = bütün metinleri yazılmış olan ve diğerlerinin yerine duran dil. **kod taşıyan e-posta** = unutulan parola, e-postayı kanıtlama, yeni e-posta: sözler sunucunun, görünüm oyunun. **taslak** = düzenleyicinin tuttuğu şey. **adres** = sahibin ayarlarda bağladığı e-posta hesabı. **aşama** = bir e-postanın durduğu adım.
+Sözlük: **şablon** = parçalardan ve parametrelerden oluşan e-posta, kod onu adıyla gönderir. **satır** = yan yana en fazla üç parça. **bileşenler** = tek bir parçanın ayarları, düzenleyicide onun yanında durur. **ilk dil** = bütün metinleri yazılmış olan ve diğerlerinin yerine duran dil. **kod taşıyan e-posta** = unutulan parola, e-postayı kanıtlama, yeni e-posta: sözler sunucunun, görünüm oyunun. **taslak** = düzenleyicinin tuttuğu şey. **adres** = sahibin ayarlarda bağladığı e-posta hesabı ya da oyunun orada Ansekai'den aldığı bir ad (`kind`'ı `ready`'dir). **testçi** = bu geliştiricinin deneme e-postalarına evet demiş kişi. **aşama** = bir e-postanın durduğu adım.
 
 ## Nedir
 
@@ -16,18 +16,19 @@ page.tsx (sunucu) --> getGame, oyun yoksa redirect
             |-- kartlar --> mail-view.tsx (SmallMail), templates.ts (türler, metinler)
             '-- ConfirmDialog
 [templateId]/page.tsx (sunucu) --> getGame, oyun yoksa redirect
-   '-- OpenEditor (istemci) --> templates.ts başlangıçları, SmallMail
+   '-- OpenEditor (istemci) --> templates.ts başlangıçları, SmallMail, ../settings/ready.ts içindeki askReady
             '-- Editor --> draft.ts (useDraft ve bütün değişiklikler)
                   |-- MailText (yazma)    |-- use-carry.ts (sürükleme)
                   |-- Inspector (parçanın bileşenleri) --> ColorPicker, Select (yazı tipleri), qr-picture.tsx (şekiller), picture.ts
                   |-- Layers, Parameters, Settings (drawers.tsx)
-                  '-- mail-view.tsx (PartView), templates.ts (framed), words.ts (stageText)
+                  |-- ../settings/pick-tester.tsx içindeki PickTester
+                  '-- mail-view.tsx (PartView), templates.ts (framed), words.ts (stageText, testErrors)
 mail-view.tsx --> fonts.ts (stackOf), qr-picture.tsx (QrPicture) --> uqr kütüphanesi
-../settings/mail-accounts.tsx --> words.ts ; Account türü burada kullanılır
+../settings/mail-accounts.tsx, ready-address.tsx --> words.ts ; Account türü burada kullanılır
 ../kumi-area.tsx --> languageName ve Listed türü
 ```
 
-Sunucu bileşenleri yalnızca kimlikleri geçirir. İstemci bileşenleri `/api/game/mail...` çağırır, `frontend/next.config.ts` içindeki `rewrites()` bunu backend'e yönlendirir. Home'u ağın başka bir sunucusu olan oyuna o sunucu cevap verir, çağrıyı, resimleri de, main iletir.
+Sunucu bileşenleri yalnızca kimlikleri geçirir. İstemci bileşenleri `/api/game/mail...` çağırır, `frontend/next.config.ts` içindeki `rewrites()` bunu backend'e yönlendirir. Yalnızca Ansekai'den alınan bir adresten denemeyi kimin alabileceği `/api/mail/ready`'den gelir, ona main kendisi cevap verir. Home'u ağın başka bir sunucusu olan oyuna o sunucu cevap verir, çağrıyı, resimleri de, main iletir.
 
 E-posta iki kez çizilir: tıklanacak ve içine yazılacak bir şey olarak `mail-view.tsx`, oyuncu için `backend/src/game_mail/page.cpp` tarafından. İkisi aynı sayıları kullanır. Düzenleyicinin gözü ikincisini gösterir.
 
@@ -39,7 +40,7 @@ Sayfayı açma:
 
 ```
 aynı anda GET templates + GET mail -> { reach, templates, codes, feet, fonts } + { accounts }
-   accounts -> MailNote: bağlı adres yok | biri durmuş | ana adres denenmemiş | hiçbir şey
+   accounts -> MailNote: adres yok | kendi hesaplarından biri durmuş | kodları gönderen yok | ana adres denenmemiş | hiçbir şey
    templates, codes -> kartlar (altı satır, ilk dil), resimler GET image'dan
 ```
 
@@ -50,7 +51,8 @@ yazma, sürükleme, sürgüler, çekmeceler -> change(draft => draft) -> past'a 
 göz   -> 150 ms -> POST preview {language, content} ya da {language, codes, content} -> {html} -> framed(html) -> <iframe sandbox="">
 Save  -> POST template/save {templateId ya da "", name, content} -> kaydedilen şablon, yeni şablonda tarayıcıdaki adres değişir
       -> kod taşıyan e-posta için POST codes/save {kinds, content}, tek tür ya da üçü birden
-Send it to me -> değişen varsa kaydeder -> POST test {accountId, language, templateId ya da codes} -> {test: numara}
+Send it to me -> değişen varsa kaydeder -> POST test {accountId, language, templateId ya da codes, to} -> {test: numara}
+      Ansekai'den alınan bir adreste birden fazla testçi varsa düğme "Send a test" olur ve kime diye sorar
       her 700 ms GET test?test=numara -> waiting | sent | unsure | failed + aşama + üç rakam
 resim, QR kodunun logosu -> pictureOf(dosya): base64 olarak küçük PNG -> POST image -> id -> part.image
 URL'den resim -> part.url, içinde parametrelerle ya da tamamı tek bir parametre -> panel örneklerle, oyuncunun e-posta uygulaması değerlerle yükler
@@ -90,10 +92,13 @@ Tarayıcı kodu tek thread'lidir. Yeni bir önizleme başlayınca öncekini bir 
 - Kaydedilmemiş değişikliklerle çıkmak; bağlantıyla, Geri ile ya da sekmeyi kapatarak: önce sorulur.
 - Başarısız deneme hangi aşamada durduğunu ve ne yapılacağını söyler. E-posta sunucusunun kendi metni panele gelmez, yalnızca üç rakamı gelir.
 - Haber alınamayan deneme: düzenleyici 180 sorudan sonra hâlâ yolda olduğunu söyler.
+- Ansekai'den alınan bir adresin kısa süre dinlenmesi dert değildir ve not çıkarmaz, sebebini ayarlardaki kartı söyler.
+- Main testçilerin kim olduğunu söylemiyorsa deneme sahibine gider.
 
 ## Güvenlik sınırları
 
 - Güvendiği: backend. Her route yalnızca oturum açmış oyun sahibini kabul eder, deploy anahtarı ya da bir program oraya giremez.
+- Ansekai'den alınan bir adresten deneme yalnızca testçilere gider. Pencere başka kimseyi göstermez, main de başka herkesi reddeder.
 - Panel e-postanın HTML'ini yazmaz ve kendi sayfasına koymaz. Sunucunun yazdığı, `sandbox=""` olan ve betiğe izin vermeyen, istek olarak da yalnızca `https` üzerinden resimlere izin veren bir Content Security Policy taşıyan çerçeveye girer.
 - Birinin e-postaya yazdığı ya da yapıştırdığı her şey metin düğümü olur, asla HTML değil. Yalnızca bilinen parametre parçaları birer öğedir.
 - Kod taşıyan e-postaların sözleri sunucunundur. Bunlardan biri eksik olan ya da sözleri kendi renginde okunamayan bir tasarım orada reddedilir.
@@ -109,11 +114,11 @@ Deneme 700 ms'de bir sorulur. Önizleme yalnızca göz açıkken, değişiklikte
 
 ## Testler
 
-Bu klasörde test dosyası yok. Çağırdığı route'ları `Ansekai/backend/tests/e2e/game_mail.py` kapsar, testlerin e-posta sunucusu `mailserver.py` içindedir; şablon kurallarını `Ansekai/backend/tests/game_mail_test.cpp`, sunucunun QR kodlarını ve kestiği resimleri `Ansekai/backend/tests/mail_pictures_test.cpp` dener.
+Bu klasörde test dosyası yok. Çağırdığı route'ları `Ansekai/backend/tests/e2e/game_mail.py`, Ansekai'den alınan bir adresinkileri yanındaki `ready_mail.py` kapsar, testlerin e-posta sunucusu `mailserver.py` içindedir; şablon kurallarını `Ansekai/backend/tests/game_mail_test.cpp`, sunucunun QR kodlarını ve kestiği resimleri `Ansekai/backend/tests/mail_pictures_test.cpp` dener.
 
 ## Nasıl eklenir / değiştirilir
 
-1. Sunucunun yeni bir kodu: metni `saveErrors` ya da `stages`'e (`words.ts`) veya `templateErrors`'a (`templates.ts`) ekle.
+1. Sunucunun yeni bir kodu: metni `saveErrors`, `readyErrors`, `testErrors` ya da `stages`'e (`words.ts`) veya `templateErrors`'a (`templates.ts`) ekle.
 2. Yeni parça türü: `PartType`, `partNames`, `fresh` (`templates.ts`), `boxOf` (`mail-view.tsx`), bileşeni (`inspector.tsx`), bir simge ve sunucu (`template.hpp`, `template.cpp` içindeki `kinds`, `page.cpp` içindeki `cell`).
 3. Bir parçaya yeni görünüm: `Part` ve `fresh` içindeki alan, `inspector.tsx` içindeki girdisi, `boxOf` ya da `placeOf` ve sunucuda aynı yerler.
 4. Yeni parametre türü: `ParameterKind`, `kindNames` ve değerinin nerede durabileceğine dair bir kuralla sunucu.

@@ -27,7 +27,8 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  ansekai_core                +--> wire.py      binary room format, QUIC varints
  (the server library)        +--> faultproxy.py  FaultProxy (up | down | hang)
                              +--> mailserver.py  a mail server of a customer with bad habits
-                             +--> 30 suite files  accounts, billing, connections, rooms, sync, network, ...
+                             +--> amazon.py    an Amazon SES of the tests, with its queue
+                             +--> 32 suite files  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Node scripts that play the Web SDK
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -52,7 +53,7 @@ pick(names)         names: a suite ("rooms"), a test ("test_webtransport" or "we
    |                the steps that provide what the wanted steps "need" are added first (needs "admin" -> website.test_setup)
    v
 main(): dropdb/createdb (PostgreSQL), drop ScyllaDB keyspace ansekai_test (names end in _1, _2 ... for E2E_SLOT)
-   |    start threads: FakeGoogle, FakePaddle, alerts Receiver, operations fake, FakeSmtp
+   |    start threads: FakeGoogle, FakePaddle, alerts Receiver, operations fake, fake itch.io, FakeAmazon, FakeSmtp
    |    FaultProxy 4117 -> PostgreSQL 5432, FaultProxy 4118 -> ScyllaDB
    |    build environment (DATABASE_URL through the proxy, ports, secrets, temp dirs, self-made TLS certificate)
    |    Popen([binary], env=environment); server_environment = copy of it
@@ -101,7 +102,7 @@ libFuzzer bytes -> LLVMFuzzerTestOneInput(data, size)
 | Test PostgreSQL database `ansekai_test` (+ `ansekai_test_node1..3` for nodes) | PostgreSQL on localhost, user `postgres` | dropped and created at the start, `dropdb --force` at the end |
 | ScyllaDB keyspace `ansekai_test` | ScyllaDB container `ansekai-scylla-dev` (env `E2E_SCYLLA_CONTAINER`, port `E2E_SCYLLA_PORT` default 9142) | dropped at start and end; off with `E2E_NO_SCYLLA` |
 | `running["test"]`, `server_process`, `server_environment`, `nodes`, `proxies`, `mails`, `heartbeats`, `google_claims`, `google_keys` | module-level dicts and lists in `harness.py` (memory of the Python process) | one run |
-| Fake service state (fake Paddle subscriptions, alert `received` messages, kept mails) | memory of the fake servers (daemon threads) | one run |
+| Fake service state (fake Paddle subscriptions, alert `received` messages, kept mails, the mails, tenants and queue of the fake Amazon) | memory of the fake servers (daemon threads) | one run |
 | Temp directories (releases, certificate, files, cache, members file, per-node folders) | Python `tempfile` directories kept alive by local variables in `main` | removed when `main` returns |
 | Stack dumps | `ansekai-stacks-<pid>.txt` in `E2E_STACKS` or the temp dir | kept after the run |
 | Fuzz corpus and findings | `corpus/...` folders and `findings/` (CI) | corpus grows night by night in CI cache |
@@ -132,8 +133,8 @@ Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_SLOT` (a numbe
 The tests are the place where the boundaries of the product are checked, not a boundary themselves. What the tests trust and what they check:
 
 - **Trusted by the tests**: the local machine, PostgreSQL user `postgres` without a password (`ADMIN` args), a self-made one-day TLS certificate (`tls_context` has verification off), `ANSEKAI_INSECURE_NETWORK=true` (every test server speaks plain HTTP between members), the fake frontend secret `test-frontend-secret`.
-- **Checked by the tests** (examples; the full list is in the catalog below): password hashing and salts (`auth_test`), token forgery and `alg:none` tricks (`tokens_test`), SQL injection (`accounts.test_sql_injection`), CORS, email-code brute force and spam limits (`test_codes`, `security.py`), replay, forgery and amplification on UDP links (`connections.test_links`, `test_link_new_address`), per-module rate limits and IP allow/block lists (`limits_test`, `connections.test_limits`), second factor, slow and silent clients, connections of one address and strangers on the port of members (`security.py`), what a session of the link may keep (`link_test`), the time and the code of one game on a shared server (`shares_test`, `rooms.test_room_fairness`), runs that wait for each other (`server_code.check_waits`), webhook signatures and money attacks (`billing.test_payment_attacks`), hostile Luau code and hostile arguments (`server_code.py`, `luau_fuzz`, `physics_fuzz`), forged peer and gossip calls (`network.py`), cheating in synced objects (`sync.py`), hostile world files (`world_fuzz`, `worlds.py`), hostile pictures of mails (`picture_fuzz`, `mail_pictures_test`), hostile HTTP and WebSocket bytes (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
-- **Test-only shortcuts that are not product behavior**: `give_plan` writes the plan straight into PostgreSQL; fake Google accepts only `code=good` and `client_secret=test-secret`; `FakeSmtp` keeps every mail.
+- **Checked by the tests** (examples; the full list is in the catalog below): password hashing and salts (`auth_test`), token forgery and `alg:none` tricks (`tokens_test`), SQL injection (`accounts.test_sql_injection`), CORS, email-code brute force and spam limits (`test_codes`, `security.py`), replay, forgery and amplification on UDP links (`connections.test_links`, `test_link_new_address`), per-module rate limits and IP allow/block lists (`limits_test`, `connections.test_limits`), second factor, slow and silent clients, connections of one address and strangers on the port of members (`security.py`), what a session of the link may keep (`link_test`), the time and the code of one game on a shared server (`shares_test`, `rooms.test_room_fairness`), runs that wait for each other (`server_code.check_waits`), webhook signatures and money attacks (`billing.test_payment_attacks`), hostile Luau code and hostile arguments (`server_code.py`, `luau_fuzz`, `physics_fuzz`), forged peer and gossip calls (`network.py`), names and limits of the addresses of ours (`ready_mail.py`, `game_mail_test`), cheating in synced objects (`sync.py`), hostile world files (`world_fuzz`, `worlds.py`), hostile pictures of mails (`picture_fuzz`, `mail_pictures_test`), hostile HTTP and WebSocket bytes (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Test-only shortcuts that are not product behavior**: `give_plan` writes the plan straight into PostgreSQL; fake Google accepts only `code=good` and `client_secret=test-secret`; `FakeSmtp` keeps every mail; `calm()` in `ready_mail.py` ends the rests of addresses with SQL.
 
 ## 7. Performance limits
 
@@ -148,7 +149,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
 - C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
+- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
 
@@ -208,6 +209,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_mails`: Proves the account mails. Signs up `mail.owner@example.com` (the `sign_up` helper completes the email-code step) and checks: a `welcome` mail with subject `Welcome to Ansekai`, sent From `Ansekai <no-reply@ansekai.test>` with Reply-To `support@ansekai.test` (the config addresses), both a text part ...
 - `test_accounts`: The basic account rules. Registers `Player@Example.com` and checks 201, email normalized to lower case, cookie has `HttpOnly` and `SameSite=Lax`, `/api/auth/me` works with the cookie (200), fails without (401) and with a fake token (401).
 - `test_codes`: The email code step. Inner helper `first(path, body, kind)`: counts mails of that kind, posts, expects 202 and no `Set-Cookie`, returns the ticket and the new code from the mail.
+- `test_access_ends`: A new password and a new e-mail end everything that opened the account before: codes that wait, a sign in on its way, other sessions. A deploy key goes on.
 - `test_cors`: CORS means browser rules for calls from other sites. Game player endpoints must be open to browser games, the panel endpoints must not.
 - `test_sql_injection`: Sends a login with an email containing `' OR 1=1; DROP TABLE users; --` and expects 401 (not 200, not a crash), and `/api/auth/me` still answers 401 (so the server and tables are still alive).
 - `test_google`: Sign-in with Google, using the fake Google server of the harness (`google_claims` is the dict of claims that fake server puts in its id token; `CLIENT_ID` is the test client id).
@@ -219,6 +221,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `e2e/alerts.py`
 
 - `test_alerts`: Takes the admin cookie and the hidden admin path (`path`) from `website.test_setup`; admin requests need header `X-Ansekai-Admin: <path>`.
+- `test_database_alert`: A node whose PostgreSQL goes away or hangs tells the main so, the admins hear it and hear when it is over.
 - `test_watchdog`: systemd gives a Unix datagram socket (`NOTIFY_SOCKET`) and a time (`WATCHDOG_USEC`) to a service; the service must send `WATCHDOG=1` to it regularly, otherwise systemd restarts it.
 - `test_telegram`: Linking a developer's Telegram to their account. Creates account `telegram.developer@example.com`, sets the bot token and chat through the admin API.
 
@@ -230,10 +233,20 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_plan_ends`: What happens when a paid plan ends (needs admin). Inner helpers: `me`, `subscribe(email, sub_id)` (makes an account, checkout, subscription, and 3 games), `locked_ids`.
 - `test_balance`: Prepaid balance ("top-up"). Defaults: `cents` 0, `stopRegionsCents` 200, `stopGameCents` 50, `amounts` `[1000, 2500, 5000]`.
 - `test_solo_balance`: A free `solo` account that tops up. Stops: `regionsCents` below 100 or `gameCents` below 50 gives `invalid_amount`; regions below game gives `regions_below_game`; (300, 100) is saved.
+- `test_gifted_balance`: A plan that was given has no card behind it: use above it comes from the balance, like on Solo, and its credit counts until the end of the month it ends in.
+- `test_balance_after_subscription`: A subscription ends within the month: the balance pays from there on, the credit of the month stays, and a gift on top changes nothing about who pays.
 - `test_revenue`: The admin revenue page. `GET /api/admin/revenue` without the admin header is 404; with it, environment `sandbox`.
 - `test_payment_attacks`: Hostile requests on money. Inner `billing(cookie, route, body, extra, content_type)`.
 - `test_billing_fixes`: Regression tests for fixed money bugs. Inner helpers: `billing(cookie, ...)`, `subscribe(cookie, sub_id, plan, status, price)`, `runs(game, count, months_back)` (SQL insert/add to `plugin_usage` for this or an earlier month), `charges(user_id)` (count of `overage_charges` whose `transaction_id` ...
 - `test_overage_escapes`: What was used above the plan is paid, and only a checkout of this server gives a plan: a limit that goes down, a card that refuses, `/retry`, a payment the bank took back, the last day, checkouts from elsewhere, the limit of calls.
+- `test_payment_orders`: Events and clicks in any order: a refund before its payment, the end of a subscription and a gift at the same moment, two subscriptions of one account, a trial that is canceled.
+- `test_payments_switched`: Payments go off and on, three times in a moment too: use from while they were off has no price, what was owed before is owed exactly once, and no balance is given meanwhile.
+- `test_paddle_hangs`: A Paddle that takes calls and says nothing: prices answer without it, three top-ups wait, the others hear `paddle_busy`, and everybody else is served.
+- `test_payments_on_servers`: Payments stop and start while the main or a node can't reach ScyllaDB: the game never answers 403, use from between has no price, and `waiting` names a server until it told its part. Needs ScyllaDB.
+- `test_use_of_members`: A server that goes back to an older build, forward again, and joins again under its name: every run counts once. Needs ScyllaDB.
+- `test_use_of_two_rows`: Two servers of one name after each other: the row about loops is of the first one and counts once, the runs of the plan are free on both together. Needs ScyllaDB.
+- `test_use_counted_twice`: What 1.19.0 counted twice goes once the build of its server is known, a server that only tells less than before keeps what was counted. Needs ScyllaDB.
+- `test_payments_of_many`: 1500 accounts: a switch of payments answers within seconds, nobody waits while they are measured, and they may be deleted in the middle of it.
 - `test_trials`: Admin switch for trials. `GET /api/admin/payments` shows `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` (read from Paddle) and live has `trial: None`.
 - `test_prices`: Admin picks the prices that are sold. Inner helpers `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
 
@@ -266,7 +279,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_scylla_outage`: Skipped (prints a line) without ScyllaDB. For `down` and `hang`: players still register in under 2 s (they never wait for usage and logs), admins hear the problem, health lists `scylla`, panel still works, then "Resolved" arrives.
 - `test_main_crash`: SIGKILL main during a room, restart it with `server_environment`; admins hear "started again after it stopped without a shutdown"; the room of the dead process is closed in SQL (`rooms.open = f`) and joining it gives 404 `room_not_found`; saves equal what the database had; the player joins a new ...
 - `test_silent_player`: A player behind a `FaultProxy` that goes `hang` (like a phone losing signal). The player answers `room.ping` with `pong` in a thread; after hang the room frees the seat within 20 s (players goes 2 to 1), the other player plays on (20 more ticks within 5 s), the silent one can join again.
+- `test_main_restart_keeps_regions`: The main starts again while it remembers a server of a region as `suspect`: no incident opens for the region, and a room opens there at once.
 - `test_start_waits_for_database`: Starts a node whose database proxy is `down`: after 3 s it is still alive (it waits); when `up` it starts.
+- `test_migrations_wait`: `ansekai --migrate` on a database of its own: a file waits for its table and holds up nobody else, gives up in time, and runs once when two start at the same moment.
 - `test_file_limit`: Starts node 1, lowers its descriptor limit with `prlimit` to current+40, opens up to 300 connections, then proves the server stays alive, uses under 1 s CPU in 3 s (does not spin), and answers `/api/site` again after the flood closes. Its node runs without the vptr check of UBSan (`ubsan-no-descriptors.supp`), which needs a descriptor for its pipe.
 - `test_disk_full`: Needs user namespaces: skipped when `unshare -Urm ... mount tmpfs` fails. Restarts main on a 4 MB tmpfs for storage and cache, uploads 512 KiB then 64 KiB files until refused.
 
@@ -427,6 +442,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `e2e/oauth.py`
 
 - `test_oauth`: Claims, in order: Metadata: `/.well-known/oauth-authorization-server` has `issuer`, `token_endpoint`, `code_challenge_methods_supported == ["S256"]`; `/.well-known/oauth-protected-resource/mcp` names resource `PUBLIC/mcp`.
+- `test_oauth_ends`: A code or a token pair on its way is dead after a new password, a revoke or taking the program back, and a refresh token that comes back ends its line.
 - `test_mcp`: Claims: without a token `/mcp` gives 401 and `WWW-Authenticate` points to the resource metadata; a dead token gives `error="invalid_token"`; `GET /mcp` gives 405.
 - `test_docs_mcp`: `/mcp/docs` answers without a sign in with two tools and nothing else, whatever token comes along; the limit of an address and of an IPv6 line, the size of a body; real questions find the right page; a page that changed; one heading of a page; a private site has no docs for a stranger.
 
@@ -450,6 +466,21 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_player_goes_while_it_writes`: Players that are deleted while they write: every answer is a plain one and the bytes of the game are back at zero.
 
 [part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2eplayerspy--tokens-guests-google-guest-cleanup-player-list-and-actions-player-data)
+
+### `e2e/ready_mail.py`
+
+- `test_ready_mail_check`: Nothing goes out from an address of ours before a bounce and a complaint found their way back, and only the admin sees the page.
+- `test_ready_mail_names`: The name before the @: one for a game, nobody else's, and for life once a mail went out.
+- `test_ready_mail_testers`: On Solo it only sends tests, and only to people who said yes to them.
+- `test_ready_mail_sending`: Codes and mails of code: what stands in them, what they cost, and that each goes out once.
+- `test_ready_mail_proof`: A mailbox proven over the server of a developer isn't proven for an address of ours, that takes a code that came from us.
+- `test_ready_mail_moves`: The address follows the plan, the switch and the name. An own account beside it takes over, also for a code that waits already, and a new one takes the codes away from nobody.
+- `test_ready_mail_limits`: Three quarters of a day are for mails of code, the rest for codes. More on request, and what holds when all games together sent a lot.
+- `test_ready_mail_trouble`: Amazon says no, says nothing, or answers after it took the mail: no mail is lost and no mail of code goes twice.
+- `test_ready_mail_stops`: Too many mails that come back or are called spam hold a developer back, a stranger can't do that to somebody. One game alone never holds back everybody, many together do.
+- `test_ready_mail_nodes`: The mails of a game on another server go over the main, a stop and a number of the admin reach the node.
+
+[part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2eready_mailpy-mails-from-addresses-of-ours)
 
 ### `e2e/realtime.py`
 
@@ -493,6 +524,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 ### `e2e/security.py`
 
+- `test_secrets_locked`: The database holds the secrets of the network only locked, those of the main and those of its nodes.
 - `test_second_factor`: Proves the admin's second step (TOTP plus recovery codes), and that `users.totp_secret` is stored locked (`enc1:`). Inner `admin_call(route, body)` calls `/api/admin/second-factor<route>` with the `X-Ansekai-Admin: <path>` header.
 - `test_account_steps`: For a normal account with an authenticator secret (set directly with `main_sql` on `users.totp_secret`): a password reset through `/api/auth/forgot` and `/api/auth/reset` returns a second-factor ticket and no session; the TOTP code finishes it.
 - `test_email_move_ends_sessions`: A second session of the account must stop working (401) after the email moves, while the session that did the move continues.
@@ -688,6 +720,10 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `links_stay_with_the_developer`: Where a button may lead, and that a name of a player is nothing to click.
 - `mails_have_an_end`: The size of a mail and of its values, and what a link refuses.
 - `pictures_are_only_pictures`: A PNG with any byte changed or cut is none, nothing behind its end stays.
+- `only_known_headers_go_out`: A letter takes three headers from outside, each as one line, and refuses every other one.
+- `names_are_nobody_else`: No address and no sender name looks like us, like a role or like a brand, also with a 0 for an o.
+- `a_day_has_its_number`: What a developer may send in a day: the number of the plan, one the admin approved, none after a stop.
+- `amazon_knows_the_signature`: The signature of a call to Amazon is the one of AWS's own example, and the one another program makes for a call like ours.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsgame_mail_testcpp-what-may-go-into-a-mail-and-where-it-may-go)
 

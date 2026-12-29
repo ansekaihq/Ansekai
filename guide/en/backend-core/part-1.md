@@ -131,6 +131,8 @@ ScyllaDB (the replicated database for usage and logs)
 Mail
 - `smtp_host` (empty sends no mail), `smtp_port`, `smtp_security` (`starttls`, `tls` or `none`), `smtp_username`, `smtp_password`, `mail_from`, `mail_reply_to` (empty leaves answers at the sender).
 - `mail_test_server`: only for tests. The mail server that the mails of games go to under one name below `.test`, on this machine. `game_mail::configure` checks it (see [game_mail](../backend-game-mail/part-1.md#guardhpp-and-guardcpp-where-a-connection-may-go)).
+- `ses_region`, `ses_key_id`, `ses_secret`, `ses_domain`, `ses_set`, `ses_queue`: Amazon SES for the mails of games from addresses of ours, like `name@ansekai.games`. The region, a key that may only send from this domain and read the queue, the domain, the configuration set and the address of the queue that tells what became of the mails. Only the main uses them, a node hands its mails to the main. All of them or none: with one missing these addresses are off. `deploy/ses.sh` makes everything in AWS and prints the lines (see [Addresses for games](../../../deploy/README.md#addresses-for-games)).
+- `ses_url`: only for tests, their own server in the place of Amazon.
 
 Paddle (the payment provider)
 - `paddle_environment`: `sandbox` or `production`, the one in use until the admin picks one in the admin side.
@@ -337,6 +339,7 @@ Environment variable, default, and rule for each setting:
 - `ANSEKAI_REGION`: empty. `ANSEKAI_INSECURE_NETWORK`: true only if `true`.
 - `ANSEKAI_SCYLLA_HOSTS` empty, `ANSEKAI_SCYLLA_PORT` 9042, `ANSEKAI_SCYLLA_KEYSPACE` `ansekai`, `ANSEKAI_SCYLLA_REPLICATION` 1 (no clamp), `ANSEKAI_SCYLLA_DATACENTER`, `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD`, `ANSEKAI_SCYLLA_CA` empty.
 - `ANSEKAI_SMTP_HOST` empty, `ANSEKAI_SMTP_PORT` 587, `ANSEKAI_SMTP_SECURITY` `starttls`, `ANSEKAI_SMTP_USERNAME`, `ANSEKAI_SMTP_PASSWORD`, `ANSEKAI_MAIL_FROM` (`Ansekai <no-reply@ansekai.app>`), `ANSEKAI_MAIL_REPLY_TO`. `ANSEKAI_MAIL_TEST` empty, only the tests set it.
+- `ANSEKAI_SES_REGION`, `ANSEKAI_SES_KEY_ID`, `ANSEKAI_SES_SECRET`, `ANSEKAI_SES_DOMAIN`, `ANSEKAI_SES_SET`, `ANSEKAI_SES_QUEUE`: empty. `ANSEKAI_SES_URL` empty, only the tests set it.
 - `ANSEKAI_PADDLE_ENVIRONMENT` `sandbox`, `ANSEKAI_PADDLE_API_URL` empty.
 - Paddle accounts (below).
 - `ANSEKAI_BILLING_USAGE_EVERY` 600, `ANSEKAI_BILLING_CHECK_EVERY` 3600, `ANSEKAI_BILLING_WEEK` 604800, `ANSEKAI_SPEND_CHECK_EVERY` 30: all at least 1.

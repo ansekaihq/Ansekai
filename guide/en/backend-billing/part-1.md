@@ -69,17 +69,17 @@ The result of `give_plan` and `give_balance`:
 - `Done`: the gift was written, or was there already under its source.
 - `Invalid`: bad plan or bad month count. For balance a bad amount, no source, or payments that are off.
 - `UnknownUser`: no such account.
-- `NotAbove`: the account has this plan or a better one already. The routes answer 409 `not_above`.
+- `NotAbove`: the account has this plan or a better one already, or is on the unlimited plan. The routes answer 409 `not_above`.
 
 #### `Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by, const std::string &source = "")`
 
 The admin gives an account a paid plan for some months without payment. It ends by itself. Parameters: the user id (text of a uuid), plan id, number of months (1..120), and the id of the admin who gave it (can be empty, then stored as NULL). Steps in the `.cpp`:
 1. Refuse with `Invalid` if the plan is not `auth::choosable_plan`, if its `rank` is 0 or less (the free plan), or if months are out of range.
 2. Open a `Transaction`. Lock the user row with `SELECT ... FOR NO KEY UPDATE`. No row gives `UnknownUser`.
-3. If the plan's rank is not above the account's current rank, and there is no gift of this same plan still running, return `NotAbove`. A gift of the same plan that is running is allowed, because it just gets longer.
+3. If the plan's rank is not above the account's current rank, or the account is on the unlimited plan (it has no price to compare), and there is no gift of this same plan still running, return `NotAbove`. A gift of the same plan that is running is allowed, because it just gets longer.
 4. Insert a row in `plan_gifts`. It starts when the running gift of that plan ends (or now) and lasts `months`. So a gift of the plan that runs goes on after it. Another plan runs beside it, and the better one counts.
 5. `settle_account` recomputes which plan the account should have. If it changed, the change is remembered. Commit.
-6. After the commit: `announce(...)` tells the others about the change, and `refresh_limits` runs.
+6. After the commit: `refresh_limits` writes the new rules, then `announce(...)` tells the others about the change. In this order the homes hear the plan and its rules together.
 Example: an account on free gets "studio" for 3 months. A row `plan_gifts(plan=studio, ends_at=now+3 months)` appears and the account's plan becomes studio. Callers: `site/users.cpp` (admin users), `site/plan_requests.cpp` (approving a plan request) and `jams/gifts.cpp` (gifts for a game jam).
 
 With a `source` (`plan_gifts.source`, unique) the gift is given once, however often it is asked for. The second call finds it, doesn't ask whether the plan is above, tells loops and homes once more, and returns `Done`: the server may have stopped right after the first one. There is no `plan_changed` mail with a source, the caller tells the owner in a mail of its own.
@@ -99,7 +99,7 @@ The admin ends the paid plan of an account now. Its gifts end, a subscription is
 1. Unknown user gives `UnknownUser`. Free plan and no running subscription gives `NothingToCancel`.
 2. If payments are on: for the subscriptions of the environment in use with status active, trialing or past_due, first try to charge what is owed above the plan (`add_charge` then `send_charge`). Then for each one call Paddle `POST /subscriptions/{id}/cancel` with `effective_from: immediately`. If any answer is not 200, return `PaddleFailed` right away. Otherwise store the answer and mark the row `canceled` so a late older event cannot start it again.
 3. In a transaction: end every running gift (`ends_at = now()`, `ended = true`), run `settle_account`. If nothing holds the plan and the account never had a subscription or gift but has a paid plan (a plan from before gifts existed), set it to `solo` by hand.
-4. After commit: `announce` and `refresh_limits`. Returns `Done`.
+4. After commit: `refresh_limits`, then `announce`. Returns `Done`.
 Edge case: if Paddle fails after the first of several subscriptions was canceled, that one stays canceled. The code does not roll that back. Caller: `site/users.cpp`.
 
 #### `void add_routes(http::Router &router)`
@@ -226,7 +226,7 @@ Did Paddle really send this webhook? The `Paddle-Signature` header looks like `t
 ## Things that bite
 
 - `enabled()` needs both the keys and the admin switch. A plan can look unsubscribed when payments are off, because `subscribed()` returns false then.
-- `give_plan` and `cancel_plan` do the database work in a transaction, but `announce` and `refresh_limits` run after the commit. `refresh_limits` does not tell the game homes; the caller must.
+- `give_plan` and `cancel_plan` do the database work in a transaction, but `refresh_limits` and `announce` run after the commit, in this order. `refresh_limits` does not tell the game homes; `announce` does that right after it, with the rules that are new already.
 - `cancel_plan` can cancel some Paddle subscriptions and then fail on a later one. The earlier ones stay canceled.
 - `Unknown` charges (`charge_outcome`) must not be retried blindly: Paddle has no idempotency keys.
 - Webhook signature needs the raw body and a correct server clock (300 s tolerance).
@@ -239,6 +239,6 @@ Did Paddle really send this webhook? The `Paddle-Signature` header looks like `t
 
 1. **Add a new money rule**: put the pure function in `money.hpp` and `money.cpp`, add a test in `backend/tests/billing_test.cpp`, then use it from `billing.cpp`. Keep it free of database and network, as the header promises.
 2. **Add a new billing route**: write the handler in the anonymous namespace of `billing.cpp`, then add a line in `billing::add_routes` with `RouteMode::Blocking`. If it calls Paddle, use `paddle::call` and show `paddle::problem(answer)` on failure.
-3. **Add a new admin action on plans** (like give or cancel): declare an enum result and the function in `billing.hpp`, write it in `billing.cpp` with a transaction, `settle_account`, `announce` and `refresh_limits`, and call it from `site/users.cpp` (map each result to an HTTP status there).
+3. **Add a new admin action on plans** (like give or cancel): declare an enum result and the function in `billing.hpp`, write it in `billing.cpp` with a transaction, `settle_account`, `refresh_limits` and `announce`, and call it from `site/users.cpp` (map each result to an HTTP status there).
 4. **Change a gift limit**: edit `kMaxGiftMonths` in `billing.hpp`. The admin routes use the same constant, so nothing else needs changing.
 5. **Call another Paddle endpoint**: no change to `paddle.hpp` is needed. Call `paddle::call(method, path, body)` and check `answer.status`.

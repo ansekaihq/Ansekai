@@ -9,7 +9,7 @@ Sayfa, kullanıcının Ansekai içindeki parasını cent olarak gösterir:
 - **Plan kredisi (plan credit)**: planın her ay verdiği tutar. Her ay yeniden başlar.
 - **Eklenen bakiye (added balance)**: kullanıcının yüklediği para. Süresi dolmaz.
 
-Sayfa bakiye eklemeyi sağlar (ödeme **Paddle** ile yapılır; Paddle kartı alan ve faturayı gönderen bir ödeme şirketidir), geçmişi gösterir ve Solo planında iki "stop" (durma eşiği) ayarlatır. Bakiye bu tutarlara düşünce önce ek bölgelerde yeni oda açılmaz, sonra oyun yeni bir şey başlatmaz.
+Sayfa bakiye eklemeyi sağlar (ödeme **Paddle** ile yapılır; Paddle kartı alan ve faturayı gönderen bir ödeme şirketidir), geçmişi gösterir ve Solo planında iki "stop" (durma eşiği) ayarlatır. Bakiye bu tutarlara düşünce önce ek bölgelerde yeni oda açılmaz, sonra oyun yeni bir şey başlatmaz. Aboneliği olmayan ücretli bir plan, örneğin yöneticinin verdiği, da bakiyeden devam eder. Onun yalnızca oyun için stop'u vardır.
 
 Bu metindeki kelimeler: **server component** sunucuda çalışır ve hazır HTML gönderir. **client component** (`"use client"`) tarayıcıda çalışır. **webhook**, Paddle'ın Ansekai sunucusuna yaptığı çağrıdır. **room** (oda) çalışan bir oyun oturumudur. **region** (bölge) odaların çalışabildiği yerdir (veri merkezi).
 
@@ -40,10 +40,10 @@ Ayrıca bkz. part-1.md içindeki [ayarlar tablosu](part-1.md#ayarlar-sabitler-ve
 
 ## Anahtar kavramlar
 
-- **Önce plan kredisi, sonra eklenen bakiye, sonra kart** (Solo'da kart yok). Sayfa kullanıcıya bu sırayı söyler.
+- **Önce plan kredisi, sonra eklenen bakiye, sonra kart** (kart yalnızca abonelikle, `byBalance` abonelik olmadığını söyler). Sayfa kullanıcıya bu sırayı söyler.
 - **Available (Kullanılabilir)** = kalan plan kredisi + eklenen bakiye. Eklenen bakiye eksiye düşebilir.
 - **Webhook sonra yoklama**: arayüz asla para eklemez. Paddle sunucuyu çağırır, sunucu parayı ekler, sayfa her 1,5 sn'de `/api/billing` adresine bakar (en çok 60 sn), sonra `router.refresh()` çağırır.
-- **Solo stops**: `stopRegionsCents` ve `stopGameCents`, `/api/billing/stops` ile kaydedilir.
+- **Stops**: `stopRegionsCents` (bu yalnızca Solo'da vardır) ve `stopGameCents`, `/api/billing/stops` ile kaydedilir.
 - **Durdurulmuş faturalama**: `billing.enabled` false ise yalnız bir not gösterilir.
 - **unlimited plan**: `/dashboard` sayfasına yönlendirilir.
 

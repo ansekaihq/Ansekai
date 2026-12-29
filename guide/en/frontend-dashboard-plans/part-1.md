@@ -48,13 +48,13 @@ Imports `PlanPicker`, `SubscriptionCard` and the `plans.module.css` styles. Call
 Sets the browser tab title to "Plan · Ansekai".
 
 #### `Plans()` (private async function)
-Loads the user and the billing info in parallel (`Promise.all`).
+Loads the user, the billing info and the site in parallel (`Promise.all`).
 - No user: redirects to `/login`.
 - `user.plan === "unlimited"`: redirects to `/dashboard`, because there is nothing to buy on a server that lifted every limit.
 - `subscription` is `billing.subscription` when billing is enabled, otherwise `null`.
 - `yearly` is true when billing is enabled and at least one plan lists `"year"` among its intervals (Paddle sells years for it).
-- Renders `SubscriptionCard` only when billing is enabled, then `PlanPicker` with `current=user.plan`, the subscription, `yearly`, and `offers` (or `null` when billing is off).
-Side effects: two backend reads. Edge case: if the backend call fails inside `getBilling` the behavior depends on that function (unclear: not read here).
+- Renders `SubscriptionCard` only when billing is enabled, then `PlanPicker` with `current=user.plan`, the subscription, `yearly`, `offers` (or `null` when billing is off), and `mails`, which is true when the site has addresses for the mails of games.
+Side effects: three backend reads. Edge case: if the backend call fails inside `getBilling` the behavior depends on that function (unclear: not read here).
 
 #### `PlansPage()` (default export)
 The page itself. Draws the heading "Choose your plan", a short lead line, and wraps `Plans` in `Suspense` with an empty fallback so the shell appears while data loads.
@@ -68,6 +68,7 @@ The page itself. Draws the heading "Choose your plan", a short lead line, and wr
 - `subscription`: the running subscription or `null`.
 - `yearly`: whether to show the Monthly/Yearly switch.
 - `offers`: the real prices and trials from Paddle, or `null`.
+- `mails`: games can write from an address of ours, so the box of a plan also says how many mails a day it has (`mailsADay`).
 
 #### `PlanPicker(props)`
 Starts with `interval` = the subscription's interval, or `"month"`. `currentIndex` is the position of the current plan in the `plans` list (from `@/lib/site-data`), so "later in the list" means "more expensive".
@@ -80,7 +81,7 @@ Per plan it works out:
 
 Price drawing: with a trial, the real price is struck through and zero is shown (`money(0, currency)`); with a yearly view and no trial, the "twelve months" price is struck through and the yearly price shown. The note line says "<trial>, then <price> <every>" or just the every-text; the free plan shows its own `plan.price` and `plan.note`.
 
-Button: if the plan is active, or any subscription exists, a non-clickable span is shown ("Your plan" or "After your subscription ends"). Otherwise a `Link` goes to `/dashboard/plans/checkout?plan=<id>&interval=<interval>`; the free plan sends no interval. The footer text explains Paddle, taxes, and that use above the plan is charged once a month after the month ends. When a subscription exists it adds the sentence about cancelling first.
+Button: if the plan is active, or any subscription exists, a non-clickable span is shown ("Your plan" or "After your subscription ends"). Otherwise a `Link` goes to `/dashboard/plans/checkout?plan=<id>&interval=<interval>`; the free plan sends no interval. The footer text explains Paddle, taxes, and that use above the plan is charged every week, once it is more than a dollar. When a subscription exists it adds the sentence about cancelling first.
 
 Edge cases: `interval` state can show "Yearly" even if only some plans sell years; the checkout page then rejects a plan that has no such interval and redirects back.
 

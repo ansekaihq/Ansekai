@@ -12,6 +12,7 @@ Ansekai, çok oyunculu oyunlar için bir backend'dir. Bu klasör, müşteri pane
 ```
 
 - Server sayfaları (3 tane `page.tsx`), `@/lib/auth` içindeki `getCurrentUser`, `getBilling`, `getGames`, `getPlanRequest` ile veri okur, ekran anlamsızsa yönlendirir ve düz prop'ları aşağı verir.
+- Plan sayfası `@/lib/site` içindeki `getSite`'ı da okur: sitede oyunların mailleri için adresler varsa (`readyMail`), `PlanPicker` bir planın günlük mail sayısını (`plans` içindeki `mailsADay`) bir satır olarak ekler.
 - Client component'ler `/api/...` adreslerine `fetch` atar. `next.config.ts`, `/api/:path*` isteklerini C++ backend'e yönlendirir (rotalar: `backend/src/billing/billing.cpp`, `backend/src/site/plan_requests.cpp`).
 - Yardımcılar: `@/lib/billing` (`dollarsOf`, `money`, `priceText`, `trialText`, `everyText`, `twelveMonthsText`, `pausedNote`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `@/lib/countries` (`guessCountry`), `@/lib/site-data` (`plans`, `planStats`).
 - Sayfalar sadece query string ile bağlanır: `?plan=&interval=` ve `?plan=`.

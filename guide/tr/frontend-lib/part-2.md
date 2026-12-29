@@ -123,7 +123,7 @@ Sayfaların çağırdığı tek işlev. `stored`, `site.content`'tir (tipi unkno
 Üç yasal sayfanın metnini ve kimin sattığını dolduran bir işlevi barındırır. Satıcının bilgilerini yönetici girer; metinde `{name}`, `{address}`, `{email}`, `{country}` ve `{site}` (alan adı) yer tutucuları vardır. Backend, bir kullanıcının hangi sürümü kabul ettiğini saklar ve aynı sürüm string'ine sahiptir.
 
 #### `export const legalVersion`
-`"2026-12-28"`: yasal metindeki son değişikliğin günü. Yorum, backend'in bunu her kabulle birlikte sakladığını ve aynısına sahip olduğunu söyler. Yasal metni değiştirirseniz bu tarihi değiştirin ve backend'deki kopyayı da değiştirin (belirsiz: backend'in bunu tam olarak nerede tuttuğu; bu dosya yalnızca "aynısına sahip" der). `components/legal/legal-page.tsx` tarafından kullanılır.
+`"2026-12-29"`: yasal metindeki son değişikliğin günü. Yorum, backend'in bunu her kabulle birlikte sakladığını ve aynısına sahip olduğunu söyler. Yasal metni değiştirirseniz bu tarihi değiştirin ve backend'deki kopyayı da değiştirin (belirsiz: backend'in bunu tam olarak nerede tuttuğu; bu dosya yalnızca "aynısına sahip" der). `components/legal/legal-page.tsx` tarafından kullanılır.
 
 #### `export type LegalDocument`
 `"terms" | "privacy" | "refunds"`.
@@ -139,8 +139,8 @@ Belgeden URL yoluna eşleme: `/terms`, `/privacy`, `/refunds`. Ana sayfa, yönet
 
 #### `const english` ve `const turkish` (özel)
 Her dil için `Record<LegalDocument, Text>`. Kısaca ne söylediklerini (metinden okunmuştur, hukuki görüş değildir):
-- Kullanım şartları: on bölüm (biz kimiz, hizmet, hesabınız, planlar ve ödeme, iadeler, kabul edilebilir kullanım, oyunlarınız ve oyuncu verisi, sorumluluk, sona erdirme, değişiklikler ve hukuk). Şunları anar: odalar bellekte yaşar ve en fazla 24 saat; Paddle.com Merchant of Record'dur; aylık dahil kullanım Solo $2, Studio $20, Live $75; aşım yalnızca kullanıcının koyduğu limitlere kadardır, bir doların üzerine çıkınca haftalık tahsil edilir; plan değiştirmek iptal edip yenisini satın almak demektir.
-- Gizlilik: İngilizce'de dokuz bölüm. Türkçe'de on bölüm vardır ("toplama yöntemi" eklenir) ve başlığı ayrıca KVKK'yı (Türk veri kanunu) ve GDPR'ı anar. Hesap verisi, kapatıldıktan sonra 30 güne kadar saklanır; reklam veya takip çerezi yoktur.
+- Kullanım şartları: on bölüm (biz kimiz, hizmet, hesabınız, planlar ve ödeme, iadeler, kabul edilebilir kullanım, oyunlarınız ve oyuncu verisi, sorumluluk, sona erdirme, değişiklikler ve hukuk). Şunları anar: odalar bellekte yaşar ve en fazla 24 saat; Paddle.com Merchant of Record'dur; aylık dahil kullanım Solo $2, Studio $20, Live $75; aşım yalnızca kullanıcının koyduğu limitlere kadardır, bir doların üzerine çıkınca haftalık tahsil edilir; bizim bir adresimizden giden mailler de kullanımdır ve yalnızca onları bekleyen oyunculara gidebilir; plan değiştirmek iptal edip yenisini satın almak demektir.
+- Gizlilik: İngilizce'de dokuz bölüm. Türkçe'de on bölüm vardır ("toplama yöntemi" eklenir) ve başlığı ayrıca KVKK'yı (Türk veri kanunu) ve GDPR'ı anar. Hesap verisi, kapatıldıktan sonra 30 güne kadar saklanır; reklam veya takip çerezi yoktur. Veriyi alanlar arasında, oyunların bizim bir adresimizden gönderdiği mailler için Amazon Web Services de vardır.
 - İadeler: dört bölüm, ilk ödemede 14 gün içinde tam iade, yenilemeler ve aşım, yasanın gerektirdiği durumlar dışında iade edilmez.
 İki dil ayrı metinler olduğundan, birindeki bir değişiklik diğerine elle kopyalanmalıdır.
 
@@ -372,7 +372,7 @@ Panel resmindeki küçük grafik için 24 sayı (38'den 100'e çıkıp 66'ya ine
 `"solo" | "studio" | "live"`.
 
 #### `export const plans`
-`{ id, name, action, featured?, price, note, perks[] }` listesi. Studio'da `featured: true` vardır. Fiyatlar `$0`, `$49`, `$299`. Buradaki avantajlar `landing.ts` içindekilerden daha kısadır (oda veya bölge anmazlar) ve "Every module, any region" ile biter. `monthlyPrice` tarafından fiyat yedeği olarak kullanılır.
+`{ id, name, action, featured?, price, note, perks[], mailsADay }` listesi. Studio'da `featured: true` vardır. Fiyatlar `$0`, `$49`, `$299`. Buradaki avantajlar `landing.ts` içindekilerden daha kısadır (oda veya bölge anmazlar) ve "Every module, any region" ile biter. `mailsADay`, bizim bir adresimizden günde giden maillerdir (0, 1.000 ve 10.000). Ayrı bir avantaj değildir, çünkü admin bu adresleri kapalı tutuyor olabilir: açıksa satırı `PlanPicker` ekler, admin'in Mail sayfası da ondan küçük bir sayı almaz. `monthlyPrice` tarafından fiyat yedeği olarak kullanılır.
 Tuzak: plan sayıları üç yerde (bu liste, `planStats` ve `landing.ts` içindeki fiyat avantajları) ve backend'de bulunur; bunları elle uyumlu tutun.
 
 #### `export const planStats`
@@ -386,7 +386,7 @@ Plan başına altı `{ label, value }` satırı (Games, Cloud saves, Cache in me
 Sayfaların yardımcılarından ayrı tutulmuştur: proxy (`proxy.ts`) bunu herhangi bir sayfadan önce çalıştırır ve onların başlıklarını okuyamaz. `server-only` import'u yoktur, bu yüzden Next'in sunucu tarafında her yerde çalışabilir.
 
 #### `export type Site`
-`/api/site` döndürdüğü şey: `setup` (ilk çalıştırma sihirbazı gerekir), `local` (istek, sunucunun çalıştığı makineden geldi), isteğe bağlı `setupToken` (kurulum `install.sh`'ın yazdığı kodu sorar), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (saklanan açılış değişiklikleri), isteğe bağlı `hero` (`hero.ts` içindeki `SavedHero`: başlığın arkasındaki sahnelerin sırası ve gösterilenleri), `role` (`"main"` veya `"node"`; bir node'un sitesi yoktur, her sayfa eksiktir) ve isteğe bağlı `unlimited` (tüm limitler kalkmış, satın alınacak plan yok), `preRegistration` (bir kayıt, yöneticinin içeri aldığı bir istek bırakır), `planRequests` (hesaplar yöneticiden bir formla plan isteyebilir), `docsUrl` (boş olursa docs bağlantısını gizler), `legal` (satıcı bilgileri).
+`/api/site` döndürdüğü şey: `setup` (ilk çalıştırma sihirbazı gerekir), `local` (istek, sunucunun çalıştığı makineden geldi), isteğe bağlı `setupToken` (kurulum `install.sh`'ın yazdığı kodu sorar), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (saklanan açılış değişiklikleri), isteğe bağlı `hero` (`hero.ts` içindeki `SavedHero`: başlığın arkasındaki sahnelerin sırası ve gösterilenleri), `role` (`"main"` veya `"node"`; bir node'un sitesi yoktur, her sayfa eksiktir) ve isteğe bağlı `unlimited` (tüm limitler kalkmış, satın alınacak plan yok), `preRegistration` (bir kayıt, yöneticinin içeri aldığı bir istek bırakır), `planRequests` (hesaplar yöneticiden bir formla plan isteyebilir), `readyMail` (oyunlar oyuncularına bizim bir adresimizden yazabilir), `docsUrl` (boş olursa docs bağlantısını gizler), `legal` (satıcı bilgileri).
 
 #### `export const backendUrl`
 `process.env.ANSEKAI_BACKEND_URL` veya `http://127.0.0.1:4000`.
@@ -521,7 +521,7 @@ Panel editörünün kaydettiği şekilde ilkellerden (primitive) oluşan bir dos
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `legalVersion` | `"2026-12-28"` | Yasal metindeki son değişikliğin günü; backend her kabulle aynısını saklar |
+| `legalVersion` | `"2026-12-29"` | Yasal metindeki son değişikliğin günü; backend her kabulle aynısını saklar |
 | `backendUrl` | env `ANSEKAI_BACKEND_URL`, varsayılan `http://127.0.0.1:4000` | Next sunucusunun backend ile nerede konuştuğu |
 | `ANSEKAI_FRONTEND_SECRET` | env, varsayılan boş | Backend ziyaretçi adresine inansın diye `x-ansekai-frontend` olarak gönderilen gizli değer |
 | `fallbackSite` | kapalı site | Backend'e ulaşılamadığında kullanılır |

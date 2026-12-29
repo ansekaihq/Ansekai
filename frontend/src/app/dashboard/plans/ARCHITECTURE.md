@@ -12,6 +12,7 @@ Ansekai is a backend for multiplayer games. This folder is the "Plan" part of it
 ```
 
 - Server pages (`page.tsx` x3) read data with `getCurrentUser`, `getBilling`, `getGames`, `getPlanRequest` from `@/lib/auth`, redirect when the screen makes no sense, and pass plain props down.
+- The plans page also reads `getSite` from `@/lib/site`: when the site has addresses for the mails of games (`readyMail`), `PlanPicker` adds a line with the mails a day of a plan (`mailsADay` of `plans`).
 - Client components talk to the backend with `fetch` on `/api/...`. `next.config.ts` rewrites `/api/:path*` to the C++ backend (routes: `backend/src/billing/billing.cpp`, `backend/src/site/plan_requests.cpp`).
 - Helpers from `@/lib/billing` (`dollarsOf`, `money`, `priceText`, `trialText`, `everyText`, `twelveMonthsText`, `pausedNote`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `@/lib/countries` (`guessCountry`), `@/lib/site-data` (`plans`, `planStats`).
 - Pages are linked by query string only: `?plan=&interval=` and `?plan=`.

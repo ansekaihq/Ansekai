@@ -116,7 +116,7 @@ One line and one page for the panel's player list. The row has `id`, `email` (em
 `Done`, `EmailTaken`, `NotGuest` (player already has an email). Result of the guest upgrade functions. `set_email` uses it too, there `NotGuest` means that there is no player with an email of this id.
 
 #### Function declarations
-`find_access`, `game_of_key`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `player_by_email`, `has_password`, `set_email`, `reset_password`, `create_session`, `close_access`, `session_player`, `delete_session`. Each is described under `players.cpp`.
+`find_access`, `game_of_key`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `player_by_email`, `has_password`, `set_email`, `reset_password`, `create_session`, `close_access`, `session_player`, `delete_session`, `sure_of`. Each is described under `players.cpp`.
 
 ### `backend/include/ansekai/players/codes.hpp`: types and functions of the codes
 
@@ -135,7 +135,7 @@ What a ticket is asked for: `purpose`, `game_id`, `player` (empty when nobody ha
 The answer of `reset` with the id of the player, and the one of `confirm` with the player as it is now. `verified` is true when the player proved an address for the first time.
 
 #### Declarations
-`code_of`, `ask`, `reset`, `confirm`. Defined in `codes.cpp`.
+`code_of`, `again`, `ask`, `reset`, `confirm`. Defined in `codes.cpp`.
 
 ### `backend/include/ansekai/players/routes.hpp` — what other modules may call
 
@@ -332,13 +332,16 @@ Inserts a player with only a game id. Returns it.
 
 #### `google_player(database, game_id, account, created)`
 Sign in or register with Google. Loops at most twice (to survive a race between two first sign-ins):
-1. Find by `google_id`. Found: return it. When Google is the authority for the address and it still is the one of the player, it counts as proven from now on.
+1. Find by `google_id`. Found: return it. When Google is the authority for the address and it still is the one of the player, it counts as proven and as sure from now on. So a player from before `email_sure_at` was there gets it with the next sign in.
 2. In a transaction, "claim" a player that has the same email and no Google id: set `google_id` and set `password_hash = NULL`, and close every way into the account (`close_access`). A player that proved the address with a code is only claimed by the authority for it. Reason (from the code comment): Google checked the email, a registration did not, so someone could have registered another person's address first.
 3. Otherwise INSERT a new player (`created = true`). On a unique violation (a race, or the email is held by a player with another Google account) it tries once more; after two rounds it returns empty.
 Empty is turned into `409 email_taken` by the route.
 
 #### `upgrade_guest_google(...)`
-Like `upgrade_guest` but sets email and `google_id`, and the address counts as proven when Google is the authority for it. A unique violation returns `EmailTaken` (the route names it `google_taken`).
+Like `upgrade_guest` but sets email and `google_id`, and the address counts as proven and as sure when Google is the authority for it. A unique violation returns `EmailTaken` (the route names it `google_taken`).
+
+#### `sure_of(database, player_id)`
+Did a mail from an address of ours or Google prove the address (`email_sure_at`)? `verified` says that somebody did, also a code over the mail account of the developer. That account is a server of the developer, so its word is enough for mails over the same account. An address of ours is shared by all games, so mails of code from there ask for this. Callers: `google_player` here, `again` and `ask` in `codes.cpp`. `game_mail` reads the column itself.
 
 #### `verify_player(database, game_id, email, password)`
 Selects by email, with the `access_epoch` of the account beside the hash. If no row, or the row has no password (a Google player, also one whose address the developer changed), it runs `waste_password_check` so the time is the same and nobody can learn which emails exist, and returns empty. Otherwise `verify_password`; false returns empty.
@@ -374,7 +377,7 @@ Closes every way into an account that is open now: `access_epoch` goes up, the s
 The player with an address, nothing about a password is checked. And whether a player has a password: one of Google may have none.
 
 #### `set_email(database, game_id, player_id, email)`
-Puts a player on another address, for one that lost the mailbox or typed it wrong. The panel calls it (`games/routes.cpp`). Nobody proved the new address, the Google account is taken off, and `close_access` ends every session. An account that only had Google gets an empty password that opens nothing, a new one comes with a code to the new address or from the developer. `NotGuest` when the game has no such player with an email, `EmailTaken` when somebody has the address.
+Puts a player on another address, for one that lost the mailbox or typed it wrong. The panel calls it (`games/routes.cpp`). Nobody proved the new address, so `email_verified_at` and `email_sure_at` go, the Google account is taken off, and `close_access` ends every session. An account that only had Google gets an empty password that opens nothing, a new one comes with a code to the new address or from the developer. `NotGuest` when the game has no such player with an email, `EmailTaken` when somebody has the address.
 
 #### `reset_password(database, game_id, player_id, password)`
 Hashes first (slow, outside the transaction), then in a transaction updates only players that have an email (a guest's password would be useless) and calls `close_access`. False when no such player.
@@ -409,20 +412,27 @@ May this player get another mail of this kind now. It counts the tickets with a 
 #### `take_try(database, game_id, ticket, purposes)` (private)
 Takes one try of a ticket before anything is compared, in one `UPDATE`. Guesses sent at once each take one, the sixth finds none left. The ticket has to be of this game and purpose, in time, and with the `access_epoch` the account has now.
 
-#### `right_code(database, player_id, purpose, address, what, to, typed)` (private)
-Is the code right? Any code of a mail that is still good counts, whichever of them the player opened. It compares all of them in constant time (`auth::same_text`).
+#### `enum class Match`, `right_code(database, player_id, purpose, address, what, to, typed)` (private)
+Is the code right? Any code of a mail that is still good counts, whichever of them the player opened. It compares all of them in constant time (`auth::same_text`). The answer is a `Match`: `None`, `Right`, or `Ours` when the ticket of this code has `ours`, so the mail came from an address of ours and went through no server of the developer. Only `Ours` sets `email_sure_at`.
 
 #### `code_of(purpose, ticket_hash, address)`
 The eight letters. They are 40 bits of an HMAC-SHA256 over the purpose, the hash of the ticket and the address, with a key of its own from the key file of the server (`secrets::derived("player codes")`). So the code is in no table, and the same mail sent twice says the same. Empty without a key file. `game_mail/sender.cpp` calls it when the mail is written.
 
+#### `again(database, player)`
+May a player who proved the address prove it once more? Yes when the codes of the game go out from an address of ours now (`code_account`) and the proof there is isn't sure (`sure_of`). It is for a game that sent over its own mail account before and has an address of ours now: its players keep their accounts and type one more code. Caller: the route `verify`.
+
 #### `ask(database, wish)`
 Makes a ticket. Empty when the game has no mail account that can send. In one transaction and one player at a time: tickets without a mail above `kMaxTickets` go, `room_for` decides about a mail, the row goes into `player_codes`, and `game_mail::add_code` puts the mail in line. An address without a player, one that is none for a mail, and one that had enough mails get a ticket too, only without a mail. All of them live the same `kLife`. A ticket without a mail opens with the code of a mail that is in the inbox already. A change from a proven address puts a second mail in line, to the address the account leaves.
 
+The row says in `ours` whether the mail goes out from an address of ours. When the mail moves to an own account of the game later, `settle_ready` in `game_mail/sender.cpp` takes that back. `add_code` also hears whether the address is proven, that decides which part of the day the mail may use and how it looks. For an address of ours only a sure address counts as proven there.
+
 #### `reset(database, game_id, ticket, code, password)`
-A new password with a code. The hash is made only for a right code and outside of any transaction, it takes its time. Then in one transaction the ticket ends, the password is set and `close_access` closes the rest. Whoever read the mail has the address, so it is proven. A Google account that was linked before anybody proved it is taken off.
+A new password with a code. The hash is made only for a right code and outside of any transaction, it takes its time. Then in one transaction the ticket ends, the password is set and `close_access` closes the rest. Whoever read the mail has the address, so it is proven, and sure when the code came from an address of ours. A Google account that was linked before anybody proved it is taken off.
 
 #### `confirm(database, player, token, ticket, code, current_code)`
 Proves the address, or moves the account to the new one. The ticket has to be of this player. A move from a proven address wants the code of both mailboxes. An address that was proven after the change was asked for wasn't asked, so that change goes nowhere. After a move only the session that did it stays. `Taken` when somebody has the address meanwhile.
+
+A right code from an address of ours sets `email_sure_at` too. One over an own account leaves a sure address sure, but after a move the new address isn't: nobody proved that one to us. `verified` in the answer stays false for a player who proved the address before, so `player.verified` fires once.
 
 ### `backend/src/players/routes.cpp` — client routes, the gate and the message router
 
@@ -485,7 +495,7 @@ How often one address asks for codes: `email_checks`, and 300 an hour for its wh
 A new password with a ticket and a code. The length of the password is checked first, so a short one costs no try. Fires `player.verified` when the address is proven for the first time. Answers `{}` and opens no session: whoever has the new password signs in with it.
 
 #### `verify(access, body, token, ip)`
-The signed in player asks for a code to its own address. 409 `no_email` for a guest, 409 `already_verified`, 400 `invalid_email` for an address no mail can go to.
+The signed in player asks for a code to its own address. 409 `no_email` for a guest, 409 `already_verified`, 400 `invalid_email` for an address no mail can go to. A player who is verified gets a ticket all the same while `codes::again` says that another proof is worth something.
 
 #### `change_email(access, body, token, ip)`
 Asks for a code to a new address. A session alone isn't enough, it may be a lost phone: the password is checked with `check_password` before anything about the new address is said. An account without a password has to prove its address first (409 `verify_first`). 409 `email_taken` when somebody has the new one. Answers `{ticket, currentCode}`: `currentCode` is true when the address the account leaves has to agree with a code of its own.
@@ -615,6 +625,8 @@ Wraps `link_call`: the answer is `{"id": <the id of the message>, "reply": <link
 - **A Google token signs in once.** A client asks Google for a new one at every sign-in; tests that sign in twice need two tokens.
 - **Google claim step.** A password registration is cancelled (hash set NULL, sessions deleted) when the real owner signs in with Google. That is on purpose. An address that was proven with a code is only taken by the authority for it.
 - **`forgot` says the same to everybody.** Don't add an answer, a delay or a log line that tells whether an address has a player.
+- **`verified` isn't `sure`.** Whoever sends something from an address of ours asks `sure_of`, everybody else `verified`. The game client only hears `verified`.
+- **Old players aren't sure.** Migration 206 fills nothing in: nobody can tell any more which way an old code went. A sign in with Google or one more code brings it.
 - **An empty password hash opens nothing.** `set_email` leaves an empty text for an account that only had Google. Check `password_hash <> ''`, not only NULL.
 - **Whatever changes how an account opens calls `close_access`** in its transaction. A new session needs the `access_epoch` that was read with the check, so pass the same `Player` on.
 - **Tokens stay valid after a type change.** `check_token` accepts any type. Never remove keys from `game_tokens`, or old tokens fail.

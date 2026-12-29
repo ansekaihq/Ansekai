@@ -116,7 +116,7 @@ Panelin oyuncu listesi için bir satır ve bir sayfa. Satırda `id`, `email` (mi
 `Done`, `EmailTaken`, `NotGuest` (oyuncunun zaten bir e-postası var). Misafir yükseltme fonksiyonlarının sonucu. `set_email` de kullanır; orada `NotGuest`, bu id'yle e-postası olan bir oyuncu yok demektir.
 
 #### Fonksiyon bildirimleri
-`find_access`, `game_of_key`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `player_by_email`, `has_password`, `set_email`, `reset_password`, `create_session`, `close_access`, `session_player`, `delete_session`. Her biri `players.cpp` başlığı altında anlatılır.
+`find_access`, `game_of_key`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `player_by_email`, `has_password`, `set_email`, `reset_password`, `create_session`, `close_access`, `session_player`, `delete_session`, `sure_of`. Her biri `players.cpp` başlığı altında anlatılır.
 
 ### `backend/include/ansekai/players/codes.hpp`: kodların tipleri ve fonksiyonları
 
@@ -135,7 +135,7 @@ Bir biletin ne için istendiği: `purpose`, `game_id`, `player` (adres kimsede y
 Oyuncunun id'siyle `reset`'in cevabı ve oyuncunun şimdiki haliyle `confirm`'in cevabı. `verified`, oyuncu ilk kez bir adres kanıtladıysa true'dur.
 
 #### Bildirimler
-`code_of`, `ask`, `reset`, `confirm`. `codes.cpp` içinde tanımlanır.
+`code_of`, `again`, `ask`, `reset`, `confirm`. `codes.cpp` içinde tanımlanır.
 
 ### `backend/include/ansekai/players/routes.hpp` — diğer modüllerin çağırabileceği şeyler
 
@@ -332,13 +332,16 @@ Yalnızca oyun kimliğiyle bir oyuncu ekler. Onu döndürür.
 
 #### `google_player(database, game_id, account, created)`
 Google ile giriş yap veya kaydol. En fazla iki kez döner (iki ilk girişin yarışından kurtulmak için):
-1. `google_id` ile bul. Bulunursa: döndür. Google adresin yetkilisiyse ve adres hâlâ oyuncununkiyse, bundan sonra kanıtlanmış sayılır.
+1. `google_id` ile bul. Bulunursa: döndür. Google adresin yetkilisiyse ve adres hâlâ oyuncununkiyse, bundan sonra kanıtlanmış ve emin sayılır. Böylece `email_sure_at` gelmeden önceki bir oyuncu onu sonraki girişinde alır.
 2. Bir transaction içinde, aynı e-postaya sahip ve Google kimliği olmayan bir oyuncuyu "sahiplen" (claim): `google_id`'yi ayarla, `password_hash = NULL` yap ve hesaba giren bütün yolları kapat (`close_access`). Adresini bir kodla kanıtlamış bir oyuncuyu yalnız o adresin yetkilisi sahiplenir. Neden (kod yorumundan): Google e-postayı doğruladı, bir kayıt doğrulamadı; yani biri başkasının adresini önce kaydetmiş olabilir.
 3. Aksi halde yeni bir oyuncu INSERT et (`created = true`). Benzersizlik ihlalinde (bir yarış ya da e-posta başka bir Google hesabına sahip bir oyuncuda) bir kez daha dener; iki turdan sonra boş döndürür.
 Boş sonucu route `409 email_taken` yapar.
 
 #### `upgrade_guest_google(...)`
-`upgrade_guest` gibi ama e-posta ve `google_id` ayarlar; Google adresin yetkilisiyse adres kanıtlanmış sayılır. Benzersizlik ihlali `EmailTaken` döndürür (route buna `google_taken` adını verir).
+`upgrade_guest` gibi ama e-posta ve `google_id` ayarlar; Google adresin yetkilisiyse adres kanıtlanmış ve emin sayılır. Benzersizlik ihlali `EmailTaken` döndürür (route buna `google_taken` adını verir).
+
+#### `sure_of(database, player_id)`
+Adresi bir Ansekai adresinden gelen bir mail ya da Google mı kanıtladı (`email_sure_at`)? `verified` yalnız birinin kanıtladığını söyler, geliştiricinin mail hesabından giden bir kod da buna dahildir. O hesap geliştiricinin bir sunucusudur, bu yüzden sözü aynı hesaptan giden mailler için yeter. Bir Ansekai adresini bütün oyunlar paylaşır, bu yüzden kodun oradan gönderdikleri bunu ister. Çağıranlar: burada `google_player`, `codes.cpp`'de `again` ve `ask`. `game_mail` sütunu kendisi okur.
 
 #### `verify_player(database, game_id, email, password)`
 E-postaya göre seçer, özetin yanında hesabın `access_epoch`'uyla. Satır yoksa veya satırda parola yoksa (bir Google oyuncusu, adresini geliştiricinin değiştirdiği de), süre aynı olsun ve kimse hangi e-postaların var olduğunu öğrenemesin diye `waste_password_check` çalıştırır ve boş döndürür. Aksi halde `verify_password`; false ise boş döndürür.
@@ -374,7 +377,7 @@ Bir hesaba şu anda açık olan her yolu kapatır: `access_epoch` artar, `keep_t
 Bir adresin oyuncusu, parola hakkında bir şey kontrol edilmez. Ve bir oyuncunun parolası olup olmadığı: Google'lı birinin olmayabilir.
 
 #### `set_email(database, game_id, player_id, email)`
-Posta kutusunu kaybeden ya da adresini yanlış yazan bir oyuncuyu başka bir adrese koyar. Panel çağırır (`games/routes.cpp`). Yeni adresi kimse kanıtlamamıştır, Google hesabı çıkarılır ve `close_access` bütün oturumları bitirir. Yalnız Google'ı olan bir hesap hiçbir şey açmayan boş bir parola alır; yenisi yeni adrese giden bir kodla ya da geliştiriciden gelir. Oyunda e-postası olan böyle bir oyuncu yoksa `NotGuest`, adres birindeyse `EmailTaken`.
+Posta kutusunu kaybeden ya da adresini yanlış yazan bir oyuncuyu başka bir adrese koyar. Panel çağırır (`games/routes.cpp`). Yeni adresi kimse kanıtlamamıştır, bu yüzden `email_verified_at` ve `email_sure_at` gider, Google hesabı çıkarılır ve `close_access` bütün oturumları bitirir. Yalnız Google'ı olan bir hesap hiçbir şey açmayan boş bir parola alır; yenisi yeni adrese giden bir kodla ya da geliştiriciden gelir. Oyunda e-postası olan böyle bir oyuncu yoksa `NotGuest`, adres birindeyse `EmailTaken`.
 
 #### `reset_password(database, game_id, player_id, password)`
 Önce hash'ler (yavaş, transaction dışında), sonra bir transaction içinde yalnızca e-postası olan oyuncuları günceller (bir misafirin parolası işe yaramaz) ve `close_access` çağırır. Böyle bir oyuncu yoksa false.
@@ -409,20 +412,27 @@ Bu oyuncu şimdi bu türden bir mail daha alabilir mi. Son bir günün maili ola
 #### `take_try(database, game_id, ticket, purposes)` (özel)
 Hiçbir şey karşılaştırılmadan önce, tek bir `UPDATE` ile biletin bir denemesini alır. Aynı anda gönderilen tahminlerin her biri bir tane alır, altıncı bir şey bulamaz. Bilet bu oyunun ve amacın olmalı, süresi dolmamış olmalı ve hesabın şimdiki `access_epoch`'unu taşımalıdır.
 
-#### `right_code(database, player_id, purpose, address, what, to, typed)` (özel)
-Kod doğru mu? Hâlâ geçerli bir mailin her kodu sayılır, oyuncu hangisini açtıysa. Hepsini sabit zamanda karşılaştırır (`auth::same_text`).
+#### `enum class Match`, `right_code(database, player_id, purpose, address, what, to, typed)` (özel)
+Kod doğru mu? Hâlâ geçerli bir mailin her kodu sayılır, oyuncu hangisini açtıysa. Hepsini sabit zamanda karşılaştırır (`auth::same_text`). Cevap bir `Match`'tir: `None`, `Right`, ya da bu kodun bileti `ours` taşıyorsa `Ours`; o mail bir Ansekai adresinden gelmiş ve geliştiricinin hiçbir sunucusundan geçmemiştir. `email_sure_at`'i yalnız `Ours` ayarlar.
 
 #### `code_of(purpose, ticket_hash, address)`
 Sekiz harf. Amaç, biletin özeti ve adres üzerinde, sunucunun anahtar dosyasından gelen kendine ait bir anahtarla (`secrets::derived("player codes")`) alınan bir HMAC-SHA256'nın 40 bitidir. Yani kod hiçbir tabloda yoktur ve iki kez gönderilen aynı mail aynı şeyi söyler. Anahtar dosyası yoksa boştur. Mail yazılırken `game_mail/sender.cpp` çağırır.
 
+#### `again(database, player)`
+Adresini kanıtlamış bir oyuncu onu bir kez daha kanıtlayabilir mi? Oyunun kodları şimdi bir Ansekai adresinden gidiyorsa (`code_account`) ve eldeki kanıt emin değilse (`sure_of`) evet. Daha önce kendi mail hesabından gönderip şimdi bir Ansekai adresi olan bir oyun içindir: oyuncuları hesaplarını korur ve bir kod daha yazar. Çağıran: `verify` route'u.
+
 #### `ask(database, wish)`
 Bir bilet yapar. Oyunun gönderebilen bir mail hesabı yoksa boştur. Tek transaction içinde ve aynı anda tek oyuncu için: maili olmayan biletlerin `kMaxTickets`'ten fazlası gider, `room_for` mail olup olmayacağına karar verir, satır `player_codes`'a girer ve `game_mail::add_code` maili sıraya koyar. Oyuncusu olmayan bir adres, mail gidemeyecek bir adres ve yeterince mail almış bir adres de bilet alır, yalnızca mailsiz. Hepsinin ömrü aynı `kLife` kadardır. Maili olmayan bir bilet, gelen kutusunda zaten duran bir mailin koduyla açılır. Kanıtlanmış bir adresten ayrılan değişiklik, hesabın ayrıldığı adrese ikinci bir mail sıraya koyar.
 
+Satırdaki `ours`, mailin bir Ansekai adresinden gidip gitmediğini söyler. Mail sonradan oyunun bağlı bir hesabına geçerse `game_mail/sender.cpp`'deki `settle_ready` bunu geri alır. `add_code` adresin kanıtlanmış olup olmadığını da duyar; mailin günün hangi kısmını kullanabileceği ve nasıl göründüğü buna bağlıdır. Bir Ansekai adresi için orada yalnız emin bir adres kanıtlanmış sayılır.
+
 #### `reset(database, game_id, ticket, code, password)`
-Bir kodla yeni parola. Özet yalnız doğru bir kod için ve her transaction'ın dışında yapılır, zaman alır. Sonra tek transaction içinde bilet biter, parola konur ve `close_access` gerisini kapatır. Maili okuyan adresin sahibidir, bu yüzden adres kanıtlanmış olur. Kimse kanıtlamadan önce bağlanmış bir Google hesabı çıkarılır.
+Bir kodla yeni parola. Özet yalnız doğru bir kod için ve her transaction'ın dışında yapılır, zaman alır. Sonra tek transaction içinde bilet biter, parola konur ve `close_access` gerisini kapatır. Maili okuyan adresin sahibidir, bu yüzden adres kanıtlanmış olur, kod bir Ansekai adresinden geldiyse emin de olur. Kimse kanıtlamadan önce bağlanmış bir Google hesabı çıkarılır.
 
 #### `confirm(database, player, token, ticket, code, current_code)`
 Adresi kanıtlar ya da hesabı yenisine taşır. Bilet bu oyuncunun olmalıdır. Kanıtlanmış bir adresten taşınma iki posta kutusunun da kodunu ister. Değişiklik istendikten sonra kanıtlanan bir adrese sorulmamıştır, bu yüzden o değişiklik hiçbir yere varmaz. Taşınmadan sonra yalnız onu yapan oturum kalır. Adres bu arada birinin olduysa `Taken`.
+
+Bir Ansekai adresinden gelen doğru bir kod `email_sure_at`'i de ayarlar. Bağlı bir hesaptan gelen kod emin bir adresi emin bırakır, ama taşınmadan sonra yeni adres emin değildir: onu bize kimse kanıtlamamıştır. Adresini daha önce kanıtlamış bir oyuncuda cevaptaki `verified` false kalır, böylece `player.verified` bir kez tetiklenir.
 
 ### `backend/src/players/routes.cpp` — istemci route'ları, geçit ve mesaj yönlendirici
 
@@ -485,7 +495,7 @@ Bir adresin ne kadar sık kod istediği: `email_checks` ve bütün IPv6 hattı i
 Bilet ve kodla yeni bir parola. Önce parolanın uzunluğu kontrol edilir, yani kısa bir parola deneme harcamaz. Adres ilk kez kanıtlandığında `player.verified` tetikler. `{}` yanıtlar ve oturum açmaz: yeni parolayı bilen onunla giriş yapar.
 
 #### `verify(access, body, token, ip)`
-Giriş yapmış oyuncu kendi adresine kod ister. Misafir için 409 `no_email`, 409 `already_verified`, mail gidemeyen bir adres için 400 `invalid_email`.
+Giriş yapmış oyuncu kendi adresine kod ister. Misafir için 409 `no_email`, 409 `already_verified`, mail gidemeyen bir adres için 400 `invalid_email`. Doğrulanmış bir oyuncu, `codes::again` yeni bir kanıtın bir işe yarayacağını söylediği sürece yine de bilet alır.
 
 #### `change_email(access, body, token, ip)`
 Yeni bir adrese kod ister. Oturum tek başına yetmez, kayıp bir telefon olabilir: yeni adres hakkında bir şey söylenmeden önce parola `check_password` ile kontrol edilir. Parolası olmayan bir hesap önce adresini kanıtlamalıdır (409 `verify_first`). Yeni adres birindeyse 409 `email_taken`. `{ticket, currentCode}` yanıtlar: hesabın ayrıldığı adres kendi koduyla onay vermeliyse `currentCode` true'dur.
@@ -615,6 +625,8 @@ Bir WebSocket yükseltmesine (upgrade) karar verir. Tarayıcılar header ekleyem
 - **Bir Google token'ı bir kez giriş yapar.** İstemci her girişte Google'dan yenisini alır; iki kez giriş yapan testlere iki token gerekir.
 - **Google sahiplenme adımı.** Gerçek sahip Google ile girdiğinde bir parola kaydı iptal edilir (hash NULL olur, oturumlar silinir). Bu bilerek yapılmıştır. Bir kodla kanıtlanmış bir adresi yalnız o adresin yetkilisi alır.
 - **`forgot` herkese aynı şeyi söyler.** Bir adresin oyuncusu olup olmadığını belli eden bir yanıt, gecikme ya da log satırı eklemeyin.
+- **`verified` ile `sure` aynı değildir.** Bir Ansekai adresinden bir şey gönderen `sure_of`'a bakar, başka herkes `verified`'a. Oyun istemcisi yalnız `verified`'ı duyar.
+- **Eski oyunculardan emin değiliz.** Migration 206 hiçbir şey doldurmaz: eski bir kodun hangi yoldan gittiğini artık kimse bilemez. Google ile bir giriş ya da bir kod daha bunu getirir.
 - **Boş bir parola özeti hiçbir şey açmaz.** `set_email`, yalnız Google'ı olan bir hesapta boş bir metin bırakır. Yalnız NULL'a değil, `password_hash <> ''` koşuluna bakın.
 - **Bir hesabın nasıl açıldığını değiştiren her şey** kendi transaction'ında `close_access` çağırır. Yeni bir oturum, kontrolle birlikte okunan `access_epoch`'u ister, bu yüzden aynı `Player`'ı iletin.
 - **Token'lar tip değişikliğinden sonra geçerli kalır.** `check_token` her tipi kabul eder. `game_tokens` içindeki anahtarları asla silmeyin, yoksa eski token'lar başarısız olur.

@@ -4,13 +4,14 @@
 
 `Ansekai/deploy`, Ansekai'yi gerçek bir Linux sunucusuna kuran ve güncel tutan klasördür. Ansekai oyun backend'idir: bir C++ sunucusu ve admin panelini taşıyan bir Next.js sitesi. Tsunagi, sunucunun üstünde durduğu io_uring ağ motorudur. Kura nesne deposudur. Docs dokümantasyon sitesidir. Dördü yan yana klasör olarak durur (`Ansekai`, `Tsunagi`, `Kura`, `Docs`).
 
-Modül çoğunlukla bash betiklerinden oluşur; yanında systemd unit'leri, Caddy / ortam dosyası / güvenlik duvarı şablonları ve küçük bir Cloudflare Worker vardır. İçinde C++ yok. Beş iş yapar:
+Modül çoğunlukla bash betiklerinden oluşur; yanında systemd unit'leri, Caddy / ortam dosyası / güvenlik duvarı şablonları ve küçük bir Cloudflare Worker vardır. İçinde C++ yok. Altı iş yapar:
 
 1. Bir sunucuyu kaynaktan (`push.sh` + `install.sh`) ya da imzalı paketten (`install.sh --package`) **kurar**.
 2. **Sürüm çıkarır**: main bir kez Debian 13 konteynerinde derler, paketler ve imzalar (`release.sh`, `release-keys.sh`).
 3. **Dağıtır**: paketi diğer sunuculara gönderir (`ship.sh`) ya da node kendisi çeker (`release.sh update` ve `take`).
 4. **Her sunucuda zamanlayıcılar**: gece veritabanı yedeği, diğer üyeler için güvenlik duvarı, güvenlik güncellemesi sayacı, sertifika kopyası.
 5. **Test ve izleme**: `test/run.sh` her şeyi iki Debian konteynerinde çalıştırır; `watch/worker.js` her sunucuyu dışarıdan yoklar.
+6. **Oyunlar için adresler**: `ses.sh`, main'in oyunların maillerini Amazon SES üzerinden göndermesi için gerekenleri bir AWS hesabında oluşturur.
 
 Bilmen gereken kelimeler:
 - **main**: bir ağın ilk sunucusu. Admin tarafı onundur, sürümleri o derler ve imzalar.
@@ -29,10 +30,11 @@ push.sh, release-keys.sh   ->   install.sh, release.sh   ->   release.sh, instal
                                 ship.sh  --- ssh/scp --->
                                 /api/network/release  <--- node sorar (önce main, sonra üyeler)
 Cloudflare Worker  ---- GET /api/health ---> her sunucu
+AWS CloudShell: ses.sh  --- altı satır, elle ---> main'in ansekai.env dosyası
 ```
 
 - **Kim çağırır**: bir insan (SSH ya da sahibin bilgisayarı), systemd zamanlayıcıları ve path'leri, bir de Ansekai sunucusunun kendisi (`take.json` ve `status.json` yazar; bir node'un sunucusu diğer node'lara `/api/network/release` cevabı verir).
-- **Neyi çağırır**: apt, PostgreSQL (`psql`, `pg_dump`), Caddy, ufw ve nftables, podman, systemd, ssh/scp/rsync ve sunucunun `/api/health` ile `/api/network/release` HTTP yolları.
+- **Neyi çağırır**: apt, PostgreSQL (`psql`, `pg_dump`), Caddy, ufw ve nftables, podman, systemd, ssh/scp/rsync ve sunucunun `/api/health` ile `/api/network/release` HTTP yolları. `ses.sh` yalnızca Amazon'un `aws` komutunu çağırır.
 - **Sunucuyla ortak olan**: `/var/lib/ansekai/update` klasörü (`request.json`, `status.json`, `take.json`, `take-state.json`), `ansekai.env`, `install.conf`, bir de `os-updates.json` ve `members` dosyaları.
 
 ## Dosyalar
@@ -48,6 +50,7 @@ Cloudflare Worker  ---- GET /api/health ---> her sunucu
 | `scripts/firewall.sh` | Gossip ve peer portlarını üyelere açar | [part-1](part-1.md#ansekaideployscriptsfirewallsh--gossip-ve-üye-çağrısı-portlarını-diğer-sunuculara-açar) |
 | `scripts/os-check.sh` | Bekleyen güvenlik güncellemelerini sayar | [part-1](part-1.md#ansekaideployscriptsos-checksh--bekleyen-güvenlik-güncellemelerini-sayar) |
 | `scripts/sync-certs.sh` | Caddy'nin sertifikasını oyun portlarına kopyalar | [part-1](part-1.md#ansekaideployscriptssync-certssh--caddynin-sertifikasını-oyun-portlarına-kopyalar) |
+| `ses.sh` | Oyunların adresleri için Amazon SES'te domain'i, kuyruğu ve anahtarı oluşturur | [part-1](part-1.md#ansekaideploysessh--oyunların-adreslerinin-amazon-seste-istediği-her-şey) |
 | `ship.sh` | Main'in son sürümünü diğer sunuculara gönderir (önce canary, sonra dalgalar) | [part-1](part-1.md#ansekaideployshipsh--mainin-son-sürümünü-diğer-sunuculara-gönderir) |
 | `uninstall.sh` | Ansekai'yi sunucudan kaldırır (`--purge` veriyi de siler) | [part-1](part-1.md#ansekaideployuninstallsh--ansekaiyi-bir-sunucudan-kaldırır) |
 | `test/run.sh` | İki Debian konteynerinde uçtan uca test (44 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
@@ -74,6 +77,7 @@ Cloudflare Worker  ---- GET /api/health ---> her sunucu
 - **Deneme**: yerine konan bir sürüm ancak sunucu ve panel onun üstünde on saniye cevap verince sayılır (`confirm`). O zamana kadar `trying` dosyası oradadır; kurulumu ne durdurursa durdursun önceki sürüm geri gelir ya da kontrolü bir sonraki başlangıç bitirir.
 - **Onaylı**: açılan bir node yalnızca canary'nin yeterince uzun çalıştırdığı bir sürümü alır; main bir sürümü ancak kendisinde cevap verdikten sonra dağıtır.
 - **Sağlık**: herhangi bir HTTP cevabı "yaşıyor" sayılır, sadece "bağlantı yok" ölüdür.
+- **Oyunlar için adresler**: mailler sahibin bir Amazon hesabından gider; anahtarı yalnızca tek bir domain'den gönderebilir ve tek bir kuyruğu okuyabilir. O yalnızca main'dedir. Admin tarafının Mail sayfasındaki bir kontrol iyi geçmeden hiçbir şey gitmez.
 
 ## Yeni biri için okuma sırası
 
@@ -85,3 +89,4 @@ Cloudflare Worker  ---- GET /api/health ---> her sunucu
 6. [Isıran şeyler](part-1.md#isıran-şeyler-things-that-bite).
 7. Akışlar, durum, hata ve güvenlik için [ARCHITECTURE.tr.md](../../../deploy/ARCHITECTURE.tr.md).
 8. En son `test/run.sh`: neyin vaat edildiğini gösterir.
+9. `ses.sh` tek başına durur. Oyunlar için adres kurarken oku.

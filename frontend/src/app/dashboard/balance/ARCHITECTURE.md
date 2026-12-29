@@ -35,7 +35,9 @@ click "Add $X" -> topUp()
   (server side, not in this module: Paddle webhook adds the money)
 ```
 
-Solo stops: `saveStops()` -> POST `/api/billing/stops {regionsCents, gameCents}` -> ok: note "Saved." + `router.refresh()`.
+Stops: `saveStops()` -> POST `/api/billing/stops {regionsCents, gameCents}` -> ok: note "Saved." + `router.refresh()`.
+
+Who sees what depends on `overage.byBalance`: no subscription runs, so the balance pays what is above the plan. That is Solo, and a paid plan the admin gave. Both get the card with the stops, Solo with two of them and the other with the one of the game. With a subscription the card says in which order credit, balance and card pay.
 
 ## State and where it lives
 
@@ -76,7 +78,7 @@ Tiny page. Polling is at most about 40 requests per top-up (60 s / 1.5 s). `hist
 
 - New quick-pick amount: change backend billing settings; `balance.amounts` is drawn automatically.
 - New top-up error text: extend the condition chain on `answer.error` in `topUp()`; the backend must send the same code.
-- New Solo stop: add to `stops` state, input, body of `saveStops()`, error text, the `Balance` type in `lib/billing.ts`, and the backend handler.
+- New stop: add to `stops` state, input, body of `saveStops()`, error text, the `Balance` type in `lib/billing.ts`, and the backend handler.
 - New History row kind: add an array to `history` and pass data through `Props` from `Balance()`.
 - Billing-off text: edit the `billing.enabled` branch in `page.tsx` or `pausedNote` in `lib/billing.ts`.
 - New style: add a class in `balance.module.css` and use `styles.name`.

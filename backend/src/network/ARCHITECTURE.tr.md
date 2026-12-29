@@ -72,7 +72,7 @@ haber       status veya region değişirse -> persist() Worker thread'inde -> ne
 panel -> games/routes.cpp (main)
    homes::place(db, region)      en az oyunlu, önce sağlıklı; satır 'pending' yazılır
    homes::open_remote(...)       home'a POST /api/network/games  (ticket "create")
-        201 -> games.state = 'ready', hesap revision'ı kaydedilir
+        201 -> games.state = 'ready', home hesabın hepsini aldığını söylediyse hesap revision'ı kaydedilir
         olmadı -> 'pending' kalır; homes::run -> sweep_pending her 10 sn dener,
                  2 dakika sonra bırakır (home'a da bırakmasını söyler)
 ```
@@ -84,6 +84,7 @@ tarayıcı -> main  /api/game/...  (giriş yapmış sahip)
    router.set_forward -> homes::forward
         home ölü -> 503 node_down;  pending -> 503 game_pending
         değilse call_member(home, aynı method/path/gövde, 60 sn ticket) -> passed_on: status ve baytlar, JSON, PNG ya da dosya olarak, asla bir sayfa olarak değil
+             bizim adreslerimizin alan adı altında kendi mail hesabı -> 400 address_of_site, bu alan adını sadece main bilir
              oyunun mail hesaplarında bir değişiklik -> game_mail::tell_owner: sahibe sitenin bir maili
 oyun istemcisi -> main'e uzak oyunun key'i ile -> homes::misdirected -> 421 wrong_home (+ home), home ağın dışındaysa 503 node_down
 ```
@@ -128,7 +129,7 @@ rollouts::step her rollout_check_seconds
 | Unutulan anahtarlar | tablo `network_forgotten`, `certified` için bellekte | isim yeniden serbesttir, eski anahtarlı bir sertifika hiçbir yerde geçmez |
 | Katılım kodları | tablo `network_invites` | yalnızca sırrın SHA-256'sı, kimin için olduğu, bitişi, kimin kullandığı |
 | Oyunun home'u, pending/ready, `home_stopped`, `purged` | tablo `games` | `place`, `open_remote`, `sweep_pending`, `stop_remote` |
-| Node'daki hesap kopyası, teslim edilen revision | `users` (node) ve `account_deliveries` (main) | `push_user`, `deliver_account`, `store_user` |
+| Node'daki hesap kopyası, teslim edilen revision | `users` (node) ve `account_deliveries` (main) | `push_user`, `deliver_account`, `store_user`, `store_jam_games`, `store_mail` |
 | Rollout'lar | tablolar `rollouts` ve `rollout_members` (migration `113_rollouts.sql`) | yalnız main |
 | Canlı gossip görünümü | bellek: gossip `State` (loop thread'i) ve `health()` için yayınlanmış kopya | yeniden başlayınca `network_members`'tan kurulur |
 | API key -> home adı | bellek: `homes.cpp` içinde `remote_keys`, `homes::load` doldurur | `keys_mutex` korur |
@@ -175,7 +176,7 @@ Kilitler ve kurallar:
 - **Bir ad sunucusu cevap vermez**: çağrılar en çok 3 sn bekler, üyelerin adresleri güvenlik duvarı listesinde kalır, gossip yeniden dener.
 - **Admin bir üyeyi çıkarır**: commit'ten itibaren `call_member` ona hiçbir şey göndermez, onun için ticket yapılmaz ve kimse oraya yönlendirilmez; bağlantıları bir saniye içinde kapanır. Oyunları `down` kalır.
 - **Oyun açılamadı**: `pending` kalır; 10 sn'lik iş tekrar dener; 2 dakika sonra silinir ve home'a bırakması söylenir. `node_create` `ON CONFLICT DO NOTHING` kullanır, yani kaybolmuş cevaptan sonra tekrar güvenlidir.
-- **Node bir hesap değişikliğini kaçırdı**: `account_deliveries.revision`, `users.account_revision`'dan eskidir; sonraki iş turu tekrar teslim eder.
+- **Node bir hesap değişikliğini kaçırdı**: `account_deliveries.revision`, `users.account_revision`'dan eskidir; sonraki iş turu tekrar teslim eder. Eski sürümdeki bir node hesabı alır ama game jam ya da mail limitlerini bildiğini söylemez: hesabın böyle bir limiti varsa teslim edilmemiş sayılır ve her turda yeniden gider, böylece node güncellenince onları duyar.
 - **Node anahtarlar değişirken kapalıydı**: yeni anahtarları yaklaşık bir dakika içinde `refresh_key` ile alır; eski gossip key 2 dakika daha paketleri açar (`kOldKeyFor`).
 - **Rollout başarısız olur**: 404 cevaplayan (eski build) veya `failed`, `held`, `nothing` bildiren node rollout'u başarısız yapar; sürümün yalnızca dosyalarına sahip olan (cevabındaki `system`) ve kurulumu 30 saatte bitmeyen node da; admin o node'u retry veya skip yapana ya da node release'e kendi başına ulaşana kadar (`unblock`) istek durur. Daha yeni release rollout'un yerini alır.
 - **Güncellenirken sunucu yeniden başlar**: `request.json` her tick'te tekrar okunur; istek kalkınca `status.json` silinir.

@@ -353,7 +353,7 @@ Tuzak: zamanlayıcı unmount'ta temizlenir, ama `swap` hızlıca iki kez çağr�
 ### `usage-panel.tsx` — bir oyunun ana sayfası: şimdi, fatura, bulut kayıtları
 
 #### `type Usage`
-`/api/game/usage` yanıtı: `storage` (tür başına bayt: playerData, realtime, content, files, cache, accountUsed, accountLimit, plan), `live` (loops, loopMemory, cacheMemory, cacheMemoryLimit, ticksPerSecond, cpuPercent (100 bir çekirdektir), budgetPercent), `bill` (planDollars, gameDollars, spentDollars, estimatedDollars, trafik/plugin/loop/indirme için bir `estimate`, monthEnd), `prices`, `realtime`, `plugins`, `loops`.
+`/api/game/usage` yanıtı: `storage` (tür başına bayt: playerData, realtime, content, files, cache, accountUsed, accountLimit, plan), `live` (loops, loopMemory, cacheMemory, cacheMemoryLimit, ticksPerSecond, cpuPercent (100 bir çekirdektir), budgetPercent), `bill` (planDollars, gameDollars, spentDollars, estimatedDollars, trafik/plugin/loop/indirme/mail için bir `estimate`, monthEnd), `prices`, `realtime`, `plugins`, `loops`.
 
 #### `const refreshMs = 2000`, `const warnAt = 80`
 Yenileme aralığı ve "Almost full" gösterilen yüzde.
@@ -364,7 +364,7 @@ Biçimlendiriciler: 0 için `$0.00`, çok küçük değerler için "< $0.01"; ç
 #### `function UsagePanel({ gameId })`
 `/api/game/usage?id=` adresini hemen ve sonra her 2 saniyede bir `AbortController` ile çeker; abort hataları yok sayılır; başarısızlıklar `failed` ayarlar. İlk yanıta kadar hiçbir şey çizmez (veya bir hata metni çizer). Sonra:
 - "Now" istatistikleri: bir çubuklu CPU now (çubuk, 100 ile sınırlı loop bütçe yüzdesidir), Memory now (loop'lar artı cache), Tick rate now.
-- Fatura kartı (`unlimited` planda gizli): geçerli plan, şimdiye kadar harcanan, ay sonuna kadar tahmin, parçalar (Realtime traffic, Plugins, Loops, File downloads) ve fiyatların açıklaması. "Billing isn't connected yet" der.
+- Fatura kartı (`unlimited` planda gizli): geçerli plan, şimdiye kadar harcanan, ay sonuna kadar tahmin, parçalar (Realtime traffic, Plugins, Loops, File downloads, Mails) ve fiyatların açıklaması. "Billing isn't connected yet" der.
 - Cloud saves kartı: Player Data, Realtime Database, Content, Files, Cache on disk ve Other games (hesabın geri kalanı) için yığılmış (stacked) bir ölçer, "Left" ile birlikte. Yüzde 80'de uyarı ve 100'de "Full, new saves are refused". Sınırsız planda ölçek kullanılan miktardır ve "No limit" der.
 Sınır durumları: `accountLimit` sıfırsa `full` sonsuz olurdu; plan adı `storage.plan`'dan büyük harfle başlatılır. `page.tsx` tarafından kullanılır.
 

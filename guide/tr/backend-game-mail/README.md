@@ -2,16 +2,19 @@
 
 ## Bu modül nedir
 
-Ansekai bir oyun backend platformudur. Bir oyun oyuncularına yazmak ister: unutulan bir parola için kod, yeni bir adres için kod, bir hediye, haberler. Bu mailler sitenin mail sunucusundan gitmez. Geliştirici oyuna kendi mail hesaplarını bağlar ve bu modül onlar üzerinden gönderir.
+Ansekai bir oyun backend platformudur. Bir oyun oyuncularına yazmak ister: unutulan bir parola için kod, yeni bir adres için kod, bir hediye, haberler. Bu mailler sitenin mail sunucusundan gitmez. Geliştirici oyuna kendi mail hesaplarını bağlar ve bu modül onlar üzerinden gönderir. Ya da oyun bizden bir adres alır, `moonfall@ansekai.games` gibi, ve mailleri Amazon SES üzerinden gider.
 
-Dört iş yapar:
+Beş iş yapar:
 
 - **Hesaplar.** Plana göre bir oyun için bir, beş ya da yüz adres. Parola kilitlidir ve bir daha gösterilmez.
+- **Ansekai adresleri.** Sunucu ve parola olmadan, bizim alan adımızın altında bir oyun için bir ad. Bir günde ne kadar gideceği plana bağlıdır, diğerlerine zarar veren şey durdurulur.
 - **Kodlar.** Parolasını unutan, adresini kanıtlayan ya da başka bir adrese geçen oyuncu bir kod alır. Bu maillerin sözleri sunucunundur, nasıl göründüklerini oyun tasarlar.
 - **Sunucu kodunun mailleri.** `ansekai.mail.send`, geliştiricinin panelde parçalardan kurduğu bir şablonu, kodun seçtiği dilde gönderir.
 - **Tercihler.** Böyle her mailin altında oyuncu bu tip maili ya da bu adresten gelen her şeyi kapatabilir.
 
 Akılda kalması gereken tek fikir: **veritabanı tek bir thread'dedir, mail sunucularıyla başka thread'ler konuşur.** Bir mail `game_mails` tablosunda bir satırdır. Gönderici birkaç satır alır, mailleri yazar ve bir mail sunucusundan başka bir şey bilmeyen bir thread'e verir. Böylece bir dakika susan bir mail sunucusu yalnız kendi maillerini bekletir.
+
+Bir Ansekai adresi aynı kuyruğu ve aynı mektupları kullanır. Ama mailleri teker teker main'e gider ve **Amazon'la yalnız main konuşur**: anahtar ondadır ve bütün oyunların birlikte ne gönderdiğini o bilir.
 
 [backend-mail](../backend-mail/README.md) ile karıştırmayın: o, sitenin geliştiricilere giden mailleridir. İkisinin kendi tablosu, thread'i ve girişi vardır.
 
@@ -21,12 +24,15 @@ Akılda kalması gereken tek fikir: **veritabanı tek bir thread'dedir, mail sun
 panel (sahip)     -> routes.cpp  -> hesaplar, şablonlar, kodların görünümü
 oyun istemcisi    -> players/codes.cpp -> add_code   -+
 Luau, Kumi        -> plugins/vm.cpp -> order.cpp     -+-> game_mails -> sender.cpp -> geliştiricinin mail sunucusu
+                                                                         |
+                                             Ansekai adresi              +--> ready.cpp -> main'de post.cpp -> ses.cpp -> Amazon SES
 maildeki oyuncu   -> choices.cpp -> mail_refusals
+maildeki tester   -> testers.cpp -> mail_testers
 ```
 
-- **Kim çağırır.** `src/main.cpp` (`configure`, `run`, route'lar), `src/players/codes.cpp` (`code_account`, `add_code`, `wake`), `src/players/routes.cpp` (`strict_address`), `src/plugins/vm.cpp` (`place`, `log_line`), `src/rooms/remote_data.cpp` (`log_line`), `src/network/homes.cpp` (`tell_owner`, `forget_logins`), `src/games/routes.cpp` (`forget_logins`).
-- **Neyi çağırır.** `db::Database`, `db::Transaction` ve `db::line_up`, `site::secrets` (parolayı kilitler, anahtar yapar), `site::settings`, `auth::find_plan`, `players::codes::code_of`, `content::valid_language`, `core::ThreadPool`, `core::crashes`, `limits::Limiter`, `mail::send_to_user` (sahibe bildirim), libcurl ve zlib.
-- **Hangi sunucuda.** Her şey oyunun home'undadır. Bir node'daki oyun için main panelin isteklerini iletir ve sahibe bildirimi gönderir. Başka bir sunucudaki oda home'a sorar.
+- **Kim çağırır.** `src/main.cpp` (`configure`, `run`, route'lar ve `post`'un aynıları), `src/players/codes.cpp` (`code_account`, `add_code`, `wake`), `src/players/routes.cpp` (`strict_address`), `src/plugins/vm.cpp` (`place`, `log_line`), `src/rooms/remote_data.cpp` (`log_line`), `src/network/homes.cpp` (`tell_owner`, `forget_logins`, `below_ours`, `try_again`), `src/games/routes.cpp` (`forget_logins`, `release_name`), `src/billing/billing.cpp` (yeni bir plandan sonra `try_again`).
+- **Neyi çağırır.** `db::Database`, `db::Transaction` ve `db::line_up`, `site::secrets` (parolayı kilitler, anahtar yapar), `site::settings`, `auth::find_plan`, `players::codes::code_of`, `content::valid_language`, `core::ThreadPool`, `core::crashes`, `limits::Limiter`, `mail::send_to_user` (sahibe bildirim), `rooms::network::call` (bir node main'e sorar), `network::homes::push_user`, `site::aws` (Amazon'a giden çağrıları imzalar), `site::alerts`, `usage::over_limit` ve `usage::meter`, libcurl ve zlib.
+- **Hangi sunucuda.** Bağlı hesaplara ait her şey oyunun home'undadır. Bir Ansekai adresinin kuyruğu home'da, adları, sınırları ve Amazon'a giden yolu main'dedir. Bir node'daki oyun için main panelin isteklerini iletir ve sahibe bildirimi gönderir. Başka bir sunucudaki oda home'a sorar.
 
 ## Dosyalar
 
@@ -50,16 +56,23 @@ maildeki oyuncu   -> choices.cpp -> mail_refusals
 | `choices.hpp`, `choices.cpp` | Oyuncunun mailleri kapattığı sayfa | [bölüm 2](part-2.md#choiceshpp-ve-choicescpp-bir-oyuncunun-kapattıkları) |
 | `sender.hpp`, `sender.cpp` | Kuyruk ve gönderen thread | [bölüm 2](part-2.md#senderhpp-ve-sendercpp-gönderen-thread) |
 | `routes.hpp`, `routes.cpp` | Panelin Mail sayfası ve bir oyunun ayarlarındaki Mail | [bölüm 2](part-2.md#routeshpp-ve-routescpp-paneldeki-mail-sayfası) |
+| `ready.hpp`, `ready.cpp` | Bir oyunun home'undaki Ansekai adresi ve maillerinin main'e giden yolu | [bölüm 3](part-3.md#readyhpp-ve-readycpp-bir-oyunun-homeunun-bildikleri) |
+| `post.hpp`, `post.cpp` | Main'in tarafı: adlar, sınırlar, cevaplar, geri dönenler | [bölüm 3](part-3.md#posthpp-ve-postcpp-mainin-tarafı) |
+| `post_routes.cpp` | Geliştiriciler, admin ve diğer sunucular için route'ları | [bölüm 3](part-3.md#post_routescpp-bunun-routeları) |
+| `testers.hpp`, `testers.cpp` | Kimin deneme aldığı ve bir davetin sayfası | [bölüm 3](part-3.md#testershpp-ve-testerscpp-deneme-maili-alan-insanlar) |
+| `small_page.hpp`, `small_page.cpp` | Maillerdeki linklerin arkasındaki küçük sayfalar | [bölüm 3](part-3.md#small_pagehpp-ve-small_pagecpp-maillerdeki-linklerin-arkasındaki-sayfalar) |
+| `ses.hpp`, `ses.cpp` | Amazon SES'e ve kuyruğuna yapılan çağrılar | [bölüm 3](part-3.md#seshpp-ve-sescpp-amazona-yapılan-çağrılar) |
 
-Başlıklar `backend/include/ansekai/game_mail/`, kaynaklar `backend/src/game_mail/` klasöründedir. Migration'lar: `188_game_mail.sql` ile `194_mail_accounts_apart.sql` arası ve `197_mail_languages.sql`. Testler: `backend/tests/game_mail_test.cpp`, `backend/tests/mail_pictures_test.cpp`, `backend/tests/fuzz/picture_fuzz.cpp` fuzzer'ı ve `mailserver.py` ile `backend/tests/e2e/game_mail.py`. Biletler ve kodların kendisi players modülündedir, bkz. [codes.cpp](../backend-players/part-1.md#backendsrcplayerscodescpp-biletler-ve-kodlar).
+Başlıklar `backend/include/ansekai/game_mail/`, kaynaklar `backend/src/game_mail/` klasöründedir. Migration'lar: `188_game_mail.sql` ile `194_mail_accounts_apart.sql` arası, `197_mail_languages.sql` ve `206_ready_mail.sql`. Testler: `backend/tests/game_mail_test.cpp`, `backend/tests/mail_pictures_test.cpp`, `backend/tests/fuzz/picture_fuzz.cpp` fuzzer'ı, `mailserver.py` ile `backend/tests/e2e/game_mail.py` ve `amazon.py` ile `backend/tests/e2e/ready_mail.py`. Biletler ve kodların kendisi players modülündedir, bkz. [codes.cpp](../backend-players/part-1.md#backendsrcplayerscodescpp-biletler-ve-kodlar).
 
 Mimari: [backend/src/game_mail/ARCHITECTURE.tr.md](../../../backend/src/game_mail/ARCHITECTURE.tr.md). İngilizce: [../../en/backend-game-mail/README.md](../../en/backend-game-mail/README.md).
 
 ## Ana kavramlar
 
-- **Denenmiş.** Bir hesap, bir deneme ulaşmadan oyunculara hiçbir şey göndermez. Yeni bir sunucu, giriş ya da adres yeni bir deneme ister.
+- **Bağlı hesap ve Ansekai adresi.** İlki geliştiricinin bağladığı mail hesabı (`own`), ikincisi bizim alan adımızın altındaki bir ad (`ready`). Yalnız "hesap" yazıyorsa bağlı hesap demektir.
+- **Denenmiş.** Bağlı bir hesap, bir deneme ulaşmadan oyunculara hiçbir şey göndermez. Yeni bir sunucu, giriş ya da adres yeni bir deneme ister.
 - **Ana hesap.** Kodlar ve kodun adres söylemeyen her maili onunla gider.
-- **Gün.** Sağlayıcının günde kaç mail aldığını sahip söyler. Kodun mailleri yüzde 80'de, kimsenin kanıtlamadığı adreslere kodlar yüzde 90'da durur, gerisi kanıtlanmış adresi olan oyunculara kalır.
+- **Gün.** Bağlı bir hesap için sağlayıcının günde kaç mail aldığını sahip söyler. Kodun mailleri yüzde 80'de, kimsenin kanıtlamadığı adreslere kodlar yüzde 90'da durur, gerisi kanıtlanmış adresi olan oyunculara kalır.
 - **Şeritler.** Hızlı, yavaş ve deneme thread'leri. Yeni bir hesap yavaş şeritte başlar.
 - **Dinlenme.** Gönderemeyen bir hesap 5 dakika, sonra her seferinde daha uzun bekler. Mailleri deneme hakkı kaybetmez.
 - **Emin değil (`unsure`).** Mail sunucusu metnin tamamını aldı ve hiç cevap vermedi. Yalnız bir kod yeniden gider.
@@ -72,13 +85,19 @@ Mimari: [backend/src/game_mail/ARCHITECTURE.tr.md](../../../backend/src/game_mai
 - **Roller.** Kodlu bir mailin tasarımı, sunucunun her sözünün nerede durduğunu ve nasıl göründüğünü söyler, ne dediğini asla.
 - **Katı biçimler.** Her metin kaydedilirken ve gönderilirken kontrol edilir.
 - **Üç rakam.** Bir mail sunucusunun cevabından yalnız sayısı saklanır ve gösterilir.
+- **Dört cevap.** Main, bir Ansekai adresinin mailine `sent`, `refused`, `later` ya da `unsure` der. `later` maile hiçbir şey kaybettirmez, `unsure`'dan sonra bir kod bir kez daha gider.
+- **Basamaklar.** Bir Ansekai adresinin günü, bir geliştiricinin bütün oyunları için sayılır. Kodun mailleri yüzde 75'te, kimsenin kanıtlamadığı adreslere kodlar yüzde 90'da durur, gerisi kanıtlanmış adresi olan oyuncular içindir.
+- **Kanıtlanmış.** Bir kodu yazan oyuncu adresini kanıtlamıştır. Bağlı bir hesaptan giden kod geliştiricinin mail sunucusundan geçer, bu yüzden bir Ansekai adresi için yalnız bir Ansekai adresinden gelen kod ya da Google sayılır.
+- **Tester'lar.** Bir Ansekai adresinin denemeleri yalnız geliştiriciye ve bunu kabul etmiş insanlara gider.
+- **Frenler.** Çok fazla mail geri döner ya da spam sayılırsa bir geliştiricinin mailleri ya da herkesin maillerinin bir kısmı bekler.
 
 ## Yeni başlayan için okuma sırası
 
-1. Bu sayfa, sonra [bölüm 1](part-1.md#baştan-sona-nasıl-çalışır) ve [bölüm 2](part-2.md#baştan-sona-nasıl-çalışır) içindeki "Baştan sona nasıl çalışır".
+1. Bu sayfa, sonra [bölüm 1](part-1.md#baştan-sona-nasıl-çalışır), [bölüm 2](part-2.md#baştan-sona-nasıl-çalışır) ve [bölüm 3](part-3.md#baştan-sona-nasıl-çalışır) içindeki "Baştan sona nasıl çalışır".
 2. `order.cpp`: bir mailin bütün kurallarını görmenin en kısa yolu.
 3. `sender.cpp`: `run`, `look_for_mails`, `take`, `send_all`, `settle`.
 4. `smtp.cpp`: `send_once`, `hear`, `give`.
 5. `forms.cpp`, `template.cpp`, `drawing.cpp`, `page.cpp` ve `letter.cpp`: bir mail nasıl yazılır.
 6. `choices.cpp` ve `routes.cpp`.
-7. Hatalar, güvenlik ve sınırlar için [ARCHITECTURE.tr.md](../../../backend/src/game_mail/ARCHITECTURE.tr.md), sonra `backend/tests/e2e/game_mail.py`.
+7. Ansekai adresleri için: `ready.cpp`, sonra `post.cpp` içinde `send`, `take` ve `judged`, sonra oradaki `run`.
+8. Hatalar, güvenlik ve sınırlar için [ARCHITECTURE.tr.md](../../../backend/src/game_mail/ARCHITECTURE.tr.md), sonra `backend/tests/e2e/game_mail.py` ve `ready_mail.py`.

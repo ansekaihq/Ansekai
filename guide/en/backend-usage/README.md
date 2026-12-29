@@ -2,7 +2,7 @@
 
 ## What this module is
 
-Ansekai is a game backend. Developers put their games on it and players play them. (Tsunagi is the io_uring network engine under it. Kura is the object store. Kumi is the visual/Luau scripting.) Every game uses resources: database reads and writes, plugin runs (a plugin is a Luau script that runs on the server), loops (a loop is a script that runs again and again on a timer), rooms (live play sessions), files and cache.
+Ansekai is a game backend. Developers put their games on it and players play them. (Tsunagi is the io_uring network engine under it. Kura is the object store. Kumi is the visual/Luau scripting.) Every game uses resources: database reads and writes, plugin runs (a plugin is a Luau script that runs on the server), loops (a loop is a script that runs again and again on a timer), rooms (live play sessions), files, cache, and mails from an address of ours.
 
 The `usage` module counts that use, turns it into dollars, and enforces limits. It has four jobs:
 
@@ -17,7 +17,7 @@ It also has two HTTP routes for the panel: `GET /api/game/usage` gives the usage
 
 Vocabulary: "main" is the central server (billing, mail). A "node" is an extra server. "Home" is the server a game lives on.
 
-- **Called by:** `players`, `plugins`, `loops`, `rooms`, `storage`, `realtime`, `cache`, `content`, `data` (to count use, ask `over_limit`, or ask `fits_plan`); `billing` (`month_spend`, `standing_of`, `rules_of`, `region_multiplier`); `games` and `site/observe.cpp`; `main.cpp` (starts the sharing thread, flushes the meter, adds the route).
+- **Called by:** `players`, `plugins`, `loops`, `rooms`, `storage`, `realtime`, `cache`, `content`, `data`, `game_mail` (to count use, ask `over_limit`, or ask `fits_plan`); `billing` (`month_spend`, `standing_of`, `rules_of`, `region_multiplier`); `games` and `site/observe.cpp`; `main.cpp` (starts the sharing thread, flushes the meter, adds the route).
 - **Calls:** `db` (PostgreSQL), `scylla` (the replicated database), `network` (member keys, gossip), `cache` (disk bytes), `loops` (`stop_game`, live loop state), `mail` (overage mail), `metrics`, `auth`, `games`.
 
 ## File map

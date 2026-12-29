@@ -60,7 +60,7 @@ Kim kullanır: Next bunu derleme zamanında (`next build`) ve başlangıçta oku
 
 ### `package.json` — ad, sürüm, script'ler ve bağımlılıklar
 
-Düz bir bildirim; `frontend` adlı özel (private) paket, sürüm `1.24.1` (main deposunun sürümü; sürüm çıkarırken bununla aynı tutulmalı).
+Düz bir bildirim; `frontend` adlı özel (private) paket, sürüm `1.25.0` (main deposunun sürümü; sürüm çıkarırken bununla aynı tutulmalı).
 
 #### Script'ler
 - `dev`: `node server.mjs --dev`. Geliştirmede `next dev` yerine kendi sunucumuzu çalıştırır; böylece başlık damgalama uygulanır.
@@ -125,7 +125,7 @@ Next 16 bu dosyaya `proxy` der (eskiden "middleware"). Sayfalar çizilmeden önc
 Kendi gerçek sayfası olan ilk yol parçaları: boş (ana sayfa), `dashboard`, `login`, `connect`, `jam`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Bunların dışındaki her tek ilk parça gizli yönetici yolu sayılır.
 
 #### `adminPages` (sabit, Set)
-Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `jams`, `incidents`, `operations`, `observe`, `stats`.
+Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `mail`, `jams`, `incidents`, `operations`, `observe`, `stats`.
 
 #### `proxy(request)` (dışa aktarılan, async)
 Parametre: bir `NextRequest`. Bir `NextResponse` döndürür. Karar sırası:

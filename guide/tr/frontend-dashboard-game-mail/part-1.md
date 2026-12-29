@@ -6,11 +6,11 @@ Ansekai, web paneli olan bir oyun backend'idir. Bu bölüm bir oyunun Mail sayfa
 
 Ekranda en fazla üç grup vardır:
 
-1. **Bir not**, yalnızca hiçbir e-posta gidemiyorsa: bağlı adres yoktur, bir adres durmuştur ya da ana adres denenmemiştir. Not, oyunun ayarlarına götürür.
+1. **Bir not**, yalnızca hiçbir e-posta gidemiyorsa: oyunun adresi yoktur, biri durmuştur, kodları gönderen bir adres yoktur ya da ana adres denenmemiştir. Not, oyunun ayarlarına götürür.
 2. **Your templates**: oyunun kodunun gönderebileceği e-postalar, küçük resimler halinde, her birinin bir adı vardır. Arkalarındaki düzenleyici [bölüm 2'dedir](part-2.md).
 3. **Mails with codes**: unutulan parola, e-postayı kanıtlama ve yeni e-posta için giden e-postalar. Oyuncu kod istediğinde kendiliğinden giderler. Metinleri sunucunundur, görünümleri aynı düzenleyicide tasarlanır.
 
-E-postalar oyunun sahibinin hesabından çıkar. Ansekai bunların hiçbirini kendi e-posta sunucusundan göndermez. Hesaplar ayarların Mail sekmesindedir, [ayarların 2. bölümüne](../frontend-dashboard-game-settings/part-2.md) bakın.
+E-postalar oyunun sahibinin bir hesabından ya da oyunun Ansekai'den aldığı bir adresten çıkar. İkisi de ayarların Mail sekmesindedir, [ayarların 2. bölümüne](../frontend-dashboard-game-settings/part-2.md) bakın.
 
 ## Baştan sona nasıl çalışır
 
@@ -19,7 +19,7 @@ E-postalar oyunun sahibinin hesabından çıkar. Ansekai bunların hiçbirini ke
    getGame(G)  -> bulunamadı mı? redirect /dashboard
    '-- MailTemplates  (istemci)
          GET  /api/game/mail/templates?id=G  -> { reach, templates, codes, feet, fonts }
-         GET  /api/game/mail?id=G            -> { accounts, most, testTo }, not için
+         GET  /api/game/mail?id=G            -> { accounts, most, testTo, ready }, not için
          MailNote       -> /dashboard/games/G/settings?tab=mail bağlantısı
          bir kart       -> SmallMail, bağlantısı /mail/<şablonun id'si> ya da /mail/<kodun türü>
          resimleri      -> GET /api/game/mail/image?id=G&image=I
@@ -29,7 +29,7 @@ E-postalar oyunun sahibinin hesabından çıkar. Ansekai bunların hiçbirini ke
 
 Boş bir sayfadan yerine ulaşan bir e-postaya:
 
-1. Not, bağlı adres olmadığını söyler ve ayarlara götürür. Oyunun sahibi orada bir adres bağlar ve bir deneme gönderir.
+1. Not, bağlı adres olmadığını söyler ve ayarlara götürür. Oyunun sahibi orada Ansekai'den bir adres alır ya da bir e-posta hesabı bağlayıp bir deneme gönderir.
 2. "New template", üç başlangıç arasından seçim yaptırarak düzenleyiciyi açar. Şablon, daha hiçbir adres bağlanmadan da yapılabilir.
 3. Kod onu adıyla gönderir: `ansekai.mail.send(player, { template = "gift-code", language = "tr", params = { player = "Mia", code = "ABCD-1234" } })`. Kumi'de bu, Send mail düğümüdür.
 4. Kod taşıyan e-postalar için hiç kod yazmak gerekmez, onları oyuncular ister.
@@ -63,8 +63,8 @@ Durum: `page` (yüklenene kadar null), `missing` (yüklenmedi), `removing` (soru
 Çizdiği:
 
 - Yüklenirken boş bir kutu, sonra en üstte `MailNote`.
-- "Your templates": e-postasını henüz kanıtlamamış oyuncu varsa, kaç oyuncunun bu e-postaları alabildiğini söyleyen bir satır (`reach.players` içinden `reach.verified`). Sonra her şablon için bir kart: ilk dilinde küçük bir resim, adı, örnek değerleriyle konusu, dillerinin en fazla üçü ve kalanların sayısı, ve kaç oyuncunun onu kapattığı. Köşedeki düğme önce sorar, sonra siler. Son kart "New template"tir.
-- "Mails with codes": üç türün her biri için, İngilizce metinleri ve iki diliyle bir kart.
+- "Your templates": bu e-postaların yalnızca e-postasını kanıtlamış oyunculara gittiğini, henüz kanıtlamamış olan varsa bunların kaç kişi olduğunu da söyleyen bir satır (`reach.players` içinden `reach.verified`). Oyun Ansekai'den alınan bir adresten gönderiyorsa yalnızca Ansekai'den gelen bir kodla kanıtlanan e-posta sayılır. Sonra her şablon için bir kart: ilk dilinde küçük bir resim, adı, örnek değerleriyle konusu, dillerinin en fazla üçü ve kalanların sayısı, ve kaç oyuncunun onu kapattığı. Köşedeki düğme önce sorar, sonra siler. Son kart "New template"tir.
+- "Mails with codes": bunların henüz kimsenin kanıtlamadığı bir e-postaya da gittiğini söyleyen bir satır ve üç türün her biri için, İngilizce metinleri ve iki diliyle bir kart.
 
 Bu sunucunun okuyamadığı bir şablonda resmin yerinde bir metin durur. Bu, onu daha yeni bir sunucu kaydettiyse olur.
 
@@ -73,11 +73,12 @@ Bu sunucunun okuyamadığı bir şablonda resmin yerinde bir metin durur. Bu, on
 
 | Doğru olan | Söylediği | Bağlantısı |
 |---|---|---|
-| bağlı hesap yok | "No address is connected yet" | "Connect an address" |
-| denenmiş bir hesap bir hatadan sonra dinleniyor | `<adres> stopped`, nerede durduğu (`stageText`) ve kaç e-postanın beklediği | "Open the settings" |
+| oyunun adresi yok | "No address is connected yet" | "Get an address" |
+| sahibin denenmiş bir hesabı bir hatadan sonra dinleniyor | `<adres> stopped`, nerede durduğu (`stageText`) ve kaç e-postanın beklediği | "Open the settings" |
+| hiçbir adres ana adres değil | "No address sends the codes yet". Solo'da yalnızca Ansekai'den alınan bir adres varken olur, orada yalnızca deneme gönderir | "Open the settings" |
 | ana hesap denenmemiş | `<adres> isn't tested yet` | "Send a test" |
 
-Üç bağlantı da ayarların Mail sekmesine gider.
+Bütün bağlantılar ayarların Mail sekmesine gider. Ansekai'den alınan ve dinlenen bir adres burada sayılmaz: bunu sık sık kısa süreliğine yapar, ters giden bir şey varsa ayarlardaki kartı söyler.
 
 ### `mail-view.tsx`: panelde çizilen e-posta
 
@@ -196,6 +197,12 @@ E-posta sunucusunun kendi metni panele hiç gelmez. Sunucu, adımın adını ve 
 #### `saveErrors`
 Bir adresin reddedilen kaydının metinleri: `invalid_address`, `invalid_sender_name`, `invalid_host`, `invalid_port`, `invalid_login`, `invalid_per_day`, `password_needed`, `address_taken`, `address_of_site`, `too_many_accounts`, `account_not_found`, `no_key_file`, `too_many_requests`, `region_updating`.
 
+#### `readyErrors`
+Ansekai'den alınan bir adres için aynısı: ad (`invalid_name`, `name_reserved`, `name_taken`, `sender_name_closed`), cevaplar (`invalid_reply_to`, `reply_to_unknown`), testçiler (`own_address`, `invalid_address`, `too_many_testers`, `too_many_invites`, `invited_today`, `tester_refuses`, `mail_off`), daha fazla e-posta (`invalid_wanted`, `invalid_purpose`) ve `only_tests`, `ready_off`, `main_away`, `too_many_requests`.
+
+#### `testErrors`
+Bir denemenin neden hiç başlamadığı: `too_many_requests`, `test_waits`, `over_limit` (ayın kullanımı limite ulaştı ve Ansekai'den alınan bir adresten deneme de her e-posta gibi para tutar) ve `invalid_address`. Ayarlar ve düzenleyici kullanır.
+
 #### `stages` (özel) ve `stageText(stage, code)`
 `stages`, bir e-postanın durabileceği her adım için bir cümle tutar:
 
@@ -213,6 +220,18 @@ Bir adresin reddedilen kaydının metinleri: `invalid_address`, `invalid_sender_
 | `password` | kayıtlı parola artık açılamıyor, yeniden yazılmalı |
 | `written` | e-posta oluşturulamadı |
 | `late` | çok uzun sürdü |
+
+Ansekai'den alınan bir adres için main başka sözler de gönderir:
+
+| Aşama | Neden gitmedi |
+|---|---|
+| `no_tester`, `tester_full`, `tests_full` | deneme evet dememiş birine gidiyordu ya da bir günün denemeleri bitti |
+| `day_full`, `total_full` | bir günün e-postaları bitti, bu hesabınki ya da hepsininki birlikte |
+| `stopped`, `plan`, `no_address`, `off`, `game_stopped` | adres durduruldu, plan yalnızca deneme gönderir, oyunun artık böyle bir adresi yok, admin onları kapattı, oyunun kendisi durduruldu |
+| `bounced`, `returned`, `complained`, `not_verified`, `too_many` | posta kutusu yok, ona giden son e-posta geri döndü, sahibi bir e-postaya spam dedi, onu kimse kanıtlamadı, çok fazla kod aldı |
+| `mail_too_large` | e-posta çok büyük |
+| `no_answer` | gönderildi ama kimse onaylamadı |
+| `main_away`, `amazon_away`, `our_trouble`, `unchecked`, `held`, `pace` | sunucu tarafında bir şeyi bekliyor ve kendiliğinden devam eder |
 
 `stageText` cümleyi döndürür, üç rakam varsa arkasına "It said 535." ekler. Cümlesi olmayan bir aşama "The mail didn't go out." verir.
 
@@ -256,7 +275,7 @@ Dosyayı `createImageBitmap` ile okur, bir canvas'a çizer ve PNG yapar. Sonuç 
 - URL'den gelen bir resmi, adresine örnek değerleri koyarak, panel kendisi yükler; listede de düzenleyicide de.
 - Liste iki cevabı da ister. Şablonları verip hesapları vermeyen bir sunucuda `missing` metni görünür.
 - `MailNote` her seferinde tek bir şey söyler. İki sorunu olan bir oyun ikincisini, birincisi çözülünce görür.
-- Dinlenen bir hesap, diğerleri çalışsa bile "stopped" der. E-postaları bekler, kaybolmaz.
+- Sahibin dinlenen bir hesabı, diğerleri çalışsa bile "stopped" der. E-postaları bekler, kaybolmaz.
 - `card` en fazla altı satır ve tek dil taşır. Onu asla şablon olarak kaydetmeyin, tamamını `GET template` ile isteyin.
 - Adresin hangi ekranı açacağına `isCodeKind` karar verir, bu yüzden bir şablonun id'si bu üç sözden biri olamaz. Adı olabilir.
 - Silmeden sonra şablonu gönderen kod `unknown_template` alır, onunla bekleyen e-postalar da gitmez.
@@ -264,7 +283,7 @@ Dosyayı `createImageBitmap` ile okur, bir canvas'a çizer ve PNG yapar. Sonuç 
 
 ## Nasıl değiştirilir
 
-1. **Sunucunun yeni bir koduna metin eklemek.** Bir adresin reddedilen kaydı `words.ts` içindeki `saveErrors`'a, bir e-postanın durabileceği adım aynı dosyadaki `stages`'e, şablon route'unun kodu `templates.ts` içindeki `templateErrors`'a girer. Metni olmayan kod genel bir metin alır.
+1. **Sunucunun yeni bir koduna metin eklemek.** Bir adresin reddedilen kaydı `words.ts` içindeki `saveErrors`'a (Ansekai'den alınan bir adresinki `readyErrors`'a), bir e-postanın durabileceği adım aynı dosyadaki `stages`'e, şablon route'unun kodu `templates.ts` içindeki `templateErrors`'a girer. Metni olmayan kod genel bir metin alır.
 2. **Başlangıç şablonu eklemek.** `starters` içine, sunucunun kabul ettiği bir adla (küçük harf, rakam ve tire) bir girdi. Metinlerindeki her parametre `parameters` içinde de olmalıdır.
 3. **Başka bir dil sunmak.** `languageCodes` içine bir kod. Adı tarayıcıdan gelir. Sunucunun son satırları için dili `backend/src/game_mail/page.cpp` içindeki `kFoot`'a ekleyin, eklemezseniz İngilizce olurlar. Sağdan sola yazılıyorsa `isRightToLeft`'e ve `page.cpp` içindeki aynı listeye de ekleyin.
 4. **Bir parçanın çizimini değiştirmek.** Buradaki `boxOf` ve `placeOf`, `page.cpp` içinde de `cell`, `picture` ve `cell_html`. QR kodu için burada `qr-picture.tsx`, orada `qr_picture.cpp`.

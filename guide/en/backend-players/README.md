@@ -50,6 +50,7 @@ Architecture of the module: [backend/src/players/ARCHITECTURE.md](../../../backe
 - **Google claim**: Google sign-in takes over a password-registered player with the same email and clears its password. An address the player proved is only taken by the authority for it.
 - **Ticket and code**: the client gets a ticket at once, the code comes to the mailbox, and only both together do something. The code is in no table.
 - **Verified**: the player proved the email, with a code or through Google. Server code may only write to such players.
+- **Sure**: a mail from an address of ours or Google proved it (`players.email_sure_at`, `sure_of`). A code over the mail account of a developer proves the address to the developer alone. Mails of code from an address of ours only go to players whose address is sure.
 - **`access_epoch`**: a number of the account that goes up when its old ways in close (`close_access`). What began before opens nothing.
 - **Stop list**: memory map of games whose clients are cut.
 - **link_call**: the router for messages from TCP, UDP, WebSocket, WebTransport.

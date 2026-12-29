@@ -21,7 +21,7 @@ The server side is `backend/src/usage/costs.cpp`, see [backend-usage](../backend
 
 ## Key concepts
 
-- **Service**: Rooms, Plugins, Realtime Database (the Cache and Content count here too), File downloads, Loops. Each keeps its color everywhere.
+- **Service**: Rooms, Plugins, Realtime Database (the Cache and Content count here too), File downloads, Loops, Mails (only those from an address of Ansekai, mails over an own account cost nothing here). Each keeps its color everywhere.
 - **Loops and rooms**: use from before the two were counted apart. It shows only when there is some.
 - **Undated**: use from before days were counted. It is in the sum and has no column, a line below the chart says how much.
 - **Silent region**: a server that didn't answer. The page names it and offers to try again.

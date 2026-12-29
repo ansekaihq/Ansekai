@@ -71,6 +71,7 @@ What it calls: `auth` (users, passwords, `request_user`), `billing` (`give_plan`
 | `src/site/notify.cpp` | developer notifications and the Telegram bot | [part 1](part-1.md#srcsitenotifycpp--notifications-and-the-telegram-bot) |
 | `src/site/alerts.cpp` | server problems to admins, `/api/health` | [part 1](part-1.md#srcsitealertscpp--problems-of-the-servers-to-the-admins) |
 | `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | secrets of `site_settings`, `network_members.secret` and admin authenticator secrets locked with AES-256-GCM (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`), and keys made from it for one purpose (`derived`) | [part 1](part-1.md#includeansekaisitesecretshpp-and-srcsitesecretscpp--secrets-locked-in-the-database) |
+| `include/ansekai/site/aws.hpp`, `src/site/aws.cpp` | `Key`, `Call`, `signed_headers`: calls to AWS signed with Signature Version 4, for Cost Explorer and Amazon SES | [part 2](part-2.md#includeansekaisiteawshpp-and-srcsiteawscpp-calls-to-aws-that-are-signed) |
 | `src/site/operations.cpp` | store versions, AWS costs, servers list | [part 2](part-2.md#srcsiteoperationscpp--the-operations-page-store-versions-aws-costs-servers) |
 | `src/site/plan_requests.cpp` | accounts ask the admin for a plan | [part 2](part-2.md#srcsiteplan_requestscpp--accounts-ask-the-admin-for-a-plan) |
 | `src/site/pre_registrations.cpp` | the sign-up waiting list | [part 2](part-2.md#srcsitepre_registrationscpp--the-waiting-list) |

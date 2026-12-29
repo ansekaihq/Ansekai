@@ -77,15 +77,18 @@ All paths are relative to this folder. Every migration has one short entry in a 
 | `203` | The pages about plans and the admin side: game jams | [Part-2, Files](part-2.md#files) |
 | `204` | The admin side: a jam typed by hand when itch.io can't be read | [Part-2, Files](part-2.md#files) |
 | `205` | The pages about plans and the admin side: the code is the only way into a jam | [Part-2, Files](part-2.md#files) |
+| `206` | Addresses of ours for the mails of games: names, what went out, testers, limits, mails in the use of a game, and who proved the email of a player | [Part-2, Files](part-2.md#files) |
 | `207` | Gifts for the people of a game jam, the source of a gift, balance nobody paid for | [Part-2, Files](part-2.md#files) |
+| `208` | The page about AI assistants: the docs over MCP without an account | [Part-2, Files](part-2.md#files) |
 | `209` | The pages about plans and the admin side: gifts, and who signs up with the link is in | [Part-2, Files](part-2.md#files) |
+| `210` | The pages about Mail, plans, the admin side and the settings: addresses from Ansekai | [Part-2, Files](part-2.md#files) |
 | `146`, `150` to `152`, `156`, `157` | Room end flag, worlds, room worlds, kick suspicion, cheat logs, interest radius | [part-2, Files](part-2.md#files) |
 | Constants and limits | Allowed values (tick rates, token days, kick suspicion...) | [part-1](part-1.md#settings-constants-and-limits), [part-2](part-2.md#settings-constants-and-limits) |
 | Traps | What breaks when you edit a written migration | [part-1](part-1.md#things-that-bite), [part-2](part-2.md#things-that-bite) |
 | Recipes | New table, docs change, Scylla table, widen a CHECK | [part-1](part-1.md#how-to-change-it), [part-2](part-2.md#how-to-change-it) |
 | Whole-module design | Flows, locks, failure, tests | [ARCHITECTURE.md](../../../backend/migrations/ARCHITECTURE.md) |
 
-Note: part-1 is titled "001 to 127" and part-2 "128 to 205". The folder `backend/migrations` holds files 001 to 205. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
+Note: part-1 is titled "001 to 127" and part-2 "128 to 210". The folder `backend/migrations` holds files 001 to 210. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
 
 ## Key concepts
 

@@ -41,7 +41,7 @@ Rehberin geri kalanında bu resmi aklında tut.
  |   players, auth, data, realtime, storage, cache, content   <- özellikler |
  |   plugins, loops, rooms, worlds, kumi   <- geliştirici kodunu (Luau) işletir |
  |   billing, usage, limits, site, mail, mcp, oauth   <- hizmeti işletir    |
- |   game_mail   <- oyunların mailleri, geliştiricilerin hesaplarıyla       |
+ |   game_mail   <- oyunların mailleri, kendi hesaplarından ya da bizden    |
  |   network   <- diğer Ansekai sunucularıyla konuşur                       |
  +--------+-----------------+----------------------+------------------------+
           | üstüne kurulu   | üstüne kurulu        | şuraya saklar

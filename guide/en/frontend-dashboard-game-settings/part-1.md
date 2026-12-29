@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is a game backend: developers make a "game" in a web panel (the dashboard), and Ansekai runs the servers, saves, rooms and scripts for it. This part is the **Settings page of one game** in that panel, at the URL `/dashboard/games/<gameId>/settings`. It is a Next.js (React) page with four tabs. Three files of the folder are here, the Mail tab is in [part 2](part-2.md):
+Ansekai is a game backend: developers make a "game" in a web panel (the dashboard), and Ansekai runs the servers, saves, rooms and scripts for it. This part is the **Settings page of one game** in that panel, at the URL `/dashboard/games/<gameId>/settings`. It is a Next.js (React) page with six tabs. Three files of the folder are here, the Mail tab is in [part 2](part-2.md):
 
 - `page.tsx` is the page itself. It runs on the server, loads the game, and shows the cards of the open tab.
 - `room-regions.tsx` is the card where you pick in which **regions** the game's **rooms** may open. (A region is a group of servers in one place, for example Frankfurt. A room is one live match or session of the game that players join. The game's saves stay in its "home" region for good.)

@@ -21,7 +21,7 @@ GET /dashboard/costs                         GET /dashboard/games/<id>/settings?
 ### `Ansekai/frontend/src/lib/costs.ts`
 
 - `Costs`, `CostsGame`, `Services`: `GET /api/costs` cevabı. Bir oyunun `days` alanı önce günü, sonra `dated` sırasıyla dolarları tutar.
-- `services`: her hizmetin id'si, adı ve rengi. `dated` ilk beşidir, günü olanlar. Sıraları sunucunun sırasıdır.
+- `services`: her hizmetin id'si, adı ve rengi. `dated` ilk altısıdır, günü olanlar. `mails`, Ansekai'den alınan bir adresten giden maillerdir, eski sürümdeki bir sunucu onları göndermez. Sıraları sunucunun sırasıdır.
 - `costOf`, `sumOf`: bir oyunun bir hizmetinin doları ve toplam.
 - `usd`: `$1,234.50`, sıfır olmayıp bir sentten az olan için `< $0.01`.
 - `monthName`, `monthOnly`: "December 2026" ve "December", UTC'ye göre.

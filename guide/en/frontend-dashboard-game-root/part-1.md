@@ -353,7 +353,7 @@ Trap: the timer is cleared on unmount, but `swap` called twice quickly clears th
 ### `usage-panel.tsx` — the home of a game: now, bill, cloud saves
 
 #### `type Usage`
-The answer of `/api/game/usage`: `storage` (bytes per kind: playerData, realtime, content, files, cache, accountUsed, accountLimit, plan), `live` (loops, loopMemory, cacheMemory, cacheMemoryLimit, ticksPerSecond, cpuPercent where 100 is one core, budgetPercent), `bill` (planDollars, gameDollars, spentDollars, estimatedDollars, an `estimate` of traffic/plugins/loops/downloads, monthEnd), `prices`, `realtime`, `plugins`, `loops`.
+The answer of `/api/game/usage`: `storage` (bytes per kind: playerData, realtime, content, files, cache, accountUsed, accountLimit, plan), `live` (loops, loopMemory, cacheMemory, cacheMemoryLimit, ticksPerSecond, cpuPercent where 100 is one core, budgetPercent), `bill` (planDollars, gameDollars, spentDollars, estimatedDollars, an `estimate` of traffic/plugins/loops/downloads/mails, monthEnd), `prices`, `realtime`, `plugins`, `loops`.
 
 #### `const refreshMs = 2000`, `const warnAt = 80`
 Refresh interval, and the percentage where "Almost full" shows.
@@ -364,7 +364,7 @@ Formatters: `$0.00` for 0, "< $0.01" for tiny values; "< 0.1%" for tiny, one dec
 #### `function UsagePanel({ gameId })`
 Fetches `/api/game/usage?id=` at once and every 2 seconds with an `AbortController`; abort errors are ignored; failures set `failed`. Until the first answer it renders nothing (or an error text). Then:
 - "Now" stats: CPU now with a bar (the bar is the loop budget percent, capped at 100), Memory now (loops plus cache), Tick rate now.
-- Bill card (hidden on an `unlimited` plan): current plan, spent so far, estimate by month end, parts (Realtime traffic, Plugins, Loops, File downloads) and an explanation of the prices. It states "Billing isn't connected yet".
+- Bill card (hidden on an `unlimited` plan): current plan, spent so far, estimate by month end, parts (Realtime traffic, Plugins, Loops, File downloads, Mails) and an explanation of the prices. It states "Billing isn't connected yet".
 - Cloud saves card: a stacked meter of Player Data, Realtime Database, Content, Files, Cache on disk and Other games (the rest of the account), with "Left". Warning at 80 percent and "Full, new saves are refused" at 100. On an unlimited plan the scale is the used amount and it says "No limit".
 Edge cases: `accountLimit` zero would make `full` infinity; the plan name is capitalised from `storage.plan`. Used by `page.tsx`.
 

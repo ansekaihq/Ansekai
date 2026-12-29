@@ -63,7 +63,7 @@ Quick amounts for one game, in cents: 0, 500, 1000, 2500. They are filtered so n
 A map from error code to a user message. `limit_below_games` ("lower their limits first") and `invalid_limit` ("Type an amount in dollars, up to $100,000") are for `save`, `rate_limited` ("wait an hour") and `not_subscribed` ("pick a plan first") for `retry`. The code `limit_above_account` is not in this map because its message needs a number, so `save` builds it by hand.
 
 #### `SpendLimit({ initial, gameId })`
-Parameters: `initial` is an `Overage` object (type in `lib/billing.ts`: `credit`, `used`, `overage`, `reached`, `limit`, `gamesLimit`, `chargeable`, `unpaid`, `takenBack`, `asking`, `games[]`, all money in cents). `gameId` is optional. Returns the card, or `null` if a `gameId` is given but not found in `overage.games`.
+Parameters: `initial` is an `Overage` object (type in `lib/billing.ts`: `credit`, `used`, `overage`, `reached`, `limit`, `gamesLimit`, `chargeable`, `byBalance`, `unpaid`, `takenBack`, `asking`, `games[]`, all money in cents). `gameId` is optional. Returns the card, or `null` if a `gameId` is given but not found in `overage.games`.
 
 State: `overage` (a local copy, replaced after every successful save or retry), `text` (what is in the input, in dollars, starts as `current / 100`), `pending` (a save or a retry is running), `message` (a note or error line).
 
@@ -85,7 +85,7 @@ When `overage.reached` is true and nothing is unpaid, an alert says plugins, loo
 
 The form submits through `save(typed)`. The save button is disabled while pending, when not chargeable, or when `typed === current`. The input is disabled when not chargeable. Quick amount buttons call `save(cents)` directly. For a game, an extra "All X" button appears when `left > 0` and `left` is not already one of the steps.
 
-The footer line shows `message` if set, else a help text depending on state: not chargeable (link to `/dashboard/plans`), game (shows account limit and what is open, link to `/dashboard/account`), or the account note ("charged each week once it passes $1"). A list of games with their limits, each linking to `/dashboard/games/<id>/settings`, appears for the account when there are games.
+The footer line shows `message` if set, else a help text depending on state: `byBalance` (no subscription: what goes above the plan is paid from the balance, up to where it stops, link to `/dashboard/balance`), not chargeable (link to `/dashboard/plans`), game (shows account limit and what is open, link to `/dashboard/account`), or the account note ("charged each week once it passes $1"). A list of games with their limits, each linking to `/dashboard/games/<id>/settings`, appears for the account when there are games.
 
 #### `save(cents)` (inner function)
 If `cents` is `null` (invalid input) it shows the `invalid_limit` problem and stops. Otherwise it sets the input text, sets pending, clears the message, then POSTs JSON to `/api/billing/game-limit` with `{ gameId, cents }` or to `/api/billing/limit` with `{ cents }`. On `response.ok` with `body.overage` it replaces state and shows "Saved.". On error `limit_above_account` it says how much the account leaves (`body.left`). Other errors use `problems`, or "Couldn't save that. Try again.". A network failure shows "Can't reach the server. Check your connection.". Always ends with pending false. Side effect: one network call to the backend, which stores the limit. The server is the real judge; the client checks are only for comfort.
@@ -399,10 +399,10 @@ Type `{ left, top, width, up }`, where the list goes.
 `260`. If there is less room than this under the button and more room above, the list opens upward.
 
 #### `Select(props)`
-A site-styled select replacing the browser one. The list is drawn with `createPortal` into `document.body`, so it floats over everything and a node on a zoomed canvas can show it whole. The button has role `combobox` and classes `nodrag nowheel` (so the canvas does not drag or zoom). State: `open`, `active` (highlighted index), `place`.
+A site-styled select replacing the browser one. The list is drawn with `createPortal` into `document.body`, so it floats over everything and a node on a zoomed canvas can show it whole. Inside an open `<dialog>` it goes into the dialog, because nothing behind one can be reached. The button has role `combobox` and classes `nodrag nowheel` (so the canvas does not drag or zoom). State: `open`, `active` (highlighted index), `place`.
 
 Effects:
-- layout effect on `open`: measures the trigger and sets `place` (6px gap; width at least 140).
+- layout effect on `open`: measures the trigger and sets `place` (6px gap; width at least 140; `host`, the element the list goes into).
 - effect on `open`: while open, a pointerdown or wheel outside both the trigger and the list, and any window resize, closes it (so the list never floats away).
 - effect on `active`/`open`: scrolls the active item into view (`block: "nearest"`).
 

@@ -4,7 +4,7 @@
 
 Ansekai bir oyun backend'idir: oyun geliştiricilere hesap, oyuncu girişi, veri saklama, odalar, eklentiler (plugin) ve daha fazlasını veren bir C++ sunucusudur. Tsunagi onun io_uring tabanlı ağ motorudur. "main" ilk sunucu sürecidir; "node" main'e katılan başka bir sunucudur, "home" ise bir oyunun üzerinde yaşadığı node'dur. Buradaki dosyalar Python ile yazılmış **uçtan uca (end-to-end, e2e) testlerdir**. Gerçek sunucu programını başlatır, gerçek ağ üzerinden (HTTP, HTTPS, TCP, UDP, WebSocket) onunla konuşur ve cevapları kontrol ederler. Dosyalar `Ansekai/backend/tests/e2e/` içindedir.
 
-Bu bölüm on bir dosyayı kapsar: ortak taban (`harness.py`), oyuncu bağlantısı ve limit testleri (`connections.py`), içerik (`content.py`), oyunlar ve oyuncular (`games.py`), Kumi grafikleri (`kumi.py`, `kumi.mjs`), arıza testleri (`faults.py`, `faultproxy.py`), rastgele istek gönderen bir saldırgan (`fuzz.py`) ve oyunların mailleri (`game_mail.py`, `mailserver.py`). Aşağıda kullanılan kelimeler: **link** (bağlantı), bir oyun istemcisi ile sunucu arasındaki doğrudan şifreli TCP veya UDP kanalıdır ve önce HTTPS üzerinden açılır; **modül** bir oyunun kendi ayarları (mode, delivery, encryption, key exchange, limitler) olan tek bir özelliğidir (auth, data, content...); **plugin** sunucuda çalışan Luau kodudur; **Kumi** bir grafik çizip onu Luau'ya derleyen görsel programlamadır; **oda (room)** sunucuda yaşayan canlı bir maçtır; **loop** bir zamanlayıcıyla çalışan plugin'dir; **Kura** nesne deposudur (dosyalar).
+Bu bölüm on üç dosyayı kapsar: ortak taban (`harness.py`), oyuncu bağlantısı ve limit testleri (`connections.py`), içerik (`content.py`), oyunlar ve oyuncular (`games.py`), Kumi grafikleri (`kumi.py`, `kumi.mjs`), arıza testleri (`faults.py`, `faultproxy.py`), rastgele istek gönderen bir saldırgan (`fuzz.py`) ve oyunların mailleri (`game_mail.py`, `mailserver.py`, bizim adreslerimiz için de `ready_mail.py`, `amazon.py`). Aşağıda kullanılan kelimeler: **link** (bağlantı), bir oyun istemcisi ile sunucu arasındaki doğrudan şifreli TCP veya UDP kanalıdır ve önce HTTPS üzerinden açılır; **modül** bir oyunun kendi ayarları (mode, delivery, encryption, key exchange, limitler) olan tek bir özelliğidir (auth, data, content...); **plugin** sunucuda çalışan Luau kodudur; **Kumi** bir grafik çizip onu Luau'ya derleyen görsel programlamadır; **oda (room)** sunucuda yaşayan canlı bir maçtır; **loop** bir zamanlayıcıyla çalışan plugin'dir; **Kura** nesne deposudur (dosyalar).
 
 Buradaki her test fonksiyonu hiçbir şey döndürmez. Kötü bir sonuçta `check(False, name)` çağırır; bu da `FAILED in <test>: <name>` yazdırır ve tüm çalıştırmayı 1 koduyla bitirir. Yani tek bir başarısız kontrol her şeyi durdurur.
 
@@ -14,7 +14,7 @@ Buradaki her test fonksiyonu hiçbir şey döndürmez. Kötü bir sonuçta `chec
 
 ```
 __main__.py
-  start fake Google (FakeGoogle), fake SMTP (FakeSmtp)
+  start fake Google (FakeGoogle), fake SMTP (FakeSmtp), fake Amazon (FakeAmazon)
   proxies["database"] = FaultProxy(4117 -> 5432 PostgreSQL)
   proxies["scylla"]   = FaultProxy(4118 -> ScyllaDB)
   server binary runs, talks to the DB through those proxies
@@ -24,6 +24,7 @@ __main__.py
   Step connections.test_exclusive_connections
   Step content.test_content, test_content_module, test_content_storage
   Step game_mail.test_game_mail_*   (beside content, test_game_mail_nodes with the network tests)
+  Step ready_mail.test_ready_mail_* (after them, test_ready_mail_nodes with the network tests)
   Step kumi.test_kumi
   Step faults.test_database_outage, test_slow_statement, test_refused_upload, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
        test_start_waits_for_database, test_migrations_wait, test_file_limit
@@ -432,6 +433,86 @@ Bir adres, maili sunucudayken kaldırılır: mail `unsure` olur, key'i alınmı�
 #### `test_game_mail_names()`
 Adlarını değiştiren şablonlar: bir hayır şablon ve o zamanki adı için geçerlidir, birine denen evet diğerine denen hayırı bırakır.
 
+### `Ansekai/backend/tests/e2e/amazon.py`: testlerin Amazon SES'i
+
+[Bizim adreslerimizden](../backend-game-mail/part-3.md) giden mailler Amazon SES üzerinden gider. Bu dosya `AMAZON_PORT` (4149) üzerinde onun yerine cevap verir. Gerçeği kadar titizdir: yanlış bir imzayı, domain'i ve configuration set'i olmayan bir tenant'ı ve başka bir domain'in göndericisini kabul etmez.
+
+#### `KEY`, `SECRET`, `REGION`, `DOMAIN`, `SET`, `QUEUE`, `ENVIRONMENT`
+Uydurma ayarlar, domain `games.example`'dır. `ENVIRONMENT` onları sunucunun okuduğu adlarla tutar, çağrıları bu dosyaya getiren `ANSEKAI_SES_URL` ile birlikte. Çalıştırıcı onu main'e verir.
+
+#### `amazon`, `lock`
+Bildiği her şey, testlerin okuyup değiştirdiği tek bir dict'te:
+
+| Alan | Anlamı |
+|---|---|
+| `mails` | aldığı mailler: gönderen, alıcı, tenant, etiketler ve okunmuş mesaj |
+| `tenants` | tanıdığı geliştiriciler, onlara ait olanlarla |
+| `events`, `taken` | kuyrukta bekleyenler ve birinin alıp henüz silmediği |
+| `calls`, `wrong` | her çağrı ve tutmayan imzalar |
+| `answer` | sonraki maillerin evet yerine aldığı hata |
+| `after` | maili aldığı halde verdiği hata |
+| `slow` | bir maile cevap verene kadar geçen saniyeler |
+| `most`, `rate`, `sent`, `standing` | hesabın günde ve saniyede kaç mail gönderebildiği, kaç tane gönderdiği, durumu |
+| `domain` | domain'in DKIM durumu |
+| `queue` | False: kuyruk gitmiştir |
+| `simulate` | bir kontrolün iki adresi kendiliğinden geri döner |
+| `off` | durdurduğu tenant'lar |
+
+#### `signed(handler, body)`
+Çağrının imzasını yeniden yapar ve karşılaştırır. Neyin yanlış olduğunu bir metin söyler, None doğru demektir. Beş dakikadan eski bir imza geçmez.
+
+#### `class FakeAmazon`
+HTTP handler'ı. `handle_call` önce imzaya bakar ve çağrıyı iletir: `queue` kuyruktur ve istendiği kadar bekler, `tenant` tenant oluşturur ve gösterir, `mail` bir maili alır. Hesabın ve domain'in cevabı hemen orada verilir. `refuse` Amazon'un biçiminde bir hata döner.
+
+#### `happened(mail, type, **more)`
+Bir maile bir şey oldu: kuyruğa, gerçeğindeki gibi mailin etiketleriyle, bir `Bounce` ya da `Complaint` koyar.
+
+#### `mails_to(address, kind=None)`, `text_of(mail)`, `start_amazon()`
+Bir adrese giden mailler, birinin düz metni ve sunucuyu bir daemon thread'de başlatmak.
+
+### `Ansekai/backend/tests/e2e/ready_mail.py`: bizim adreslerimizden giden mailler
+
+Bir oyun, main ve Amazon üzerinden, bizim bir domain'imizdeki `name@` adresinden gönderebilir. Burada böyle bir adresi kimin alabildiği, bir günde ne kadar gidebildiği ve Amazon, bir yabancı ya da bir geliştirici yanlış bir şey yaptığında ne olduğu denenir. Bütün testler admin ister. İlki kontrolü yapar ve anahtarı açar.
+
+#### `class Desk`, `calm()`
+`Desk` admin'in Mail sayfasıdır: `show` onu okur, `post` bir şey değiştirir, `open` kapalıysa anahtarı açar. `calm` Amazon'u yeniden iyi yapar ve her adresin dinlenmesini bitirir.
+
+#### `class Ours`
+`game_mail.py` içindeki bir `Writer`; oyununun bizim bir adresimiz vardır. `take` bir ad ister, `ready` ayarların gösterdiğidir, `test_to` düğmeye basar ve bekler. `proven`, adresi bizim bir mailimizle, `ours=False` ile de geliştiricinin sunucusu üzerinden kanıtlanmış bir oyuncu yapar. `filled` önceden o kadar mail gitmiş gibi satırlar yazar, `forget` onları siler. `last` en yeni mailin durumudur, `used` faturadaki mailleri sayar.
+
+#### `arrived(address, count, kind, seconds)`
+Amazon'da bir adrese o kadar mail olana kadar bekler ve sonuncusunu verir.
+
+#### `test_ready_mail_check(admin, path)`
+Bir kontrolden önce hiçbir şeyin gitmediğini kanıtlar. O zaman bir geliştirici adresleri hiç görmez; sayfayı admin'den başka kimse okuyamaz ve değiştiremez. Geri dönmeyen bir kontrol anahtarı kapalı bırakır, tek başına bir geri dönüş de. Anahtarlarını kaybetmiş bir domain sözle söylenir. Başka ayarların kontrolü geçmez.
+
+#### `test_ready_mail_names(admin, path)`
+@ işaretinin önündeki adın kurallarını kanıtlar. On biçim ad değildir; on beş ad ve başka bir alfabenin aynı görünen harfleriyle yazılanlar da dahil yedi gönderen adı başkası sanılabilir. İlk maile kadar değişebilir ve eskisi hemen boşa çıkar. Ondan sonra oyunda kalır, adres kaldırılıp geri alınsa da. Bizim domain'imizin altında geliştiricinin kendi hesabı duramaz. Silinen bir oyunun adı dinlenir ve onu yalnızca geliştiricisi alır. Admin'in geri aldığı bir adı kimse yeniden alamaz.
+
+#### `test_ready_mail_testers(admin, path)`
+Solo'nun yalnızca deneme gönderdiğini, onu da yalnızca evet demiş kişilere gönderdiğini kanıtlar. Bir davette geliştiricinin yazdığı bir metin yoktur; linkini açmak evet değildir, düğmesi evettir. Bir testçiye günde beş, bir geliştiriciye yüz deneme, on testçi, kim gönderirse göndersin ve artı işaretinin arkasında ne durursa dursun bir posta kutusuna günde bir davet. "Bir daha asla" her geliştirici için geçerlidir. Cevaplar kendi adresine ya da bir testçiye gider. Yanındaki kendi hesabı bu sırada kodları gönderir.
+
+#### `test_ready_mail_sending(admin, path)`
+Neyin ulaştığını kanıtlar. Kimsenin kanıtlamadığı bir adrese giden kodun dışında geliştiricinin sözü yoktur ve kod ayrı bir tenant'tan gider. Kodun gönderdiği bir mailin altında iki tercih durur ve bir key için bir kez gider. Üç mail sayfada üç, faturada 0,0006 dolardır. Main'de hiçbir adres kalmaz. Artık olmayan bir posta kutusuna kimseden bir şey gitmez. Sunucusu yalnızca bir maili reddetmiş olan, birkaç gün bu geliştiricinin kodundan mail almaz ama kodları alır. Artı işaretli, olmayan bir adres önündeki posta kutusu hakkında bir şey söylemez. Bir maile spam diyen, bu geliştiricinin kodundan mail almaz ama kodları almaya devam eder.
+
+#### `test_ready_mail_proof(admin, path)`
+Kimin sözünün geçtiğini kanıtlar. Bir kodun üzerinden gittiği sunucu onu okuyabilir, bu yüzden bir geliştiricinin mail hesabı üzerinden gelen kanıt bizim adreslerimiz için geçmez: `ansekai.mail.send` `not_verified` der ve sebebini loglar söyler, kendi hesabından giden bir mail ise gider. Oyuncu adresini bir kez daha, bizden gelen ve dışında geliştiricinin sözü olmayan bir kodla kanıtlayabilir. Ondan sonra mailler gider, üçüncü bir kez reddedilir.
+
+#### `test_ready_mail_moves(admin, path)`
+Adresin çevresindekileri izlediğini kanıtlar. Solo'da kod göndermez, Studio ile kendiliğinden ana adres olur. Admin adresleri kapatınca ya da adı geri alınca oyuncu, kimsenin kodunu göndermeyeceği bir bilet yerine 503 alır, ya da yanındaki kendi hesabı işi yapar. Yeni bir kendi hesabı kodları bizim adresimizden almaz, henüz denenmemiştir. Zaten bekleyen bir kod da geride kalmaz: adresler kapatılınca ya da ad gidince kendi hesabından gelir ve bileti artık `ours` değildir. Başka bir ad hemen çalışır. Askıya alınmış bir geliştirici kimseyi davet edemez ve bir şey isteyemez.
+
+#### `test_ready_mail_limits(admin, path)`
+Bir günün parçalarını kanıtlar: dörtte üçü kodun mailleri, sonrası yalnızca kodlar, onların sonu da adresini kanıtlamış oyuncular içindir. Bekleyen bir mail deneme hakkı kaybetmez. Üç günün gönderebileceğinden fazlası beklerse `queue_full`. Fazlası için son istek geçerlidir, admin Amazon'un bizden aldığından fazlasını ya da planınkinden azını veremez ve sayı plana aittir. Bütün oyunlar birlikte toplamın yarısını kullanınca kodun maillerine yalnızca az gönderenler devam eder, beşte dörtten sonra yalnızca kodlar gider.
+
+#### `test_ready_mail_trouble(admin, path)`
+Hiçbir mailin kaybolmadığını ve kodun gönderdiği hiçbir mailin iki kez gitmediğini kanıtlar. Yalnızca kimsenin onaylamadığı bir kod, aynı sözlerle bir kez daha gider. Amazon maili aldıktan sonra hata verir, bizim domain'imizin derdi yüzünden reddeder, mailin kendisini reddeder, bir saniye için çok fazla olduğunu söyler ya da tenant'ı kaybetmiştir. Tek bir geliştiriciyi durdurur: kendisi ve oyuncuları bunu duyar, herkes devam eder ve Amazon kaldırınca biter. Üç kez üst üste hiçbir şey demezse bir süre kimse denemez ve sunucu çalışmaya devam eder.
+
+#### `test_ready_mail_stops(admin, path)`
+Frenleri kanıtlar. Maillere spam diyen üç kişi bir geliştiricinin kodunun maillerini durdurur ve her biri bir kez sayılır. Kodlar devam eder, admin gerisini yeniden bırakır ve öncesi artık sayılmaz. Bir oyuna ölü adresler yazan bir yabancı kimseyi durduramaz: yalnızca yeni adreslere giden kodlar bekler. Geri dönen denemeler başka kimseyi tutmaz, orada ne kadar mail dönerse dönsün tek bir oyun da. Birçok oyunda aynı anda çıkan bir sorun ise tutar: admin ona bakana kadar herkesin yeni adreslere giden kodları bekler ve bunun için hiçbir geliştirici durdurulmaz.
+
+#### `test_ready_mail_nodes(admin, path)`
+Bir oyunuyla bir node başlatır. Ad main'dedir, adres oyunun home'unda; kod main üzerinden gider ve onu home sayar. Yalnızca ağın sunucuları mail teslim edebilir. Admin'in verdiği bir sayı ve bir durdurma node'a ulaşır, oradaki bir oyuncu da kod gelmeyeceğini hemen duyar.
+
 ### `Ansekai/backend/tests/e2e/games.py` — oyunlar, modüller, oyuncular, SDK erişimi
 
 `connections.py` ile aynı büyük import bloğu.
@@ -487,6 +568,7 @@ Tek bir grafik düğümü (node) sözlüğü kurar. Ek anahtar kelime argümanla
 | `E2E_OLDER_NODE`, `E2E_OLDER_NODE_DIR` | | `test_older_node` için eski bir sürümün derlemesi ve onun geldiği backend klasörü |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, sahte Google, HTTPS, TCP, UDP, gossip, sahte SMTP, peer |
 | `PADDLE_PORT` | 4108 | sahte Paddle |
+| `AMAZON_PORT` | 4149 | sahte Amazon SES |
 | `DATABASE_PROXY_PORT` / `SCYLLA_PROXY_PORT` | 4117 / 4118 | PostgreSQL ve ScyllaDB için arıza proxy'leri |
 | `SILENT_PROXY_PORT` | 4129 | sessiz oyuncu için proxy |
 | `START_PROXY_PORT` | 4138 | start-waits testi için proxy |
@@ -512,6 +594,7 @@ Tek bir grafik düğümü (node) sözlüğü kurar. Ek anahtar kelime argümanla
 - `time.sleep(2.2)` gibi uyumalar 2 sn'lik engel sürelerine uyar; bir kuralın `blockSeconds` değerini değiştirmek uyumayı da değiştirmek demektir.
 - Bir proxy'yi `down` veya `hang` yapan arıza testleri `finally` içinde `up`'ı geri koymalıdır, yoksa sonraki her test başarısız olur.
 - `test_disk_full` kullanıcı isim alanları yoksa kendini atlar; `test_scylla_outage` ScyllaDB yoksa atlar.
+- `amazon`'u değiştiren bir `ready_mail.py` testi devam etmeden önce `calm()` çağırır, yoksa sonraki her mail aynı dertle karşılaşır. `calm`; `domain`, `simulate` ve `after` alanlarına dokunmaz, onları elle geri koyun.
 - Fuzz `PATHS` regex'i C++ kaynağını okur: düz bir `"/api/..."` stringi olarak yazılmamış bir route fuzz'lanmaz.
 - `test_links` içinde `UdpLink` ve `TcpLink` sayaç ve mesaj numaraları nesneler arasında elle kopyalanır (`crossed.counter = stream.counter`), çünkü sunucu replay'leri kontrol eder; bunu unutmak paketin sessizce düşürülmesine yol açar.
 

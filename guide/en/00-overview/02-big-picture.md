@@ -41,7 +41,7 @@ Now the real thing.
  |   players, auth, data, realtime, storage, cache, content   <- features   |
  |   plugins, loops, rooms, worlds, kumi   <- running developer code (Luau) |
  |   billing, usage, limits, site, mail, mcp, oauth   <- running the service|
- |   game_mail   <- mails of games, through the accounts of developers      |
+ |   game_mail   <- mails of games, from own accounts or addresses of ours  |
  |   network   <- talking to other Ansekai servers                          |
  +--------+-----------------+----------------------+------------------------+
           | built on        | built on             | stores in

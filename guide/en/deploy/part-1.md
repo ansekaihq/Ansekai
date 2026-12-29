@@ -4,12 +4,13 @@
 
 `Ansekai/deploy` is the folder that puts Ansekai on a real Linux server and keeps it updated. Ansekai is the game backend (a C++ server plus a Next.js site with the admin panel). Tsunagi is the io_uring network engine the server is built on, Kura is the object store, Docs is the docs site. All four live side by side as folders: `Ansekai`, `Tsunagi`, `Kura`, `Docs`.
 
-The files in this chunk are mostly bash scripts. They do four jobs:
+The files in this chunk are mostly bash scripts. They do five jobs:
 
 1. **Install** a server from source (`push.sh` + `install.sh`) or from a signed package (`install.sh --package`).
 2. **Release**: the "main" server (the first server of a network, the one that owns the admin side) builds the code once inside a Debian 13 container, packs it, and signs it (`release.sh`, `release-keys.sh`). Other servers ("nodes") only install the package, they never build. `ship.sh` sends the package to nodes. A node can also pull it itself (`release.sh update` / `take`).
 3. **Small timers** that run on every server: nightly database backup (`backup.sh`), firewall for other members (`firewall.sh`), security-update counter (`os-check.sh`), certificate copy (`sync-certs.sh`).
 4. **Test and watch**: `test/run.sh` runs the whole deploy in two Debian containers; `watch/worker.js` is a Cloudflare Worker that pings every server from outside and sends alerts.
+5. **Addresses for games**: `ses.sh` makes in an AWS account what the main needs to send the mails of games over Amazon SES.
 
 The files that are not in this chunk but are used by it: `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template`, `errors/502.html`, `guard/guard.nft.template`, `guard/sysctl.conf`, `systemd/*` (units), `README.md`. Where a script reads them, I say so.
 
@@ -498,6 +499,45 @@ Run by `ansekai-os-check.timer` (10 minutes after boot, then every 6 hours) and 
 
 Run by `ansekai-certs.timer` (5 minutes after boot, then every hour) and by `install.sh` (up to 36 tries). Domain is `/etc/ansekai/game-domain` if it exists else `/etc/ansekai/domain`. It finds the newest `<domain>.crt` under `/var/lib/caddy/.local/share/caddy/certificates` (Let's Encrypt or ZeroSSL). None: message, exit 1. The function `as_caddy` runs `find` and the reads as the user `caddy` with a `timeout` of 10 s: the folder is that user's, so a link in it leads to nothing Caddy couldn't read itself. The copies must be a certificate and its own key for `openssl`, else exit 1: Caddy writes the two one after the other, and a server doesn't start with a pair that doesn't fit. If the cert, the key and `tls.env` are the ones in `/etc/ansekai` already: exit 0, nothing to do. Otherwise writes all three to the disk and then gives them their names (640, `root:ansekai`; a cut in between is mended by the next run): `cert.pem`, `key.pem` and `tls.env` with `ANSEKAI_TLS_CERT` and `ANSEKAI_TLS_KEY`, and `systemctl try-restart ansekai-backend` (rooms running now end; a renewal comes about every two months). While it restarts, `/run/ansekai-keep-release` tells `ansekai-release-check` that this start is about the certificate and takes no release. `/run/ansekai-new-certificate` is there until that restart was done: a run that was stopped before it, or got no answer of systemd, restarts the server the next time.
 
+### `Ansekai/deploy/ses.sh` — what the addresses for games need in Amazon SES
+
+A game can write to its players from an address of ours, like `moonfall@your-games.domain`. Those mails go over Amazon SES, the mail service of AWS. This script makes everything they need there, and a key for the main that can do nothing else. An admin of the AWS account runs it in **AWS CloudShell**, a terminal in the browser that is signed in already. It never runs on a server and no other script calls it. The steps for a human are in [README.md](../../../deploy/README.md#addresses-for-games).
+
+Words of Amazon: a **configuration set** is a group of settings that every mail names. A **topic** (SNS) hands a message on, a **queue** (SQS) keeps it until somebody takes it. A **tenant** is the part of the account that stands for one developer: Amazon can stop one without the others. The server makes the tenants itself, not this script.
+
+Every step asks first what is there. A second run makes what is missing and sets the rest again, so nothing breaks by it.
+
+#### Arguments and names
+`bash ses.sh <domain> [region] [--new-key]`, the region is `eu-central-1` when it is missing. A domain or a region in another form, or a third word that isn't `--new-key`, prints the usage and exits 1. `NAME` is `ansekai-games`: the configuration set, the topic, the queue and the user have this name. The full names (ARN) are put together from the region, the number of the account (`aws sts get-caller-identity`) and the name. What the script writes lies in a folder of `mktemp -d` that goes when it ends.
+
+#### `say`
+An empty line and `== <text>`, the headline of a step.
+
+#### The domain
+Makes the domain in SES when `get-email-identity` doesn't find it, any other error ends the script. Then it sets `mail.<domain>` as the sender domain, the one bounces go to, when there is none yet. It prints how DKIM (the signature of the domain) and the sender domain stand. While one of them isn't `SUCCESS` it prints the DNS records too: a `CNAME` for each key of DKIM, `MX` and `TXT` for the sender domain, and a `TXT` for DMARC with `p=none`. Amazon looks for them by itself.
+
+#### The configuration set
+Makes the set when it isn't there, turns sending on and empties its suppression list. That list of Amazon takes a mail to a mailbox that came back once and sends it nowhere, without an error. The server has a list of its own and says so to whoever waits for the code.
+
+#### The topic and the queue
+The topic takes messages from SES only, and only from this account and this set. The queue takes them only from the topic, keeps one for 14 days, and hides one that somebody took for 60 seconds. The policy of the queue is JSON inside of JSON, so a small Python part writes the file for it. The queue gets the plain event, without the envelope of the topic (`RawMessageDelivery`). Last, the set reports three kinds of events to the topic: `BOUNCE`, `COMPLAINT` and `REJECT`.
+
+#### The user and its rights
+The user has a policy for each domain and region the script ran with, and a run replaces only its own:
+
+| Right | On what |
+| --- | --- |
+| send a mail | this domain, this set and the tenants |
+| make a tenant, look at one, give it the domain and the set | the tenants, this domain and this set |
+| read how the domain stands | this domain |
+| read how the account stands | the account, AWS has no smaller choice here |
+| take messages and delete them | this queue |
+
+A key is made when the user has none, or with `--new-key`. The old one stays then, delete it in the console once the new one works.
+
+#### The end
+Prints what Amazon lets the account send (production access, mails a day and a second, its standing), and the six lines for `/etc/ansekai/ansekai.env` of the main: `ANSEKAI_SES_REGION`, `ANSEKAI_SES_KEY_ID`, `ANSEKAI_SES_SECRET`, `ANSEKAI_SES_DOMAIN`, `ANSEKAI_SES_SET` and `ANSEKAI_SES_QUEUE`. The secret is shown this one time. Without a new key the two lines of the key only say that you keep the one you have. After that: restart `ansekai-backend`, open **Mail** on the admin side ([its page](../frontend-app-admin/part-2.md#ansekaifrontendsrcappadminadmin-mailtsx--addresses-of-ours-for-the-mails-of-games)) and press **Check now**.
+
 ### `Ansekai/deploy/ship.sh` — send the main's latest release to other servers
 
 Run on the main as root. Options: `--wave N` (default 5), `--now`, `--new <server> -- <install.sh options>` (set up a new server from the release), server arguments such as `root@ip` or `admin@ip` (a user other than root uses `sudo`). Not for ordinary updates once nodes take releases themselves (rollout of 1.2.0+).
@@ -630,6 +670,9 @@ main.test fails twice then answers on the third (3 asks, no alert); node.test an
 | Caddy reload/restart timeout | 120 s | `install.sh` |
 | `ship.sh` `--wave` | 5 | Servers in parallel after the canary |
 | ship watch | poll 15 s, 20 lost reads, note every 300 s | |
+| `NAME` (ses.sh) | `ansekai-games` | Configuration set, topic, queue and user in AWS |
+| queue of `ses.sh` | 14 days, 60 s | How long it keeps a message, how long one that was taken stays hidden |
+| `ANSEKAI_SES_REGION`, `_KEY_ID`, `_SECRET`, `_DOMAIN`, `_SET`, `_QUEUE` | empty | Addresses for games, in `ansekai.env` of the main. All six, or there are none |
 | watch worker | 3 tries, 20 s apart, 10 s timeout, remind every 30 min | cron every minute |
 | `put`/`backup`/`os-check` files | 0600 while writing | Then renamed |
 | `IMAGE` | `docker.io/library/debian:13` with its digest | Build container |
@@ -655,6 +698,8 @@ main.test fails twice then answers on the third (3 asks, no alert); node.test an
 - **`ship.sh` verifies with the main's `release.sh`** before it runs anything from the package. Do not change it to use the package's own copy: a bad package would run as root.
 - **Docs in releases** only if `docs=` is in `install.conf` of the main when building.
 - **`hold-release`** file in `/etc/ansekai` freezes a server's release: `ship.sh`, `install.sh` and `apply` fail and change nothing, `update` and a start leave it alone.
+- **The `ANSEKAI_SES_` lines are for the main only.** The mails of games on nodes go over the main. A copy of the key on a node does nothing but lie around.
+- **Other `ANSEKAI_SES_` settings need a new check.** Also a new key: until **Check now** went well again no game sends from our addresses.
 - **Cloudflare mode** closes 443 to everyone except Cloudflare ranges; if the list cannot be read and no old copy exists, install fails.
 - **Firewall script ignores a symlinked members file** (tested). Do not "fix" it to follow links.
 - **A release is on trial until `confirm`.** From before the switch until its check the file `trying` names it, also when this server goes back to it. Every way out of an install has to end in `confirm`, `go_back` or `abandon`, or leave `trying` for the next start.

@@ -6,11 +6,11 @@ Ansekai is a game backend with a web panel. This part is the first screen of the
 
 The screen has up to three groups:
 
-1. **A note**, only when no mail can go out: no address is connected, an address stopped, or the main one isn't tested. It leads to the settings of the game.
+1. **A note**, only when no mail can go out: the game has no address, one stopped, none sends the codes, or the main one isn't tested. It leads to the settings of the game.
 2. **Your templates**: the mails the code of the game can send, each with a name, as small pictures. The editor behind them is in [part 2](part-2.md).
 3. **Mails with codes**: the mails for a forgotten password, for proving an email and for a new email. They go out by themselves when a player asks for a code. Their words are the ones of the server, their look is designed in the same editor.
 
-Mails go out through the account of the owner. Ansekai sends none of them through its own mail server. The accounts are on the Mail tab of the settings, see [part 2 of the settings](../frontend-dashboard-game-settings/part-2.md).
+Mails go out through an account of the owner, or from an address the game got from Ansekai. Both are on the Mail tab of the settings, see [part 2 of the settings](../frontend-dashboard-game-settings/part-2.md).
 
 ## How it works from start to finish
 
@@ -19,7 +19,7 @@ Mails go out through the account of the owner. Ansekai sends none of them throug
    getGame(G)  -> not found? redirect /dashboard
    '-- MailTemplates  (client)
          GET  /api/game/mail/templates?id=G  -> { reach, templates, codes, feet, fonts }
-         GET  /api/game/mail?id=G            -> { accounts, most, testTo }, for the note
+         GET  /api/game/mail?id=G            -> { accounts, most, testTo, ready }, for the note
          MailNote      -> link to /dashboard/games/G/settings?tab=mail
          a card        -> SmallMail, link to /mail/<id of the template> or /mail/<kind of the code>
          its pictures  -> GET /api/game/mail/image?id=G&image=I
@@ -29,7 +29,7 @@ Mails go out through the account of the owner. Ansekai sends none of them throug
 
 From an empty page to a mail that arrives:
 
-1. The note says that no address is connected and leads to the settings. The owner connects one there and sends a test.
+1. The note says that no address is connected and leads to the settings. The owner takes one from Ansekai there, or connects a mail account and sends a test.
 2. "New template" opens the editor with a choice of three starts. The template can be made before any address is connected.
 3. Code sends it by its name: `ansekai.mail.send(player, { template = "gift-code", language = "tr", params = { player = "Mia", code = "ABCD-1234" } })`. In Kumi it is the node Send mail.
 4. The mails with codes need no code at all, the players ask for them.
@@ -63,8 +63,8 @@ State: `page` (null until loaded), `missing` (it didn't load), `removing` (the t
 What it renders:
 
 - An empty box while it loads, and `MailNote` on top.
-- "Your templates": a line that says how many players can get them, when some didn't prove their email yet (`reach.verified` of `reach.players`). Then a card for each template with a small picture in its first language, its name, its subject with the samples, up to three of its languages with the number of the others, and how many players turned it off. The button in the corner deletes it after a question. The last card is "New template".
-- "Mails with codes": a card for each of the three kinds, with the English words and the two languages they have.
+- "Your templates": a line that says that only players with a proven email get them, and how many these are when some didn't prove theirs yet (`reach.verified` of `reach.players`). When the game sends from an address of Ansekai, only an email proven with a code from Ansekai counts. Then a card for each template with a small picture in its first language, its name, its subject with the samples, up to three of its languages with the number of the others, and how many players turned it off. The button in the corner deletes it after a question. The last card is "New template".
+- "Mails with codes": a line that says that these also go to an email nobody proved yet, and a card for each of the three kinds, with the English words and the two languages they have.
 
 A template this server can't read has a text in place of its picture. That happens when a newer server saved it.
 
@@ -73,11 +73,12 @@ Why no mail goes out right now. It shows the first of these and nothing when non
 
 | What is true | What it says | Its link |
 |---|---|---|
-| no account is connected | "No address is connected yet" | "Connect an address" |
-| a tested account rests after an error | `<address> stopped`, where it stopped (`stageText`) and how many mails wait | "Open the settings" |
+| the game has no address | "No address is connected yet" | "Get an address" |
+| a tested account of the owner rests after an error | `<address> stopped`, where it stopped (`stageText`) and how many mails wait | "Open the settings" |
+| no address is the main one | "No address sends the codes yet". This happens on Solo with an address from Ansekai alone, it only sends tests there | "Open the settings" |
 | the main account isn't tested | `<address> isn't tested yet` | "Send a test" |
 
-All three links lead to the Mail tab of the settings.
+All links lead to the Mail tab of the settings. An address from Ansekai that rests is left out: it does that for a moment all the time, and its card in the settings says when something is wrong.
 
 ### `mail-view.tsx`: a mail drawn in the panel
 
@@ -196,6 +197,12 @@ The mail server's own text never comes to the panel. The server sends the name o
 #### `saveErrors`
 The words for a refused save of an address: `invalid_address`, `invalid_sender_name`, `invalid_host`, `invalid_port`, `invalid_login`, `invalid_per_day`, `password_needed`, `address_taken`, `address_of_site`, `too_many_accounts`, `account_not_found`, `no_key_file`, `too_many_requests`, `region_updating`.
 
+#### `readyErrors`
+The same for an address from Ansekai: the name (`invalid_name`, `name_reserved`, `name_taken`, `sender_name_closed`), the answers (`invalid_reply_to`, `reply_to_unknown`), the testers (`own_address`, `invalid_address`, `too_many_testers`, `too_many_invites`, `invited_today`, `tester_refuses`, `mail_off`), more mails (`invalid_wanted`, `invalid_purpose`), and `only_tests`, `ready_off`, `main_away`, `too_many_requests`.
+
+#### `testErrors`
+Why a test didn't even start: `too_many_requests`, `test_waits`, `over_limit` (the use of the month reached the limit, and a test from an address of Ansekai costs like every mail) and `invalid_address`. The settings and the editor use it.
+
 #### `stages` (private) and `stageText(stage, code)`
 `stages` has a sentence for every step a mail can stop at:
 
@@ -213,6 +220,18 @@ The words for a refused save of an address: `invalid_address`, `invalid_sender_n
 | `password` | the saved password can't be opened any more, it has to be typed again |
 | `written` | the mail couldn't be put together |
 | `late` | it took too long |
+
+More words come from the main, for an address from Ansekai:
+
+| Stage | Why it didn't go |
+|---|---|
+| `no_tester`, `tester_full`, `tests_full` | the test went to nobody who said yes, or the tests of a day are used up |
+| `day_full`, `total_full` | the mails of a day are used up, of this account or of all together |
+| `stopped`, `plan`, `no_address`, `off`, `game_stopped` | the address is stopped, the plan only sends tests, the game has no such address any more, the admin turned them off, the game itself is stopped |
+| `bounced`, `returned`, `complained`, `not_verified`, `too_many` | the mailbox doesn't exist, the last mail to it came back, its owner called a mail spam, nobody proved it, it got too many codes |
+| `mail_too_large` | the mail is too large |
+| `no_answer` | it was sent and nobody confirmed it |
+| `main_away`, `amazon_away`, `our_trouble`, `unchecked`, `held`, `pace` | it waits for something on the side of the server and goes on by itself |
 
 `stageText` returns the sentence, with "It said 535." behind it when there are three digits. A stage without a sentence gives "The mail didn't go out."
 
@@ -256,7 +275,7 @@ Reads the file with `createImageBitmap`, draws it on a canvas and makes a PNG. W
 - The panel loads a picture from a URL itself, in the list and in the editor, with the samples in its address.
 - The list needs both answers. A server that gives the templates and not the accounts shows the text for `missing`.
 - `MailNote` shows one thing at a time. A game with two problems shows the second one after the first is solved.
-- A resting account says "stopped" also when others work. Its mails wait, they aren't lost.
+- A resting account of the owner says "stopped" also when others work. Its mails wait, they aren't lost.
 - `card` has no more than six rows and one language. Never save it as a template, ask `GET template` for the whole one.
 - `isCodeKind` decides which screen an address opens, so a template never gets one of these three words as its id. Its name can be one of them.
 - After a delete, code that sends the template gets `unknown_template`, and mails that wait with it don't go out.
@@ -264,7 +283,7 @@ Reads the file with `createImageBitmap`, draws it on a canvas and makes a PNG. W
 
 ## How to change it
 
-1. **Add a word for a new code of the server.** A refused save of an address goes into `saveErrors`, a step a mail can stop at into `stages` in `words.ts`, a code of a template route into `templateErrors` in `templates.ts`. A code without words gets a general text.
+1. **Add a word for a new code of the server.** A refused save of an address goes into `saveErrors` (of one from Ansekai into `readyErrors`), a step a mail can stop at into `stages` in `words.ts`, a code of a template route into `templateErrors` in `templates.ts`. A code without words gets a general text.
 2. **Add a starter.** One entry in `starters` with a name the server takes: small letters, digits and dashes. Every parameter in its texts has to be in `parameters`.
 3. **Offer another language.** One code in `languageCodes`. The name comes from the browser. For the last lines of the server add it to `kFoot` in `backend/src/game_mail/page.cpp`, without that they are in English. Is it written from right to left, add it to `isRightToLeft` and to the same list in `page.cpp`.
 4. **Change how a part is drawn.** `boxOf` and `placeOf` here, and `cell`, `picture` and `cell_html` in `page.cpp`. For a QR code `qr-picture.tsx` here and `qr_picture.cpp` there.

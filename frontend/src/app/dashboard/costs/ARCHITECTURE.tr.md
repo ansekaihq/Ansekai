@@ -33,7 +33,7 @@ Oyunların kime ait olduğuna sunucu karar verir. Sayfa sayıları ve adları me
 
 ## Performans sınırları
 
-Açılan her ay için bir istek, dakikada en çok 60. Grafikte en çok 5 parçalı 31 sütun vardır. Liste altı oyunu ve kalanı için bir düğmeyi gösterir.
+Açılan her ay için bir istek, dakikada en çok 60. Grafikte en çok 6 parçalı 31 sütun vardır. Liste altı oyunu ve kalanı için bir düğmeyi gösterir.
 
 ## Testler
 
