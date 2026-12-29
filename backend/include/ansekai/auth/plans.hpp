@@ -97,6 +97,9 @@ namespace ansekai::auth
     // what a server hears from the main both pass here. Gives the name of the first field that is missing or out of its range, empty when all are fine
     std::string check_limits(const nlohmann::json &limits, const nlohmann::json &budgets, Plan &plan);
 
+    // The plans as they stand in the database. Held, nobody changes one or gives one to somebody until the transaction of the caller ends
+    std::vector<Plan> read_plans(db::Database &database, bool hold = false);
+
     // Read the plans of the database into memory, at the start and after each change. The three plans of the build stand there until then
     void load_plans(db::Database &database);
 

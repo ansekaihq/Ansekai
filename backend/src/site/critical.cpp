@@ -18,6 +18,7 @@
 #include <format>
 #include <iostream>
 #include <map>
+#include <regex>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -25,6 +26,7 @@
 /**
  * Usings
  */
+using ansekai::auth::plan_label;
 using ansekai::auth::User;
 using ansekai::db::Database;
 using ansekai::http::error_response;
@@ -82,7 +84,6 @@ namespace
         Kind kind = Kind::Plain;
         Words (*words)(const Asked &asked) = nullptr; // Without them describe() has to give them
         bool (*asks)(const json &body, const Settings &settings) = nullptr;
-        bool may_be_missing = false; // The route may not be there
     };
 
     std::string text_field(const json &body, const char *name)
@@ -144,6 +145,15 @@ namespace
         return std::format("{:%Y-%m-%d %H:%M}", std::chrono::sys_time<std::chrono::milliseconds>(std::chrono::milliseconds(std::clamp<int64_t>(milliseconds, 0, kLastYear))));
     }
 
+    // The time a browser sends, 2027-02-01T09:00:00.000Z, like the other times of the words. Anything else stays the way it was typed
+    std::string moment_text(const std::string &typed)
+    {
+        static const std::regex sent(R"(^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(?::\d\d(?:\.\d{1,9})?)?Z$)");
+        std::smatch found;
+
+        return typed.size() <= 40 && std::regex_match(typed, found, sent) ? found[1].str() + " " + found[2].str() + " UTC" : in_quotes(typed);
+    }
+
     int64_t now_milliseconds()
     {
         return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -160,17 +170,6 @@ namespace
         }
 
         return rows.front()[0] ? *rows.front()[0] : in_quotes(*rows.front()[1]);
-    }
-
-    // studio is Studio
-    std::string plan_name(std::string id)
-    {
-        if (!id.empty())
-        {
-            id[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(id[0])));
-        }
-
-        return id;
     }
 
     bool is_member(Database &database, const std::string &name)
@@ -489,7 +488,7 @@ namespace
             return std::nullopt;
         }
 
-        return asked.say(std::format("the plan {} for {}", plan_name(plan), counted(*months, "month", "months")), std::format("{} ay {} planı", *months, plan_name(plan)));
+        return asked.say(std::format("the plan {} for {}", plan_label(plan), counted(*months, "month", "months")), std::format("{} ay {} planı", *months, plan_label(plan)));
     }
 
     Words gift_account(const Asked &asked)
@@ -519,7 +518,7 @@ namespace
             return refused(404, "user_not_found");
         }
 
-        std::string plan = plan_name(*asked.database.query("SELECT plan FROM users WHERE id = $1", {ansekai::db::id(text_field(asked.body, "userId"))}).front()[0]);
+        std::string plan = plan_label(*asked.database.query("SELECT plan FROM users WHERE id = $1", {ansekai::db::id(text_field(asked.body, "userId"))}).front()[0]);
 
         return std::vector<std::string>{asked.say("End the plan " + plan + " of " + *account, *account + " hesabının " + plan + " planını bitir")};
     }
@@ -548,7 +547,7 @@ namespace
         }
 
         return std::vector<std::string>{asked.say("Give " + account + " " + *gift, account + " hesabına " + *gift + " ver"),
-                                        asked.say("It asked for " + plan_name(*rows.front()[1]), plan_name(*rows.front()[1]) + " istedi")};
+                                        asked.say("It asked for " + plan_label(*rows.front()[1]), plan_label(*rows.front()[1]) + " istedi")};
     }
 
     bool approves(const json &body, const Settings &)
@@ -581,15 +580,15 @@ namespace
         std::string environment = text_field(asked.body, "environment");
         bool live = environment == "production";
 
+        // Of a page from before the prices moved to the plans, the route refuses it too
+        if (asked.body.contains("sell") || asked.body.contains("trials"))
+        {
+            return refused(400, "invalid_request");
+        }
+
         if (!live && environment != "sandbox")
         {
             return refused(400, "invalid_environment");
-        }
-
-        if (asked.body.contains("sell"))
-        {
-            return std::vector<std::string>{live ? asked.say("Change the prices of Paddle that are sold for real money", "Gerçek parayla satılan Paddle fiyatlarını değiştir")
-                                                 : asked.say("Change the prices of the sandbox of Paddle", "Paddle test ortamının fiyatlarını değiştir")};
         }
 
         return std::vector<std::string>{live ? asked.say("Move payments to production, real cards are charged", "Ödemeleri canlı ortama al, gerçek kartlardan para çekilir")
@@ -704,7 +703,7 @@ namespace
 
         if (!ends.empty())
         {
-            words.push_back(asked.say("It ends at " + in_quotes(ends), in_quotes(ends) + " zamanında biter"));
+            words.push_back(asked.say("It ends at " + moment_text(ends), "Bitişi: " + moment_text(ends)));
         }
 
         if (seats)
@@ -714,10 +713,35 @@ namespace
 
         if (auto limits = asked.body.find("limits"); limits != asked.body.end() && limits->is_object())
         {
-            auto of = [&limits](const char *field) { return number_field(*limits, field).value_or(0); };
+            std::string given;
+            bool all = true;
 
-            words.push_back(asked.say(std::format("Each game in it: {} at {} ticks, {} at {} ticks", counted(of("loops"), "loop", "loops"), of("loopTicks"), counted(of("rooms"), "room", "rooms"), of("roomTicks")),
-                                      std::format("İçindeki her oyun: {} tick ile {} döngü, {} tick ile {} oda", of("loopTicks"), of("loops"), of("roomTicks"), of("rooms"))));
+            // A limit that is empty or zero is the one of the plan
+            auto line = [&](const char *field, auto say)
+            {
+                if (int64_t count = number_field(*limits, field).value_or(0); count > 0)
+                {
+                    given += (given.empty() ? "" : ", ") + say(count);
+                }
+                else
+                {
+                    all = false;
+                }
+            };
+
+            line("loops", [&](int64_t count) { return asked.say(counted(count, "loop", "loops"), std::format("{} döngü", count)); });
+            line("loopTicks", [&](int64_t count) { return asked.say(std::format("loops at {} a second", counted(count, "tick", "ticks")), std::format("döngüler saniyede {} tick", count)); });
+            line("rooms", [&](int64_t count) { return asked.say(counted(count, "room", "rooms"), std::format("{} oda", count)); });
+            line("roomTicks", [&](int64_t count) { return asked.say(std::format("rooms at {} a second", counted(count, "tick", "ticks")), std::format("odalar saniyede {} tick", count)); });
+
+            if (given.empty())
+            {
+                words.push_back(asked.say("The game for the jam has the limits of the plan", "Jam için açılan oyunun limitleri plandaki gibi"));
+            }
+            else
+            {
+                words.push_back(asked.say("The game for the jam: ", "Jam için açılan oyun: ") + given + (all ? "" : asked.say(", the rest like the plan", ", gerisi plandaki gibi")));
+            }
         }
 
         return words;
@@ -942,14 +966,13 @@ namespace
         {"/api/admin/pre-registrations/decide", Kind::Plain},
 
         {"/api/admin/payments", Kind::Sometimes, change_payments, moves_payments},
-        {"/api/admin/plans/create", Kind::Critical, nullptr, nullptr, true},
-        {"/api/admin/plans/limits", Kind::Critical, nullptr, nullptr, true},
-        {"/api/admin/plans/prices", Kind::Critical, nullptr, nullptr, true},
-        {"/api/admin/plans/sell", Kind::Critical, nullptr, nullptr, true},
-        {"/api/admin/plans/delete", Kind::Critical, nullptr, nullptr, true},
-        {"/api/admin/plans/change", Kind::Plain, nullptr, nullptr, true},
-        {"/api/admin/plans/stop", Kind::Plain, nullptr, nullptr, true},
-        {"/api/admin/plans/trial", Kind::Plain, nullptr, nullptr, true},
+        {"/api/admin/plans/create", Kind::Critical},
+        {"/api/admin/plans/save", Kind::Critical},
+        {"/api/admin/plans/sell", Kind::Critical},
+        {"/api/admin/plans/delete", Kind::Critical},
+        {"/api/admin/plans/change", Kind::Plain},
+        {"/api/admin/plans/stop", Kind::Plain},
+        {"/api/admin/plans/trial", Kind::Plain},
 
         {"/api/admin/mail/switch", Kind::Critical, switch_mail},
         {"/api/admin/mail/decide", Kind::Sometimes, approve_limit, approves},
@@ -1151,6 +1174,16 @@ namespace
         return ticket;
     }
 
+    // Why a ticket opens nothing any more. An answer can get lost after the action ran: the same request of the same session learns that it was sent before,
+    // else it would be confirmed anew and done twice
+    std::unexpected<Response> spent(Database &database, const std::string &ticket_hash, const char *kind, const User &admin, const std::string &session, const std::string &digest)
+    {
+        auto rows = database.query("SELECT digest FROM admin_confirms WHERE ticket_hash = $1 AND kind = $2 AND kind = 'action' AND used_at IS NOT NULL AND expires_at > now() AND user_id = $3 AND session_hash = $4",
+                                   {ticket_hash, kind, admin.id, session});
+
+        return !rows.empty() && ansekai::auth::same_text(*rows.front()[0], digest) ? refused(409, "confirm_done") : refused(410, "code_expired");
+    }
+
     // Take a ticket with its code for a request. The words it was asked with come back, or why it opens nothing
     std::expected<std::vector<std::string>, Response> take_ticket(Database &database, const Request &request, const User &admin, const char *kind, const std::string &ticket,
                                                                   const std::string &code, std::string_view path, std::string_view query, const json &body)
@@ -1161,13 +1194,15 @@ namespace
                                    "RETURNING user_id, session_hash, access_epoch, digest, code_hash, words::text",
                                    {ticket_hash, kind, std::to_string(kTries)});
 
+        std::string session = session_of(request);
+        std::string digest = digest_of(ticket_hash, path, query, body, admin, session);
+
         if (rows.empty())
         {
-            return refused(410, "code_expired");
+            return spent(database, ticket_hash, kind, admin, session, digest);
         }
 
         const auto &row = rows.front();
-        std::string session = session_of(request);
 
         // Of another admin or another session, or from before a new password
         if (*row[0] != admin.id || *row[1] != session || std::stoi(*row[2]) != admin.access_epoch)
@@ -1175,7 +1210,7 @@ namespace
             return refused(410, "code_expired");
         }
 
-        if (!ansekai::auth::same_text(*row[3], digest_of(ticket_hash, path, query, body, admin, session)))
+        if (!ansekai::auth::same_text(*row[3], digest))
         {
             return refused(409, "confirm_changed");
         }
@@ -1191,7 +1226,7 @@ namespace
                            {ticket_hash})
                 .empty())
         {
-            return refused(410, "code_expired");
+            return spent(database, ticket_hash, kind, admin, session, digest);
         }
 
         return ansekai::core::stored_json(*row[5]).get<std::vector<std::string>>();
@@ -1466,7 +1501,7 @@ void ansekai::site::critical::check_routes(const Router &router)
 
     for (const Action &action : kTable)
     {
-        if (!action.may_be_missing && std::ranges::none_of(router.routes(), [&action](const auto &route) { return route.method == "POST" && route.path == action.path; }))
+        if (std::ranges::none_of(router.routes(), [&action](const auto &route) { return route.method == "POST" && route.path == action.path; }))
         {
             throw std::runtime_error("the table of src/site/critical.cpp has " + std::string(action.path) + ", but no route has it");
         }
@@ -1532,6 +1567,17 @@ Guarded ansekai::site::critical::guard(const Request &request)
     if (!words)
     {
         return {.stop = words.error()};
+    }
+
+    // These two write every switch of the site at once. One that somebody else moved since the mail would be turned back without a word about it
+    if (action->path == "/api/admin/settings" || action->path == "/api/admin/setup")
+    {
+        Words now = words_of(database, *action, body, *admin);
+
+        if (!now || *now != *words)
+        {
+            return {.stop = now ? error_response(409, "confirm_changed") : now.error()};
+        }
     }
 
     return {.answered = [values = mail_values(request, *admin, *words), name = admin_name(*admin), first = words->front()](const Response &answer)

@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <semaphore>
 #include <vector>
 
 /**
@@ -24,6 +25,7 @@ using json = nlohmann::json;
  */
 constexpr long kTimeoutSeconds = 20; // A change that charges a card at once takes Paddle longer than a read
 constexpr int64_t kSignatureTolerance = 300; // Seconds, events are taken once by their id so a late retry can't do harm
+constexpr int kPlaces = 3; // Requests that wait for Paddle at once, each holds a thread of the server
 
 namespace
 {
@@ -31,6 +33,7 @@ namespace
     {
         std::string base_url;
         std::string api_key;
+        bool keys = false; // Its webhook has a secret too
     };
 
     Endpoint sandbox;
@@ -39,6 +42,8 @@ namespace
 
     constexpr std::chrono::seconds kSilentFor(60);
     std::atomic<std::chrono::steady_clock::rep> no_answer_at = 0; // When a call got no answer, 0 once one got one
+
+    std::counting_semaphore<kPlaces> places(kPlaces);
 
     std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
     {
@@ -53,9 +58,23 @@ namespace
 void ansekai::billing::paddle::configure(const core::Config &config)
 {
     // The tests give one fake Paddle for both
-    sandbox = {config.paddle_api_url.empty() ? "https://sandbox-api.paddle.com" : config.paddle_api_url, config.paddle_sandbox.api_key};
-    production = {config.paddle_api_url.empty() ? "https://api.paddle.com" : config.paddle_api_url, config.paddle_production.api_key};
+    auto endpoint = [&config](const char *address, const core::Config::PaddleAccount &given)
+    {
+        return Endpoint{config.paddle_api_url.empty() ? address : config.paddle_api_url, given.api_key,
+                        !given.api_key.empty() && given.webhook_secret.find_first_not_of(" \t\r\n") != std::string::npos};
+    };
+
+    sandbox = endpoint("https://sandbox-api.paddle.com", config.paddle_sandbox);
+    production = endpoint("https://api.paddle.com", config.paddle_production);
     fallback = config.paddle_environment;
+}
+
+/**
+ * Are the keys of an environment there
+ */
+bool ansekai::billing::paddle::has_keys(const std::string &environment)
+{
+    return (environment == "production" ? production : sandbox).keys;
 }
 
 /**
@@ -179,6 +198,42 @@ std::string ansekai::billing::paddle::problem(const Answer &answer)
     }
 
     return "Paddle answered " + std::to_string(answer.status);
+}
+
+/**
+ * Take a place among the requests that wait for Paddle
+ */
+ansekai::billing::paddle::Place::Place() : taken(places.try_acquire())
+{
+}
+
+/**
+ * Destructor
+ */
+ansekai::billing::paddle::Place::~Place()
+{
+    if (taken)
+    {
+        places.release();
+    }
+}
+
+/**
+ * The answer when nobody more can wait for Paddle
+ */
+ansekai::http::Response ansekai::billing::paddle::busy()
+{
+    return {.status = 503,
+            .body = json{{"error", "paddle_busy"}, {"message", "Paddle takes long to answer right now. Try again in a minute."}}.dump(),
+            .headers = {{"Retry-After", "30"}}};
+}
+
+/**
+ * The answer when Paddle refused
+ */
+ansekai::http::Response ansekai::billing::paddle::failed(const Answer &answer)
+{
+    return {.status = 502, .body = json{{"error", "paddle_error"}, {"message", problem(answer)}}.dump()};
 }
 
 /**

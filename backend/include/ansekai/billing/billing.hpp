@@ -15,8 +15,12 @@ namespace ansekai::billing
 {
     void configure(const core::Config &config);
 
-    // Payments are on when Paddle has a key, a webhook secret and the prices of the plans
+    // Payments are on when Paddle has a key, a webhook secret and a price that is sold or was, and the admin didn't turn them off. Whether something can be bought
+    // is another question: whoever has a subscription is heard and can cancel also when nothing is sold any more
     bool enabled();
+
+    // A plan or a price that is sold changed, what Paddle said of the prices is read again
+    void sale_changed();
 
     // Does the account pay through a subscription that runs, its plan then only changes through Paddle
     bool subscribed(db::Database &database, const std::string &user_id);

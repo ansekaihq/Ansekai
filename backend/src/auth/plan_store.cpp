@@ -402,6 +402,12 @@ Outcome ansekai::auth::plan_store::stop(Database &database, const std::string &i
  */
 Outcome ansekai::auth::plan_store::sell(Database &database, const std::string &id)
 {
+    // It is always there, so nobody has to sell it
+    if (id == kSolo)
+    {
+        return refuse(400, "invalid_id");
+    }
+
     Transaction transaction(database);
 
     take_turn(database);

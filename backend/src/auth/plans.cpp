@@ -343,7 +343,8 @@ std::string ansekai::auth::check_limits(const json &limits, const json &budgets,
         return "tickRate";
     }
 
-    if (!number("runs", 0, kMostRuns, plan.included_runs))
+    // Like the use included, see below: nobody pays for less than what is free
+    if (!number("runs", plan_row(kSolo)->included_runs, kMostRuns, plan.included_runs))
     {
         return "runs";
     }
@@ -407,27 +408,37 @@ std::string ansekai::auth::check_limits(const json &limits, const json &budgets,
 /**
  * Read the plans of the database
  */
+std::vector<Plan> ansekai::auth::read_plans(db::Database &database, bool hold)
+{
+    std::vector<Plan> plans;
+    auto number = [](const db::Value &value) { return value ? std::optional<int>(std::stoi(*value)) : std::nullopt; };
+    auto moment = [](const db::Value &value) { return value ? std::optional<int64_t>(std::stoll(*value)) : std::nullopt; };
+
+    for (const auto &row : database.query(std::string("SELECT id, name, note_en, note_tr, price_cents, featured, extract(epoch FROM stopped_at)::bigint, extract(epoch FROM deleted_at)::bigint, games, "
+                                                      "storage_bytes, loops, loop_ticks, loop_budget_ms, runs, file_bytes, cache_memory_bytes, cache_disk_bytes, room_ticks, rooms, room_budget_ms, "
+                                                      "room_regions, included_cents, mail_accounts, mails_a_day FROM plans ORDER BY price_cents, id") +
+                                          (hold ? " FOR UPDATE" : "")))
+    {
+        plans.push_back({.id = *row[0], .name = *row[1], .note_en = *row[2], .note_tr = *row[3], .cents = std::stoll(*row[4]), .featured = *row[5] == "t", .stopped = moment(row[6]),
+                         .deleted = moment(row[7]), .game_limit = number(row[8]), .storage_bytes = std::stoll(*row[9]), .max_loops = std::stoi(*row[10]), .max_tick_rate = std::stoi(*row[11]),
+                         .loop_budget_ms = std::stoi(*row[12]), .included_runs = std::stoll(*row[13]), .max_file_size = std::stoll(*row[14]), .cache_memory = std::stoll(*row[15]),
+                         .cache_disk = std::stoll(*row[16]), .max_room_tick_rate = std::stoi(*row[17]), .max_rooms = std::stoi(*row[18]), .room_budget_ms = std::stoi(*row[19]),
+                         .max_room_regions = std::stoi(*row[20]), .included_cents = std::stoll(*row[21]), .mail_accounts = number(row[22]), .mail_day = std::stoi(*row[23])});
+    }
+
+    return plans;
+}
+
+/**
+ * Read the plans of the database into memory
+ */
 void ansekai::auth::load_plans(db::Database &database)
 {
     // One after the other: a look from before a change never replaces the one from after it
     static std::mutex loading;
     std::scoped_lock turn(loading);
-    std::vector<Plan> loaded;
-    auto number = [](const db::Value &value) { return value ? std::optional<int>(std::stoi(*value)) : std::nullopt; };
-    auto moment = [](const db::Value &value) { return value ? std::optional<int64_t>(std::stoll(*value)) : std::nullopt; };
 
-    for (const auto &row : database.query("SELECT id, name, note_en, note_tr, price_cents, featured, extract(epoch FROM stopped_at)::bigint, extract(epoch FROM deleted_at)::bigint, games, "
-                                          "storage_bytes, loops, loop_ticks, loop_budget_ms, runs, file_bytes, cache_memory_bytes, cache_disk_bytes, room_ticks, rooms, room_budget_ms, "
-                                          "room_regions, included_cents, mail_accounts, mails_a_day FROM plans"))
-    {
-        loaded.push_back({.id = *row[0], .name = *row[1], .note_en = *row[2], .note_tr = *row[3], .cents = std::stoll(*row[4]), .featured = *row[5] == "t", .stopped = moment(row[6]),
-                           .deleted = moment(row[7]), .game_limit = number(row[8]), .storage_bytes = std::stoll(*row[9]), .max_loops = std::stoi(*row[10]), .max_tick_rate = std::stoi(*row[11]),
-                           .loop_budget_ms = std::stoi(*row[12]), .included_runs = std::stoll(*row[13]), .max_file_size = std::stoll(*row[14]), .cache_memory = std::stoll(*row[15]),
-                           .cache_disk = std::stoll(*row[16]), .max_room_tick_rate = std::stoi(*row[17]), .max_rooms = std::stoi(*row[18]), .room_budget_ms = std::stoi(*row[19]),
-                           .max_room_regions = std::stoi(*row[20]), .included_cents = std::stoll(*row[21]), .mail_accounts = number(row[22]), .mail_day = std::stoi(*row[23])});
-    }
-
-    set_plans(std::move(loaded));
+    set_plans(read_plans(database));
 }
 
 /**

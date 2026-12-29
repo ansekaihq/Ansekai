@@ -48,7 +48,7 @@ namespace ansekai::site
         bool plan_requests = false;           // Accounts may ask the admin for a plan with a form, with payments on or off
         std::string alerts = "{}";            // JSON: email, telegramToken, telegramChat, discordWebhook
         std::string trials = "{}";            // JSON: a paid plan and whether its free trial is on, a plan that isn't named has it on
-        std::string prices = "{}";            // JSON: the prices of Paddle each environment sells as the admin picked them, empty keeps those of the env file
+        std::string prices = "{}";            // JSON: the prices of Paddle the plans are sold for and were, by environment. billing/prices.hpp reads it
         std::string scylla_user = "";           // The login of ScyllaDB from the admin side, a node has it from the main
         std::string scylla_password = "";
     };

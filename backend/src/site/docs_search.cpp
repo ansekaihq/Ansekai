@@ -40,7 +40,7 @@ constexpr double kGroupWeight = 0.3;
 constexpr double kRepeat = 1.2;
 constexpr double kLength = 0.6;
 constexpr double kBeginningWeight = 0.5; // A word that only begins like the one asked for
-constexpr double kPairWeight = 0.4;      // Two words behind each other, on top of what each of them counts
+constexpr double kPairWeight = 0.8;      // Two words behind each other, on top of what each of them counts
 constexpr double kChatterWeight = 0.1;
 
 // Words of a question that PostgreSQL doesn't take for empty, few pages have them and that would make them look like the point of it

@@ -273,6 +273,7 @@ namespace
 
         body["locked"] = false;
         body["secondStep"] = with_second;
+        body["gate"] = second_step.load(); // Without the second step nothing is locked and nothing asks for a code
 
         body["adminPath"] = settings->admin_path;
         body["plans"] = ansekai::auth::plans_json(ansekai::auth::living_plans()); // The admin gives those too that nobody can buy

@@ -92,7 +92,7 @@ namespace ansekai::core
             std::string api_key;        // Empty leaves this environment off
             std::string webhook_secret; // Of the notification destination that calls /api/billing/paddle
             std::string client_token;   // For Paddle.js in the browser, it can only open checkouts
-            std::string prices;         // plan:interval:price_id split by commas, like studio:month:pri_01...
+            std::string prices;         // Only from before 1.25.0, the first start takes it into the database: plan:interval:price_id split by commas, like studio:month:pri_01...
             std::string usage_product;  // The product that the use above a plan is charged under
         };
 

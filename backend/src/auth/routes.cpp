@@ -106,10 +106,10 @@ namespace
                      {"gameLimit", limit ? json(*limit + standing["places"].get<int>()) : json(nullptr)}, {"jamPlaces", standing["free"]}, {"custom", standing["custom"]}, {"isAdmin", user.is_admin},
                      {"hold", user.hold.empty() ? json(nullptr) : json{{"status", user.hold}, {"until", user.hold_until.empty() ? json(nullptr) : json(user.hold_until)}}}};
 
-        // What the panel says about the own plan on every page. A dearer one is offered only while there is one to buy, on a server without limits nobody needs any
+        // What the panel says about the own plan on every page, with its limits: a plan that isn't sold any more stands nowhere else. A dearer one is offered only while there is one to buy, on a server without limits nobody needs any
         bool dearer = plan.id != ansekai::auth::kUnlimited && ansekai::auth::sold_plans().back().cents > plan.cents;
 
-        body["planInfo"] = {{"id", plan.id}, {"name", plan.name}, {"cents", plan.cents}, {"dearer", dearer}};
+        body["planInfo"] = {{"id", plan.id}, {"name", plan.name}, {"cents", plan.cents}, {"dearer", dearer}, {"limits", ansekai::auth::plan_json(plan)["limits"]}};
 
         // Games locked for the game limit of the plan and a payment that failed, the panel warns about both at the top
         body["lockedGames"] = std::stoll(*database.query("SELECT count(*) FROM games WHERE owner_id = $1 AND locked_at IS NOT NULL AND deleted_at IS NULL", {user.id}).front()[0]);
