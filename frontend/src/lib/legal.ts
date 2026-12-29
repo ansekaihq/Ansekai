@@ -4,7 +4,7 @@ import type { Language } from "@/lib/i18n";
 // Who sells is set on the admin side and fills {name}, {address}, {email} and {country}, {site} is the domain of this site
 // The version is the day of the last change, the backend keeps it with every acceptance and has the same one
 
-export const legalVersion = "2026-12-28";
+export const legalVersion = "2026-12-29";
 
 export type LegalDocument = "terms" | "privacy" | "refunds";
 
@@ -45,9 +45,9 @@ const english: Record<LegalDocument, Text> = {
         paragraphs: [
           "Our order process is conducted by our online reseller Paddle.com. Paddle.com is the Merchant of Record for all our orders. Paddle provides all customer service inquiries and handles returns.",
           "Paid plans renew every month or every year, as you chose, until you cancel. Prices and what each plan includes are shown on the plans page and at checkout, taxes are added by Paddle where they apply.",
-          "Each plan includes an amount of use every calendar month: $2 on Solo, $20 on Studio and $75 on Live. Use means traffic, file downloads, plugin runs above those the plan includes, compute, memory and loop ticks, at the rates shown in the panel.",
+          "Each plan includes an amount of use every calendar month: $2 on Solo, $20 on Studio and $75 on Live. Use means traffic, file downloads, plugin runs above those the plan includes, compute, memory, loop ticks and the mails your games send from an address of ours, at the rates shown in the panel.",
           "Use above the included amount (overage) is only possible up to the overage limits you set in the panel: one for your account and one for each game, never more for the games together than for the account. The limits are $0 until you change them, which means no overage. Overage needs a running paid subscription; on the free plan, during a trial or while a payment is due, the limits allow nothing.",
-          "When a limit is reached, use that costs stops for the rest of the month or until you raise the limit: plugins, loops, rooms, the realtime database, the cache and file downloads. Sign in and player saves go on. Our servers check the limits every few seconds, so use can pass a limit by what happens within that time; that part is only charged if you raise the limit later in the same month.",
+          "When a limit is reached, use that costs stops for the rest of the month or until you raise the limit: plugins, loops, rooms, the realtime database, the cache, file downloads and the mails your code sends from an address of ours. Sign in, player saves and mails with codes go on. Our servers check the limits every few seconds, so use can pass a limit by what happens within that time; that part is only charged if you raise the limit later in the same month.",
           "Overage is charged every week to the payment method of your subscription, once it is more than one dollar; a smaller amount waits for the next week. When you cancel, the overage not charged yet is charged right away if it is more than one dollar, then the subscription is canceled; overage until the subscription ends is charged in its last day. An amount under one dollar that is still not charged three months later is dropped.",
           "A running subscription keeps its plan and its interval. To move to another plan, cancel it: you keep your plan until the end of the period you paid for, then you can buy a new one. If a payment fails, Paddle tries again for some days; if it never goes through, the subscription ends and your account moves to the free plan.",
         ],
@@ -60,6 +60,7 @@ const english: Record<LegalDocument, Text> = {
         heading: "6. Acceptable use",
         paragraphs: [
           "You may not use the service to break the law, to harm others, to send spam or malware, to attack or probe other systems, to get around the limits of your plan, or to store content you have no right to. We may suspend an account that does, and we will tell you why unless the law or the safety of others stops us.",
+          "All games share the domain of our mail addresses. Send mails from there only to players who expect them. When many of your mails come back or are reported as spam, we hold back the mails your code sends, or all of them, until it is solved, and tell you.",
         ],
       },
       {
@@ -115,7 +116,7 @@ const english: Record<LegalDocument, Text> = {
       {
         heading: "4. Who receives it",
         paragraphs: [
-          "Paddle, for payments, taxes and invoices; the companies that host our servers; our mail provider, for the mails we send; Google, only if you sign in with Google. Each of them only gets what it needs and is bound to protect it. We give data to authorities only when the law requires it.",
+          "Paddle, for payments, taxes and invoices; the companies that host our servers; our mail provider, for the mails we send; Amazon Web Services, for the mails games send from an address of ours; Google, only if you sign in with Google. Each of them only gets what it needs and is bound to protect it. We give data to authorities only when the law requires it.",
           "Some of them work outside your country. Where data leaves it, we rely on the safeguards the law requires, such as standard contractual clauses.",
         ],
       },
@@ -206,9 +207,9 @@ const turkish: Record<LegalDocument, Text> = {
         paragraphs: [
           "Sipariş sürecimiz çevrimiçi satıcımız Paddle.com tarafından yürütülür. Paddle.com tüm siparişlerimizin satıcısıdır (Merchant of Record). Müşteri hizmetleri taleplerini ve iadeleri Paddle yönetir.",
           "Ücretli planlar, seçtiğin şekilde her ay ya da her yıl, iptal edene kadar yenilenir. Fiyatlar ve her planın içerdikleri plan sayfasında ve ödeme ekranında gösterilir; geçerli olduğu yerlerde vergiyi Paddle ekler.",
-          "Her plan her takvim ayı belirli bir tutarda kullanım içerir: Solo'da 2 $, Studio'da 20 $, Live'da 75 $. Kullanım; trafik, dosya indirme, planın içerdiklerinin üstündeki plugin çalıştırmaları, işlem gücü, bellek ve döngü tick'leridir ve panelde gösterilen birim fiyatlarla hesaplanır.",
+          "Her plan her takvim ayı belirli bir tutarda kullanım içerir: Solo'da 2 $, Studio'da 20 $, Live'da 75 $. Kullanım; trafik, dosya indirme, planın içerdiklerinin üstündeki plugin çalıştırmaları, işlem gücü, bellek, döngü tick'leri ve oyunlarının bizim adreslerimizden gönderdiği maillerdir; panelde gösterilen birim fiyatlarla hesaplanır.",
           "Dahil tutarın üstündeki kullanım (aşım), yalnızca panelde belirlediğin aşım limitlerine kadar mümkündür: biri hesabın, biri her oyunun için; oyunların toplamı hiçbir zaman hesabın limitini geçemez. Sen değiştirene kadar limitler 0 $'dır, yani aşım kapalıdır. Aşım için süren ücretli bir abonelik gerekir; ücretsiz planda, deneme süresinde ya da ödemesi geciken bir abonelikte limitler hiçbir aşıma izin vermez.",
-          "Bir limite ulaşıldığında, ücretli kullanım ay sonuna ya da limiti yükseltene kadar durur: plugin'ler, döngüler, odalar, realtime veritabanı, önbellek ve dosya indirmeleri. Giriş ve oyuncu kayıtları çalışmaya devam eder. Sunucularımız limitleri birkaç saniyede bir kontrol eder, bu yüzden kullanım o süre içinde olanlar kadar limiti geçebilir; bu kısım ancak aynı ay içinde limiti sonradan yükseltirsen ücretlendirilir.",
+          "Bir limite ulaşıldığında, ücretli kullanım ay sonuna ya da limiti yükseltene kadar durur: plugin'ler, döngüler, odalar, realtime veritabanı, önbellek, dosya indirmeleri ve kodunun bizim adreslerimizden gönderdiği mailler. Giriş, oyuncu kayıtları ve kod mailleri çalışmaya devam eder. Sunucularımız limitleri birkaç saniyede bir kontrol eder, bu yüzden kullanım o süre içinde olanlar kadar limiti geçebilir; bu kısım ancak aynı ay içinde limiti sonradan yükseltirsen ücretlendirilir.",
           "Aşım, bir doları geçtiğinde her hafta aboneliğinin ödeme yönteminden ücretlendirilir; daha küçük tutar bir sonraki haftayı bekler. İptal ettiğinde, henüz ücretlendirilmemiş aşım bir doları geçiyorsa hemen ücretlendirilir, ardından abonelik iptal edilir; abonelik bitene kadarki aşım son gününde ücretlendirilir. Üç ay sonra hâlâ ücretlendirilmemiş, bir doların altındaki tutar silinir.",
           "Süren bir abonelik planını ve dönemini korur. Başka bir plana geçmek için aboneliğini iptal edersin: ödediğin dönemin sonuna kadar planın kalır, sonra yeni bir plan satın alabilirsin. Bir ödeme başarısız olursa Paddle birkaç gün boyunca yeniden dener; hiç gerçekleşmezse abonelik sona erer ve hesabın ücretsiz plana geçer.",
         ],
@@ -221,6 +222,7 @@ const turkish: Record<LegalDocument, Text> = {
         heading: "6. Kabul edilebilir kullanım",
         paragraphs: [
           "Hizmeti yasaları çiğnemek, başkalarına zarar vermek, spam ya da zararlı yazılım göndermek, başka sistemlere saldırmak ya da onları yoklamak, planının sınırlarını aşmanın yollarını aramak ya da hakkın olmayan içeriği saklamak için kullanamazsın. Bunu yapan bir hesabı askıya alabiliriz; yasa ya da başkalarının güvenliği engellemedikçe sebebini sana bildiririz.",
+          "Mail adreslerimizin domain'ini bütün oyunlar paylaşır. Oradan yalnızca mailini bekleyen oyunculara yaz. Maillerinin çoğu geri dönerse ya da spam olarak bildirilirse, sorun çözülene kadar kodunun gönderdiği mailleri ya da hepsini durdurur, sana haber veririz.",
         ],
       },
       {
@@ -280,7 +282,7 @@ const turkish: Record<LegalDocument, Text> = {
       {
         heading: "5. Aktarılan taraflar ve yurt dışına aktarım",
         paragraphs: [
-          "Ödemeler, vergiler ve faturalar için Paddle'a; sunucularımızı barındıran şirketlere; gönderdiğimiz e-postalar için e-posta sağlayıcımıza; yalnızca Google ile giriş yapıyorsan Google'a. Her biri yalnızca ihtiyaç duyduğunu alır ve korumakla yükümlüdür. Yetkili kurumlara yalnızca yasa gerektirdiğinde veri veririz.",
+          "Ödemeler, vergiler ve faturalar için Paddle'a; sunucularımızı barındıran şirketlere; gönderdiğimiz e-postalar için e-posta sağlayıcımıza; oyunların bizim adreslerimizden gönderdiği mailler için Amazon Web Services'a; yalnızca Google ile giriş yapıyorsan Google'a. Her biri yalnızca ihtiyaç duyduğunu alır ve korumakla yükümlüdür. Yetkili kurumlara yalnızca yasa gerektirdiğinde veri veririz.",
           "Bu taraflardan bazıları yurt dışındadır. Verilerin yurt dışına aktarıldığında KVKK m. 9'daki şartlara ve standart sözleşmeler gibi yasanın öngördüğü güvencelere dayanırız.",
         ],
       },
