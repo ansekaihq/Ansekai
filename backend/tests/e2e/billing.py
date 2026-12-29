@@ -662,6 +662,83 @@ def test_solo_balance():
     check(main_sql("SELECT count(*) FROM mail_outbox WHERE template = 'notice' AND to_address = 'balance.solo@example.com'") == "4", "by mail, as the defaults want")
 
 
+def test_gifted_balance(admin, path):
+    # A plan that was given has no card behind it: what goes above it comes from the balance, like on Solo. And its credit counts until the end of the month it ends in
+    cookie = new_account("balance.gifted@example.com")
+    owner = main_sql("SELECT id FROM users WHERE email = 'balance.gifted@example.com'")
+    game = json.loads(create_game(cookie, "Gifted Balance")[2])["game"]["id"]
+
+    def billing(path="", body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/billing" + path, body, cookie=cookie)
+        return json.loads(text) if text else {}
+
+    def rules():
+        return json.loads(main_sql(f"SELECT spend_rules::text FROM users WHERE id = '{owner}'"))
+
+    def used(runs):
+        main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, {runs}) "
+                 "ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
+
+    bought = billing("/topup", {"cents": 1000, "acceptTerms": True})
+    send_event("transaction.completed", {"id": bought["transactionId"], "status": "completed", "origin": "web", "customer_id": bought["customerId"],
+                                         "details": {"totals": {"subtotal": "1000", "currency_code": "USD"}}})
+    check(rules()["account"] == 950, f"Solo spends its balance, got {rules()}")
+    head = {"X-Ansekai-Admin": path}
+    check(call("POST", "/api/admin/users/gift", {"userId": owner, "plan": "studio", "months": 1}, cookie=admin, extra=head)[0] == 200, "a plan for a month")
+    check(rules()["credit"] == 2000 and rules()["account"] == 950 and rules()["hard"] == 1000 and rules()["games"][game] == 950 and rules()["extraRegions"] == [], f"the balance goes on above the plan, got {rules()}")
+
+    # 125 million runs above the ones of Studio are 25 dollars, 5 above its credit
+    used(135000000)
+    wait_until(lambda: billing()["balance"]["cents"] == 500, f"the balance pays them, got {billing()['balance']}")
+    check(not billing()["overage"]["reached"] and rules()["account"] == 950, f"and the game goes on, got {billing()['overage']}")
+
+    # The gift ends within the month: what it covered stays covered, and what comes on top is paid like before
+    check(call("POST", "/api/admin/users/cancel-plan", {"userId": owner}, cookie=admin, extra=head)[0] == 200, "the gift ends")
+    check(rules()["credit"] == 2000 and rules()["runs"] == 10000000 and rules()["account"] == 950, f"its credit and its runs count until the month ends, got {rules()}")
+    time.sleep(3)
+    check(not billing()["overage"]["reached"] and billing()["balance"]["cents"] == 500, f"nothing stops and nothing is taken twice, got {billing()['overage']} {billing()['balance']}")
+    used(5000000)
+    wait_until(lambda: billing()["balance"]["cents"] == 400, f"a dollar more is taken, got {billing()['balance']}")
+
+
+def test_balance_after_subscription(admin, path):
+    # A subscription ends within the month: from there on the balance pays, and what the card paid before isn't asked for again
+    cookie = new_account("balance.after@example.com")
+    owner = main_sql("SELECT id FROM users WHERE email = 'balance.after@example.com'")
+    game = json.loads(create_game(cookie, "After Balance")[2])["game"]["id"]
+
+    def billing(path="", body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/billing" + path, body, cookie=cookie)
+        return json.loads(text) if text else {}
+
+    def rules():
+        return json.loads(main_sql(f"SELECT spend_rules::text FROM users WHERE id = '{owner}'"))
+
+    def used(runs):
+        main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, {runs}) "
+                 "ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
+
+    customer = billing("/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})["customerId"]
+    paddle["subscriptions"]["sub_after"] = subscription("sub_after", customer, "pri_studio_month")
+    send_event("subscription.created", paddle["subscriptions"]["sub_after"])
+    check(rules()["account"] == 0 and rules()["credit"] == 2000, f"a subscription with a limit of nothing, got {rules()}")
+    paddle["subscriptions"]["sub_after"] = {**paddle["subscriptions"]["sub_after"], "status": "canceled", "updated_at": stamp()}
+    send_event("subscription.canceled", paddle["subscriptions"]["sub_after"])
+    check(main_sql(f"SELECT plan FROM users WHERE id = '{owner}'") == "solo", "it ended")
+    bought = billing("/topup", {"cents": 1000, "acceptTerms": True})
+    send_event("transaction.completed", {"id": bought["transactionId"], "status": "completed", "origin": "web", "customer_id": bought["customerId"],
+                                         "details": {"totals": {"subtotal": "1000", "currency_code": "USD"}}})
+    check(rules()["account"] == 950 and rules()["credit"] == 2000 and rules()["multiplier"] == 1, f"the credit of the month stays and the balance is above it, got {rules()}")
+    used(125000000)
+    wait_until(lambda: billing()["balance"]["cents"] == 700, f"3 dollars above the credit come from the balance, got {billing()['balance']}")
+
+    # A gift on top of that changes nothing about who pays
+    check(call("POST", "/api/admin/users/gift", {"userId": owner, "plan": "studio", "months": 1}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] == 200, "a gift")
+    check(rules()["account"] == 950 and rules()["hard"] == 1000 and not billing()["overage"]["reached"] and billing()["overage"]["byBalance"], f"the game goes on, got {rules()} {billing()['overage']}")
+    used(5000000)
+    wait_until(lambda: billing()["balance"]["cents"] == 600, f"and the balance pays, got {billing()['balance']}")
+
+
 def test_revenue(admin, path):
     head = {"X-Ansekai-Admin": path}
 

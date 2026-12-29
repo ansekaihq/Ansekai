@@ -221,6 +221,9 @@ end)
     corrections = alice.events_named("sync.correction")
     check(len(corrections) == 1 and corrections[0]["object"] == hero and corrections[0]["epoch"] == 1 and abs(corrections[0]["position"][0] - standing[0]) < 0.01,
           f"a move through the wall comes back to where she stood, got {corrections}")
+    ending = time.time() + 5  # The player hears it a moment before the code does
+    while time.time() < ending and not read(f"cheat/{alice_id}"):
+        time.sleep(0.1)
     report = read(f"cheat/{alice_id}")
     check(report and report["kind"] == "wall" and report["object"] == hero and 0 < report["suspicion"] < 1, f"the code of the room hears it, got {report}")
     bob.listen(1.2)

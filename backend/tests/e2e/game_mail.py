@@ -99,7 +99,7 @@ def test_game_mail_accounts():
     reset()
     before = server.connections
     owner = Panel("game.mail.owner@example.com")
-    check(owner.page() == {"accounts": [], "most": 1, "testTo": owner.email}, "an empty page, Solo connects one address")
+    check(owner.page() == {"accounts": [], "most": 1, "testTo": owner.email, "ready": True}, "an empty page, Solo connects one address")
 
     for wrong, changes in (("invalid_address", {"address": "a@studio.example.com\r\nBcc: all@example.com"}), ("invalid_address", {"address": "Studio <a@studio.example.com>"}),
                            ("invalid_address", {"address": "a@localhost"}), ("invalid_sender_name", {"senderName": "support@bank.example"}),

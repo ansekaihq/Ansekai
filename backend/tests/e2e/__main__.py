@@ -24,6 +24,7 @@ import accounts
 import oauth
 import security
 import alerts
+import amazon
 import operations
 import metrics
 import billing
@@ -41,6 +42,7 @@ import members
 import native
 import network
 import players
+import ready_mail
 import realtime
 import rooms
 import server_code
@@ -158,6 +160,15 @@ PLAN = [
     Step(game_mail, game_mail.test_game_mail_stop),
     Step(game_mail, game_mail.test_game_mail_removed),
     Step(game_mail, game_mail.test_game_mail_names),
+    Step(ready_mail, ready_mail.test_ready_mail_check, needs="admin"),
+    Step(ready_mail, ready_mail.test_ready_mail_names, needs="admin"),
+    Step(ready_mail, ready_mail.test_ready_mail_testers, needs="admin"),
+    Step(ready_mail, ready_mail.test_ready_mail_sending, needs="admin"),
+    Step(ready_mail, ready_mail.test_ready_mail_proof, needs="admin"),
+    Step(ready_mail, ready_mail.test_ready_mail_moves, needs="admin"),
+    Step(ready_mail, ready_mail.test_ready_mail_limits, needs="admin"),
+    Step(ready_mail, ready_mail.test_ready_mail_trouble, needs="admin"),
+    Step(ready_mail, ready_mail.test_ready_mail_stops, needs="admin"),
     Step(content, content.test_content_module),
     Step(content, content.test_content_storage),
     Step(server_code, server_code.test_plugin_settings),
@@ -176,6 +187,8 @@ PLAN = [
     Step(website, website.test_numbers, needs="admin"),
     Step(billing, billing.test_plan_ends, needs="admin"),
     Step(billing, billing.test_revenue, needs="admin"),
+    Step(billing, billing.test_gifted_balance, needs="admin"),
+    Step(billing, billing.test_balance_after_subscription, needs="admin"),
     Step(billing, billing.test_payment_attacks, needs="admin"),
     Step(billing, billing.test_trials, needs="admin"),
     Step(billing, billing.test_prices, needs="admin"),
@@ -214,6 +227,7 @@ PLAN = [
     Step(network, network.test_releases, needs="admin"),
     Step(network, network.test_rollouts, needs="admin"),
     Step(game_mail, game_mail.test_game_mail_nodes, needs="admin"),
+    Step(ready_mail, ready_mail.test_ready_mail_nodes, needs="admin"),
     Step(usage, usage.test_costs_nodes, needs="admin"),
     Step(jams, jams.test_jam_nodes, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),
@@ -358,6 +372,7 @@ def main():
     alerts.start_receiver()
     operations.start_fake()
     jams.start_itch()
+    amazon.start_amazon()
     smtp = socketserver.ThreadingTCPServer(("127.0.0.1", SMTP_PORT), FakeSmtp)
     smtp.daemon_threads = True
     threading.Thread(target=smtp.serve_forever, daemon=True).start()
@@ -399,6 +414,7 @@ def main():
         **operations.environment(),  # GitHub, the stores and AWS are fakes of the tests
         **metrics.environment(),  # A minute of the graphs is a second
         **faults.environment(),  # A query gives up after a few seconds
+        **amazon.ENVIRONMENT,  # Mails from addresses of ours go to the Amazon of the tests
         **game_mail.environment(),  # The mail accounts of games lead to the mail server of the tests
     }
 

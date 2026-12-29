@@ -1,12 +1,15 @@
 #include "ansekai/game_mail/forms.hpp"
 #include "ansekai/game_mail/guard.hpp"
 #include "ansekai/game_mail/letter.hpp"
+#include "ansekai/game_mail/ready.hpp"
 #include "ansekai/game_mail/template.hpp"
+#include "ansekai/site/aws.hpp"
 
 #include <arpa/inet.h>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -554,6 +557,76 @@ namespace
 
         ANSEKAI_CHECK(!clean_png("GIF89a") && !clean_png("<svg xmlns=\"http://www.w3.org/2000/svg\"/>") && !clean_png(""));
     }
+
+    void only_known_headers_go_out()
+    {
+        Letter letter{.from = "a@games.example", .sender_name = "", .to = "b@example.com", .subject = "x", .text = "y", .html = "", .pictures = {}, .token = "abc1", .headers = {}};
+        auto refused = [&letter](const char *name, const char *value)
+        {
+            letter.headers = {{name, value}};
+
+            try
+            {
+                write_letter(letter);
+            }
+            catch (const std::runtime_error &)
+            {
+                return true;
+            }
+
+            return false;
+        };
+
+        ANSEKAI_CHECK(!refused("Reply-To", "<c@example.com>") && write_letter(letter).find("\r\nReply-To: <c@example.com>\r\n") != std::string::npos);
+        ANSEKAI_CHECK(!refused("List-Unsubscribe", "<https://a.example/x>") && !refused("List-Unsubscribe-Post", "List-Unsubscribe=One-Click"));
+        ANSEKAI_CHECK(refused("Bcc", "<all@example.com>") && refused("X-SES-CONFIGURATION-SET", "none") && refused("Reply-To", "<c@example.com>\r\nBcc: <all@example.com>") && refused("Reply-To", "\n"));
+    }
+
+    // Our addresses say who writes. None may look like us, like a role or like a brand
+    void names_are_nobody_else()
+    {
+        for (const char *name : {"moonfall", "steampunk", "pineapple-studio", "patriot-games", "personal", "mods-of-war", "valley", "helper-bots", "newsroom", "badminton", "accountant-tycoon", "supper-club"})
+        {
+            ANSEKAI_CHECK(valid_ready_name(name) && !closed_name(name));
+        }
+
+        for (const char *name : {"support", "my-support", "supp0rt", "5upport", "ansekai", "anseka1", "an-se-kai", "moon-ansekai", "paypa1", "pay-pal", "discord", "d1scord", "no-reply", "b111ing", "team", "apple", "customersupport", "supportteam", "accountsecurity", "helpcenter"})
+        {
+            ANSEKAI_CHECK(closed_name(name));
+        }
+
+        ANSEKAI_CHECK(!closed_sender("Moonfall Support") && !closed_sender("Team Moonfall") && !closed_sender("") && !closed_sender("Kedi Oyunları"));
+        ANSEKAI_CHECK(closed_sender("Support") && closed_sender("Support Team") && closed_sender("Ansekai Billing") && closed_sender("PayPal Games") && closed_sender("D1SCORD") && closed_sender("\u0410nsekai") && closed_sender("P\u0430yPal") && closed_sender("Ans\u00e9kai Support") && closed_sender("\uff30\uff41\uff59\uff30\uff41\uff4c") &&
+                      !closed_sender("\u00d6yk\u00fc") && !closed_sender("\u041b\u0443\u043d\u0430"));
+
+        for (const char *name : {"ab", "-moon", "moon-", "a--b", "Moon", "a.b", "a_b", "moon fall", "abcdefghijklmnopqrstuvwxyz1234567"})
+        {
+            ANSEKAI_CHECK(!valid_ready_name(name));
+        }
+    }
+
+    // What a developer may send in a day
+    void a_day_has_its_number()
+    {
+        ANSEKAI_CHECK(mail_day({"solo", 0, "", ""}) == 0 && mail_day({"studio", 0, "", ""}) == 1000 && mail_day({"live", 0, "", ""}) == 10000 && mail_day({"unlimited", 0, "", ""}) == 10000 && mail_day({"none", 0, "", ""}) == 0);
+        ANSEKAI_CHECK(mail_day({"solo", 300, "solo", ""}) == 300 && mail_day({"studio", 300, "solo", ""}) == 1000 && mail_day({"studio", 5000, "solo", ""}) == 5000);
+        ANSEKAI_CHECK(mail_day({"solo", 5000, "studio", ""}) == 0 && mail_day({"studio", 50000, "live", ""}) == 1000);
+        ANSEKAI_CHECK(mail_day({"live", 0, "", "texts"}) == 10000 && mail_day({"live", 0, "", "all"}) == 0);
+        ANSEKAI_CHECK(texts_a_day(1000) == 750 && texts_a_day(0) == 0 && texts_a_day(10000000) == 7500000);
+    }
+
+    // "post-vanilla" of the test suite of AWS, and one with everything a call of ours has, made with another program
+    void amazon_knows_the_signature()
+    {
+        std::chrono::sys_seconds then = std::chrono::sys_days(std::chrono::year(2015) / 8 / 30) + std::chrono::hours(12) + std::chrono::minutes(36);
+        ansekai::site::aws::Key key{"AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"};
+        auto plain = ansekai::site::aws::signed_headers(key, {.service = "service", .region = "us-east-1", .host = "example.amazonaws.com", .path = "/", .type = "", .target = "", .body = ""}, then);
+        auto queue = ansekai::site::aws::signed_headers(key, {.service = "sqs", .region = "eu-central-1", .host = "sqs.eu-central-1.amazonaws.com", .path = "/", .type = "application/x-amz-json-1.0", .target = "AmazonSQS.ReceiveMessage", .body = "{\"QueueUrl\":\"q\"}"},
+                                                        std::chrono::sys_days(std::chrono::year(2026) / 12 / 28) + std::chrono::hours(5) + std::chrono::minutes(15));
+
+        ANSEKAI_CHECK(plain[0] == "X-Amz-Date: 20150830T123600Z" && plain[1].ends_with("SignedHeaders=host;x-amz-date, Signature=5da7c1a2acd57cee7505fc6676e4e544621c30862966e37dddb68e92efbe5d6b"));
+        ANSEKAI_CHECK(queue[1].ends_with("Signature=967b39b3ff4cc0ac2bf57baa951dfbc04f773e7316712b203a79bc2d5512dd2f"));
+    }
 } // namespace
 
 int main()
@@ -572,6 +645,10 @@ int main()
     links_stay_with_the_developer();
     mails_have_an_end();
     pictures_are_only_pictures();
+    only_known_headers_go_out();
+    names_are_nobody_else();
+    a_day_has_its_number();
+    amazon_knows_the_signature();
 
     std::puts("game mail tests passed");
 }
