@@ -35,8 +35,8 @@ export function SpendLimit({ initial, gameId }: { initial: Overage; gameId?: str
   const left = game ? Math.max(overage.limit - (overage.gamesLimit - game.limit), 0) : overage.limit;
   const steps = (game ? kGameSteps : kAccountSteps).filter((cents) => !game || cents <= left);
   const typed = centsOf(text);
-  const state = !overage.chargeable ? "locked" : overage.reached ? "reached" : current === 0 ? "off" : "on";
-  const stateText = { locked: "Needs a subscription", reached: "Limit reached", off: "Off", on: "On" }[state];
+  const state = overage.byBalance ? (overage.reached ? "reached" : "balance") : !overage.chargeable ? "locked" : overage.reached ? "reached" : current === 0 ? "off" : "on";
+  const stateText = { balance: "From your balance", locked: "Needs a subscription", reached: "Limit reached", off: "Off", on: "On" }[state];
 
   async function save(cents: number | null) {
     if (cents === null) {
@@ -146,13 +146,13 @@ export function SpendLimit({ initial, gameId }: { initial: Overage; gameId?: str
         </div>
       )}
 
-      {overage.takenBack > 0 && (
+      {!overage.byBalance && overage.takenBack > 0 && (
         <p className={styles.notice} role="alert">
           {centsText(overage.takenBack)} went back to you through your bank, so games stop at what the plan includes until the bank gives it back. Write to us if that was a mistake.
         </p>
       )}
 
-      {overage.unpaid > overage.takenBack && (
+      {!overage.byBalance && overage.unpaid > overage.takenBack && (
         <div className={styles.notice} role="alert">
           <p>
             {centsText(overage.unpaid - overage.takenBack)} of use above the plan isn&apos;t paid, so games stop at what the plan includes. Check the card under <Link href="/dashboard/plans">Plans</Link>, then try again.
@@ -163,9 +163,10 @@ export function SpendLimit({ initial, gameId }: { initial: Overage; gameId?: str
         </div>
       )}
 
-      {overage.reached && overage.unpaid === 0 && (
+      {overage.reached && (overage.byBalance || overage.unpaid === 0) && (
         <p className={styles.notice} role="alert">
-          The limit is reached. Plugins, loops, rooms, the Realtime Database, the cache and file downloads wait until next month or a higher limit. Sign in and Player Data go on.
+          {overage.byBalance ? "The credit of the plan and the balance are used up." : "The limit is reached."} Plugins, loops, rooms, the Realtime Database, the cache, file downloads and mails of your code from an address from
+          Ansekai wait until next month or {overage.byBalance ? "more balance" : "a higher limit"}. Sign in and Player Data go on.
         </p>
       )}
 
@@ -202,7 +203,11 @@ export function SpendLimit({ initial, gameId }: { initial: Overage; gameId?: str
 
       <p className={message?.problem ? styles.problem : styles.note} role={message?.problem ? "alert" : "status"}>
         {message?.text ??
-          (!overage.chargeable ? (
+          (overage.byBalance ? (
+            <>
+              What goes above the plan is paid from your balance, up to where it stops. <Link href="/dashboard/balance">Balance</Link>
+            </>
+          ) : !overage.chargeable ? (
             <>
               Going above the plan needs a paid subscription, until then games stop at what the plan includes. <Link href="/dashboard/plans">See the plans</Link>
             </>

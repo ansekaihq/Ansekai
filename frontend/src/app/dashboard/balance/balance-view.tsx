@@ -37,6 +37,7 @@ type Props = {
 export function BalanceView({ balance, overage, charges, plan, environment, clientToken }: Props) {
   const router = useRouter();
   const solo = plan === "solo";
+  const byBalance = solo || overage.byBalance === true; // No card behind the plan, like one that was given
   const creditLeft = Math.max(overage.credit - overage.used, 0);
   const creditShare = overage.credit > 0 ? (creditLeft / overage.credit) * 100 : 0;
 
@@ -119,7 +120,8 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
     const response = await fetch("/api/billing/stops", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ regionsCents: Math.round(Number(stops.regions) * 100), gameCents: Math.round(Number(stops.game) * 100) }),
+      // Without the field for more regions its stop follows the one of the game
+      body: JSON.stringify({ regionsCents: Math.round((solo ? Number(stops.regions) : Math.max(Number(stops.regions), Number(stops.game))) * 100), gameCents: Math.round(Number(stops.game) * 100) }),
     }).catch(() => null);
     const answer = (await response?.json().catch(() => ({}))) as { error?: string } | undefined;
 
@@ -152,7 +154,7 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
         <div className={`${styles.stat} ${styles.total}`}>
           <span>Available</span>
           <strong>{dollars(creditLeft + balance.cents)}</strong>
-          <small>{solo ? "Rooms in more regions and use above the credit spend it." : `Use above ${planName(plan)} spends it before your card.`}</small>
+          <small>{solo ? "Rooms in more regions and use above the credit spend it." : byBalance ? `Use above ${planName(plan)} spends it.` : `Use above ${planName(plan)} spends it before your card.`}</small>
         </div>
 
         <div className={styles.stat}>
@@ -169,7 +171,7 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
         <div className={styles.stat}>
           <span>Added</span>
           <strong>{dollars(balance.cents)}</strong>
-          <small>Never expires. Goes after the plan credit{solo ? "." : ", before your card."}</small>
+          <small>Never expires. Goes after the plan credit{byBalance ? "." : ", before your card."}</small>
         </div>
       </section>
 
@@ -217,11 +219,12 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
           <p className={styles.fine}>Paddle takes the payment, handles the taxes and sends the invoice. The card never reaches this server.</p>
         </section>
 
-        {solo ? (
+        {byBalance ? (
           <section className={styles.card} aria-labelledby="stops-title">
             <h2 id="stops-title">When it runs low</h2>
-            <p className={styles.hint}>Both stop smoothly: nothing new starts, rooms that run end by themselves, paid from what is left.</p>
+            <p className={styles.hint}>{solo ? "Both stop smoothly: nothing" : "It stops smoothly: nothing"} new starts, rooms that run end by themselves, paid from what is left.</p>
 
+            {solo && (
             <label className={styles.stop}>
               <span>
                 <b>Stop more regions at</b>
@@ -232,6 +235,7 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
                 <input type="number" inputMode="decimal" min="1" step="0.5" value={stops.regions} onChange={(event) => setStops({ ...stops, regions: event.target.value })} />
               </span>
             </label>
+            )}
 
             <label className={styles.stop}>
               <span>

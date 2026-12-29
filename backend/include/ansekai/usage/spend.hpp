@@ -19,6 +19,7 @@ namespace ansekai::usage
         int64_t account = 0;                // Cents above the credit the account allows, 0 while nothing can be charged
         std::map<std::string, int64_t> games; // The same for each game, a game left out allows nothing
         int64_t hard = -1;                    // Cents above the credit where running loops and rooms stop too, below it the limit only takes nothing new; -1 is the account
+        int64_t runs = -1;                    // Plugin runs of the month that cost nothing, -1 are those of the plan. A better one that ended within the month still counts
         double multiplier = 1;                // What use on regions above the free ones counts for, above 1 only on Solo
         std::set<std::string> extra_regions;  // Games that open rooms in every region, Solo pays for it
     };

@@ -60,6 +60,7 @@ namespace
 
         rules.account = read.value("account", int64_t(0));
         rules.hard = std::max(read.value("hard", int64_t(-1)), rules.account);
+        rules.runs = read.value("runs", int64_t(-1));
         rules.multiplier = std::max(read.value("multiplier", 1.0), 1.0);
 
         if (read.contains("extraRegions") && read["extraRegions"].is_array())
@@ -100,7 +101,7 @@ namespace
             kept += cents;
         }
 
-        spend = ansekai::usage::month_spend(database, user_id, month, plan ? plan->included_runs : 0, rules.multiplier, left_out);
+        spend = ansekai::usage::month_spend(database, user_id, month, rules.runs >= 0 ? rules.runs : plan ? plan->included_runs : 0, rules.multiplier, left_out);
 
         return cents_of(spend.total) + kept;
     }

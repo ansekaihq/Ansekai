@@ -40,7 +40,8 @@ export type Overage = {
   limit: number; // Of the account, never under the games together
   gamesLimit: number;
   chargeable: boolean; // A paid subscription runs, without one the limits allow nothing
-  unpaid: number; // Charges the card refused and chargebacks, nothing above the plan while there is one
+  byBalance?: boolean; // No subscription at all: the balance pays what is above the plan, also above one that was given
+  unpaid: number; // Charges the card refused and chargebacks, nothing above the plan on a card while there is one
   takenBack: number; // The part of it that went back through the bank, a card can't pay that again
   asking: boolean; // Paddle didn't answer a charge of it yet
   games: { id: string; name: string; limit: number }[];

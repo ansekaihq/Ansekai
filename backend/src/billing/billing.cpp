@@ -7,6 +7,7 @@
 #include "ansekai/billing/paddle.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/game_mail/ready.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/limits/limits.hpp"
@@ -516,6 +517,7 @@ namespace
             // Games above the game limit of the new plan are locked, or let go when the plan grew: before the homes hear the account
             ansekai::games::enforce_game_limit(database, user_id);
             ansekai::loops::apply_plan(user_id);
+            ansekai::game_mail::try_again(database, user_id); // The day of the new plan may have room for what waits
             ansekai::network::homes::push_user(database, user_id);
 
             if (by_mail)
@@ -1116,6 +1118,7 @@ namespace
                 {"limit", limit.empty() ? 0 : std::stoll(*limit.front()[0])},
                 {"gamesLimit", total},
                 {"chargeable", subscription && subscription->status == "active"},
+                {"byBalance", !subscription}, // Nothing goes to a card, the balance pays what is above the plan
                 {"unpaid", unpaid.cents},
                 {"takenBack", unpaid.taken_back},
                 {"asking", unpaid.asking},
@@ -2139,8 +2142,21 @@ namespace
         return rows.front()[0] ? ansekai::usage::region_multiplier(std::stoi(*rows.front()[0])) : 1;
     }
 
+    // Did a subscription of the account run at the end of this month, or does one run now when it is this one. Without it no card is behind the plan: Solo, a paid
+    // plan the admin gave, or what comes after a subscription that ended
+    bool subscribed_in(Database &database, const std::string &user_id, const std::string &month)
+    {
+        std::string until = ansekai::billing::money::month_range(month).second;
+
+        return !database
+                    .query("SELECT 1 FROM billing_subscriptions WHERE user_id = $1 AND environment = $2 AND COALESCE(started_at, updated_at) < $3::timestamptz AND "
+                           "(status IN " ANSEKAI_RUNNING " OR updated_at >= $3::timestamptz) LIMIT 1",
+                           {user_id, account().environment, until})
+                    .empty();
+    }
+
     // The rules of an account as every server applies them: the credit of its plan and the overage limits,
-    // which allow nothing while no subscription can be charged: none, one in its trial or one behind on its payment
+    // which allow nothing while the subscription can't be charged: one in its trial or one behind on its payment. Without one the balance pays
     json rules_for(Database &database, const std::string &user_id)
     {
         auto rows = database.query("SELECT plan, overage_limit_cents FROM users WHERE id = $1", {user_id});
@@ -2161,15 +2177,19 @@ namespace
 
         // What was used while payments were off holds nothing back: the servers count the whole month, so it is on top of the credit. A server that didn't tell
         // yet what that was is left out of the month, with what is known to have a price there in its place
-        double multiplier = multiplier_of(database, user_id, plan->id);
         std::string month = month_now(database);
+
+        // A better plan that ended within the month counts until the end of it, like on the bill: its credit, its runs, and rooms elsewhere without the multiplier of Solo
+        auto best = ansekai::auth::find_plan(ansekai::billing::plan_of_month(database, user_id, month, std::string(plan->id)));
+        const auto &counts = best && best->id != ansekai::auth::kUnlimited ? *best : *plan;
+        double multiplier = multiplier_of(database, user_id, counts.id);
         auto rest = counted::rest(database, *span, user_id, month);
         // And what the servers don't count anymore comes off it: the bill has it, so the limits hold where the bill says. That is what it adds to what they count,
         // the runs of the plan are in there once
-        int64_t gone = cents_of(ansekai::usage::price_of(database, user_id, month, rest.with_gone, plan->included_runs, multiplier)) -
-                       cents_of(ansekai::usage::price_of(database, user_id, month, rest.seen, plan->included_runs, multiplier));
+        int64_t gone = cents_of(ansekai::usage::price_of(database, user_id, month, rest.with_gone, counts.included_runs, multiplier)) -
+                       cents_of(ansekai::usage::price_of(database, user_id, month, rest.seen, counts.included_runs, multiplier));
         int64_t free = cents_of(ansekai::usage::price_of(database, user_id, month, rest.free, 0, multiplier)) - gone;
-        int64_t credit = plan->included_cents + free;
+        int64_t credit = counts.included_cents + free;
         json waiting = json::object();
         auto beside = rest.seen;
 
@@ -2185,15 +2205,15 @@ namespace
             auto with_it = beside;
 
             with_it[server] = use;
-            waiting[server] = use.any() ? cents_of(ansekai::usage::price_of(database, user_id, month, with_it, plan->included_runs, multiplier)) -
-                                              cents_of(ansekai::usage::price_of(database, user_id, month, beside, plan->included_runs, multiplier))
+            waiting[server] = use.any() ? cents_of(ansekai::usage::price_of(database, user_id, month, with_it, counts.included_runs, multiplier)) -
+                                              cents_of(ansekai::usage::price_of(database, user_id, month, beside, counts.included_runs, multiplier))
                                         : 0;
             beside = std::move(with_it);
         }
 
-        // Solo has no card: above its credit it spends the balance, what it took of it this month and what is left
+        // Solo has no card: above its credit it spends the balance, what it took of it this month and what is left. The same with a paid plan that was given
         // A game that opens rooms everywhere makes the use outside its free regions count at the multiplier
-        if (plan->id == "solo")
+        if (plan->id == "solo" || !running_subscription(database, user_id))
         {
             json extra = json::array();
             json games = json::object();
@@ -2203,15 +2223,17 @@ namespace
             // Down at the stop of the regions they open no new rooms, the ones that run end by themselves and still count at the multiplier
             for (const auto &row : database.query("SELECT id FROM games WHERE owner_id = $1 AND deleted_at IS NULL AND extra_regions", {user_id}))
             {
-                if (balance > std::stoll(*stops[0]))
+                // Only Solo pays for them, a paid plan has its regions
+                if (plan->id == "solo" && balance > std::stoll(*stops[0]))
                 {
                     extra.push_back(*row[0]);
                 }
             }
 
-            int64_t taken = std::stoll(*database.query("SELECT COALESCE(sum((months ->> to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'))::bigint), 0) FROM overage_charges "
-                                                       "WHERE user_id = $1 AND environment = $2 AND transaction_id LIKE 'balance:%'",
-                                                       {user_id, account().environment})
+            // What a card paid before counts too, when a subscription ended within the month
+            int64_t taken = std::stoll(*database.query("SELECT COALESCE(sum((months ->> $3)::bigint), 0) FROM overage_charges WHERE user_id = $1 "
+                                                       "AND (environment = $2 OR created_at < (SELECT min(created_at) FROM billing_spans))",
+                                                       {user_id, account().environment, month})
                                             .front()[0]);
             // Down at the stop of the game nothing new starts, what runs ends with what is left; at zero that stops too
             int64_t allowed = taken + std::max<int64_t>(balance - std::stoll(*stops[1]), 0);
@@ -2226,6 +2248,7 @@ namespace
                         {"credit", credit},
                         {"free", free},
                         {"waiting", waiting},
+                        {"runs", counts.included_runs},
                         {"account", allowed},
                         {"hard", hard},
                         {"games", games},
@@ -2243,7 +2266,7 @@ namespace
             games[*row[0]] = chargeable ? std::stoll(*row[1]) : 0;
         }
 
-        return json{{"enforced", true}, {"credit", credit}, {"free", free}, {"waiting", waiting}, {"account", chargeable ? std::stoll(*rows.front()[1]) : 0}, {"games", games}};
+        return json{{"enforced", true}, {"credit", credit}, {"free", free}, {"waiting", waiting}, {"runs", counts.included_runs}, {"account", chargeable ? std::stoll(*rows.front()[1]) : 0}, {"games", games}};
     }
 
     void refresh_rules(Database &database, const std::string &user_id);
@@ -2326,7 +2349,6 @@ namespace
 
         std::string current = *rows.front()[0];
         int64_t account_limit = std::stoll(*rows.front()[1]);
-        double multiplier = multiplier_of(database, user_id, current);
         std::map<std::string, int64_t> floors;
 
         for (const auto &row : database.query("SELECT month, cents FROM overage_floors WHERE user_id = $1", {user_id}))
@@ -2343,9 +2365,12 @@ namespace
                 continue;
             }
 
-            // Solo only ever pays from its balance, which its rules already keep it within
-            int64_t limit = plan->id == "solo" ? std::numeric_limits<int32_t>::max() : std::max(account_limit, floors[floor_name(month)]);
-            double used = ansekai::usage::price_of(database, user_id, month, counted::priced(database, user_id, month, account().environment), plan->included_runs, multiplier);
+            // Solo only ever pays from its balance, which its rules already keep it within, and so does a paid plan that was given. In the month that runs it is the
+            // same as in the rules: without a subscription now the balance pays, whatever ended before
+            bool by_balance = plan->id == "solo" || !subscribed_in(database, user_id, month);
+            int64_t limit = by_balance ? std::numeric_limits<int32_t>::max() : std::max(account_limit, floors[floor_name(month)]);
+            double used = ansekai::usage::price_of(database, user_id, month, counted::priced(database, user_id, month, account().environment), plan->included_runs,
+                                                         multiplier_of(database, user_id, current == "solo" ? plan->id : std::string_view(current)));
 
             months[month] = ansekai::billing::money::owed_for_month(cents_of(used), plan->included_cents, limit, 0);
         }
@@ -2459,12 +2484,14 @@ namespace
         return months;
     }
 
-    // A month of Solo is only ever paid from the balance, a card that came with a later plan never pays it
+    // A month of Solo or of a plan that was given is only ever paid from the balance, a card that came with a later plan never pays it
     void leave_to_balance(Database &database, const std::string &user_id, std::map<std::string, int64_t> &months)
     {
         auto rows = database.query("SELECT plan FROM users WHERE id = $1", {user_id});
 
-        std::erase_if(months, [&](const auto &item) { return rows.empty() || ansekai::billing::plan_of_month(database, user_id, item.first, *rows.front()[0]) == "solo"; });
+        std::erase_if(months,
+                      [&](const auto &item)
+                      { return rows.empty() || ansekai::billing::plan_of_month(database, user_id, item.first, *rows.front()[0]) == "solo" || !subscribed_in(database, user_id, item.first); });
     }
 
     // Charge what an account owes in one go, the balance pays first; what is left waits for the next week while it is under a dollar
@@ -2597,12 +2624,13 @@ namespace
         return done;
     }
 
-    // Solo pays the use above its credit from the balance as it goes, a part it couldn't pay waits for a top-up
+    // Solo and a paid plan that was given pay the use above their credit from the balance as it goes, a part it couldn't pay waits for a top-up
     // Its rules follow: a new month starts its credit again and a top-up or a refund changes what it may spend
     void charge_solo(Database &database)
     {
-        for (const auto &row : database.query("SELECT u.id FROM users u WHERE u.plan = 'solo' AND (EXISTS (SELECT 1 FROM balance_entries e WHERE e.user_id = u.id AND e.environment = $1) "
-                                              "OR EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND g.extra_regions))",
+        for (const auto &row : database.query("SELECT u.id FROM users u WHERE (EXISTS (SELECT 1 FROM balance_entries e WHERE e.user_id = u.id AND e.environment = $1) AND (u.plan = 'solo' OR "
+                                              "NOT EXISTS (SELECT 1 FROM billing_subscriptions s WHERE s.user_id = u.id AND s.environment = $1 AND s.status IN " ANSEKAI_RUNNING "))) "
+                                              "OR (u.plan = 'solo' AND EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND g.extra_regions))",
                                               {account().environment}))
         {
             pay_from_balance(database, *row[0], "hour");
@@ -2690,8 +2718,9 @@ namespace
             if (balance <= low && *row[5] != "t")
             {
                 notify::tell(database, user_id, notify::kBalanceLow, "Your balance is down to " + dollars(balance),
-                             solo ? "More regions stop at " + dollars(stop_regions) + " and the game at " + dollars(stop_game) + ". Add balance to go on."
-                                  : "Use above your plan goes to your card once it is gone.",
+                             solo                                            ? "More regions stop at " + dollars(stop_regions) + " and the game at " + dollars(stop_game) + ". Add balance to go on."
+                             : running_subscription(database, user_id)       ? "Use above your plan goes to your card once it is gone."
+                                                                             : "Use above your plan stops at " + dollars(stop_game) + ". Add balance to go on.",
                              true);
             }
             else
@@ -2991,12 +3020,13 @@ namespace
             transaction.commit();
         }
 
-        announce(database, changed);
-
+        // The rules first, the homes hear both together
         for (const auto &[user_id, plan] : changed)
         {
             ansekai::billing::refresh_limits(database, user_id);
         }
+
+        announce(database, changed);
     }
 
     void run_once(Database &database, std::chrono::steady_clock::time_point &next_usage, std::chrono::steady_clock::time_point &next_check)
@@ -3728,8 +3758,8 @@ ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std
         transaction.commit();
     }
 
-    announce(database, changed, source.empty());
     refresh_limits(database, user_id);
+    announce(database, changed, source.empty());
 
     return Gift::Done;
 }
@@ -3828,8 +3858,8 @@ ansekai::billing::Cancel ansekai::billing::cancel_plan(Database &database, const
         transaction.commit();
     }
 
-    announce(database, changed);
     refresh_limits(database, id);
+    announce(database, changed);
 
     return Cancel::Done;
 }
