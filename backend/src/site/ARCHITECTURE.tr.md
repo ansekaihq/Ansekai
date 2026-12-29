@@ -6,7 +6,7 @@ Kısa sözlük: **Ansekai** oyun arka ucudur. **Tsunagi** onun io_uring ağ moto
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 
-Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Kaynaklar bu klasördedir.
+Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Kaynaklar bu klasördedir.
 
 ```
                           +----------------------------+
@@ -28,6 +28,8 @@ Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `hero.hpp
    +--- operations.cpp alerts::raise/clear çağırır (mağaza geride)
  hero.cpp: ana sayfanın başlığının arkasındaki sahneler, site::load'un doldurduğu kendi bellek kopyasıyla;
  dosyaları storage modülünün dosya deposundadır.
+ docs_search.cpp: yapay zekâ asistanları için yayınlanmış sayfalarda arama, mcp.cpp'nin tool'ları çağırır; bir sayfa
+ değişince docs tablosundan kurulan, bellekte bir dizin.
  users.cpp, plan_requests.cpp, pre_registrations.cpp, legal.cpp: admin ya da kayıt yardımcıları;
  auth, billing ve mail'i çağırırlar; legal.cpp sadece bir tabloya yazar.
 ```
@@ -39,6 +41,7 @@ Diğer modüllerle konuşma:
 - `billing`: `give_plan`, `cancel_plan`, `kMaxGiftMonths`; billing de geri `notify::tell/clear/settings_of`, `legal`, `alerts` çağırır.
 - `network` ve `rooms::network`: `gossip::health()`, `homes::call_member`, `homes::read_ticket`, `homes::call_stats`, `homes::games_differ`, `homes::misdirected`, `homes::push_user`, `regions`, `caller`, `call`, `create`, `setup_node`, `peers::set_transport`, `protocol::*`.
 - `mail`: `send_to_user` ve şablonlar (`kAlert`, `kNotice`, `kPlanRequested`, `kPlanRequestRejected`, `kPreRegistered`, `kPreApproved`, `kPreRejected`, `kAccountHeld`, `kAccountReleased`).
+- `mcp`: `search_docs` ve `read_doc` için `docs::current()`, `Index::search`, `Index::find`, `docs::below` ve `docs::parts_of` çağırır.
 - `db`: `thread_connection`, `Transaction`. `scylla`/`usage`: sadece `observe.cpp` okur.
 - `http`: `Router`, `set_gate`, `limits::Limiter`, `take_counts`, `from_frontend`, `parse_range`, akış route'ları (`Exchange`).
 - `games`, `loops`, `players`: `enforce_game_limit`, `apply_plan`, `stop_games_of`, `follow_hold`.
@@ -132,6 +135,22 @@ GET /api/site                -> "hero": sıra + gösterilen sahneler, hiçbir ş
 GET /api/site/hero?id=       -> yalnızca kaydedilmiş bir sahnenin adını verdiği dosyalar, bütün ya da parça, tarayıcı bir yıl tutar
 ```
 
+### Dokümanlara bir soru
+
+```
+search_docs (mcp.cpp)
+  docs::current()
+     SELECT yayınlanmış sayfaların id ve xmin'i -- geçen seferkiyle aynı --> eldeki dizin
+        değilse: sayfaları yeniden oku --> Index(pages, stems_of)
+                 parts_of(page): ## ve ### başlıklarında böl, kod bloğunun içinde asla, doküman sitesinin anchor'larıyla
+                 words_of(text): kelimeler, kod adları bütün hâliyle ve parçalarıyla, kökler PostgreSQL'den
+                 her kelimeye her bölümde bir ağırlık: başlık 2.5, sayfa adı 2, üstteki ## 1, metin sıklığına göre en çok 2.2
+  index->search(question, 8)
+     sorudaki kelimelerin kökleri, bir şey söylemeyen kelimeler düşer
+     her kelime: ne kadar nadir x ağırlığı, başında durduğu daha uzun kelime için yarısı, yan yana iki kelime fazladan sayılır
+     en iyi bölümler önce, bir sayfadan en çok 3, her biri en iyi yerin çevresinden 600 baytlık bir parçayla
+```
+
 ## 3. Durum ve nerede durduğu
 
 | Durum | Nerede | Not |
@@ -144,6 +163,7 @@ GET /api/site/hero?id=       -> yalnızca kaydedilmiş bir sahnenin adını verd
 | Kullanıcının bildirimleri | `users.notifications` (jsonb), `notices_told`, `user_telegram`, `telegram_codes` | |
 | Şart kabulü | `terms_acceptances` | sürüm `kTermsVersion` |
 | Dokümanlar | `docs` tablosu (slug, section, position, published, body) | |
+| Dokümanların dizini | `docs_search.cpp` içindeki `made` (`shared_ptr<const Index>` ve sayfalarının sürümü) | ilk soruda, sonra da bir sayfa değişince yeniden kurulur, kim değiştirmiş olursa olsun: PostgreSQL her yazmada satıra başka bir `xmin` verir |
 | Ana sayfanın sahneleri | `site_settings.hero` (jsonb), `hero_files` tablosu, baytlar dosya deposunun `site` bucket'ında; `hero.cpp`'deki `current` (`shared_ptr<const State>`, mutex) | `site::load` ya da `hero::load` ile tazele |
 | Sayılar | `last_numbers` (bellek, mutex); `rooms`, `games`, `status_days` okur | |
 | Durum | `status_days`, `incidents`, `site_settings.status_checked_at`; bellekte `down_for` haritası | |
@@ -171,6 +191,8 @@ Kilitler:
 | `site.cpp`'deki `mutex`/`current` | ayar işaretçisi | işaretçiyi kopyala, çalışırken kilidi tutma |
 | `hero.cpp`'deki `mutex`/`current` | sahneler ve dosyaları hakkında bilinenler | ayarlardaki gibi işaretçiyi kopyala |
 | `hero.cpp`'deki `loading` | `hero::load` | yüklemeler birbiri ardına çalışır, bir değişiklikten önceki bakış sonrakinin yerine asla geçmez |
+| `docs_search.cpp`'deki `reading` | dizinin işaretçisi ve sürümü | ikisini kopyala, altında arama yapma |
+| `docs_search.cpp`'deki `making` | dizinin kurulması | bir thread kurar, ona ihtiyacı olan diğerleri bekler ve hazır bulur; bir sorgu boyunca tutulur |
 | `alerts.cpp`'deki `mutex` | `events`, `raised`, `active`, modül ayarları | `send` kilit bırakıldıktan sonra çalışır (kanal başına 10 sn'ye kadar bloklar) |
 | `numbers_mutex` | `last_numbers` | kısa |
 | `bot_mutex` | bot adı önbelleği | `getMe` çağrısı sırasında tutulur (kilit altında bloklayan ağ çağrısı) |
@@ -224,14 +246,16 @@ Neyi kontrol eder:
 - `check_stores` her repo için GitHub'ı ve her mağazayı tek tek çağırır, her biri 20 sn zaman aşımlı.
 - `unlimited` değişen bir `admin_settings` bütün kullanıcıları dolaşır (revision, oyun limiti, loop'lar).
 - Bir sahnenin dosyası en çok 16 MiB (video) ya da 2 MiB'tır (resim) ve gelirken bellekte tutulur, toplam 100 dosya. Ziyaretçi onu 256 KiB'lık parçalarla alır; sahnelerin kendisi bellekten gelir.
+- Dokümanların dizini 240 KB'lık 40 sayfa için 40 ms kadar sürer ve birkaç megabayt tutar, bir soru bir milisaniyenin çok altındadır. Her soru veritabanına sayfaların id'lerini ve kendi kelimelerinin köklerini sorar.
 - Uyarı kuyruğu en çok 1000; docs en çok 500 sayfa, her biri 120 KiB; sayfa başına 50 kullanıcı; plan ve pre-registration sayfaları 50.
 - Flood limiti varsayılanı IP başına dakikada 3000 (site) ve 30 (auth yolları).
 
 ## 8. Nasıl test edilir
 
-Bu modül için C++ birim testi yok. Uçtan uca test edilir, `backend/tests/e2e/` altındaki Python testleriyle:
+`backend/tests/docs_search_test.cpp` dokümanlardaki aramayı veritabanı olmadan sınar: bir sayfanın bölümleri ve anchor'ları, kod blokları, tek bir başlık, sorular, kod adları, bir kelimenin başı ve parçalar. Gerisi uçtan uca test edilir, `backend/tests/e2e/` altındaki Python testleriyle:
 
 - `website.py`: `test_setup`, `test_site`, `test_hero` (kim gönderebilir, neyin video ya da resim olmadığı, her alan, parçalar, özel bir site, neyin silindiği), `test_docs`, `test_status`, `test_pre_registration` (plan isteklerini de kapsar), `test_numbers`.
+- `oauth.py` içindeki `test_docs_mcp`: gerçek sayfalar ve PostgreSQL'in kökleriyle arama, `/mcp/docs` üzerinden.
 - `alerts.py`: `test_alerts`, `test_database_alert`, `test_watchdog`, `test_telegram` (sahte Telegram ve Discord alıcısı; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
 - `operations.py`: `FakeOutside` ile `test_operations` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member tarafı (gossip, sayılar, node'lardan uyarılar); `billing.py`, `oauth.py`, `native.py`, `faults.py` gate ve ayarlara dokunur. Giriş noktası: `__main__.py`.
@@ -251,3 +275,4 @@ Bu modül için C++ birim testi yok. Uçtan uca test edilir, `backend/tests/e2e/
 9. **Durum hızı**: `kDownToOpen`, `kGapToCount`, `ANSEKAI_STATUS_MINUTE`.
 10. **Ana sayfanın bir sahnesine yeni ayar**: `hero.cpp` içinde `hero::read`, frontend'de `lib/hero.ts` ve `admin-hero.tsx`, `test_hero`. Migration yok, sütun JSON'dur.
 11. `site_settings`'te her değişiklikten sonra: `site::load(database)` çağır.
+12. **Dokümanlarda nasıl arandığı**: ağırlıklar `docs_search.cpp`'nin başındaki sabitlerdir. Bir değişikliği gerçek sorularla dene, `test_docs_mcp` içinde bir listesi var. Anchor'lar, doküman sitesindeki `idOf`'un ürettikleriyle aynı kalmalı (oradaki `src/lib/markdown.ts`).

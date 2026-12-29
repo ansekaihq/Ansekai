@@ -8,7 +8,7 @@ Bu modül, frontend'in kökündeki dört dosyadır. Küçüklerdir ama her istek
 
 - `server.mjs` Next'i kendi node `http` sunucumuzun içinde başlatır. Her isteğe gerçek ziyaretçi adresini ve ortak bir sırrı yazar.
 - `src/proxy.ts` hiçbir sayfa çizilmeden önce çalışan kapıdır. Karar verir: kurulum, 404, girişe yönlendirme veya geçiş.
-- `next.config.ts` Next ayarlarını tutar: standalone derleme, güvenlik ve önbellek başlıkları, `/api`, `/oauth` ve `/mcp` isteklerini backend'e yollayan rewrite kuralları.
+- `next.config.ts` Next ayarlarını tutar: standalone derleme, güvenlik ve önbellek başlıkları, `/api`, `/oauth`, `/mcp` ve `/mcp/docs` isteklerini backend'e yollayan rewrite kuralları.
 - `package.json` ad, sürüm, script'ler ve bağımlılıkları tutar.
 
 Kelimeler. **main**, paneli ve veritabanını tutan sunucudur. **node** yalnızca oyun çalıştıran, sitesi olmayan sunucudur. **admin tarafı**, gizli bir ilk yol parçasının altındaki saklı panel bölümüdür. **Caddy**, üretimde önde duran web sunucusudur. **Tsunagi**, backend'in altındaki io_uring ağ motorudur; bu modülde kullanılmaz.
@@ -18,7 +18,7 @@ Kelimeler. **main**, paneli ve veritabanını tutan sunucudur. **node** yalnızc
 ```
 tarayıcı / Caddy  ->  server.mjs  ->  Next (next.config.ts rewrite, src/proxy.ts)  ->  sayfalar
                                           |
-                                          +-> C++ backend: /api/site, /api/admin/state, /api/*, /oauth/*, /mcp
+                                          +-> C++ backend: /api/site, /api/admin/state, /api/*, /oauth/*, /mcp, /mcp/docs
 ```
 
 - Onu kim çağırır: tarayıcı, üretimde Caddy. `deploy/systemd/ansekai-panel.service` birimi `node server.mjs` çalıştırır.

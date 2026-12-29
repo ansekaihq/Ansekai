@@ -16,9 +16,9 @@ tarayıcı/Caddy
    |
 server.mjs  name(): x-ansekai-client = clientOf(request), x-ansekai-frontend = ANSEKAI_FRONTEND_SECRET
    |
-Next işleyici -- beforeFiles: /oauth/*, /mcp, /.well-known/oauth-* ----> backend
+Next işleyici -- beforeFiles: /oauth/*, /mcp, /mcp/docs, /.well-known/oauth-* ----> backend
    |
-proxy.ts (matcher şunlar için atlar: api/, oauth/, mcp, _next/, characters/, models/, landing/, worlds/, draco/ dosyaları, logo/icon)
+proxy.ts (matcher şunlar için atlar: api/, oauth/, mcp, mcp/docs, _next/, characters/, models/, landing/, worlds/, draco/ dosyaları, logo/icon)
    |-- fetchSite() ---> GET /api/site
    |     kurulmamış: yerel değilse 404 rewrite; yerelse /setup
    |     role node -> 404

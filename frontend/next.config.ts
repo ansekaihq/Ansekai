@@ -39,11 +39,12 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     return {
-      // OAuth and the MCP server of AI assistants live on the backend too, before any page so the hidden admin path never takes them
+      // OAuth and the MCP servers of AI assistants live on the backend too, before any page so the hidden admin path never takes them
       // Caddy sends them there in production
       beforeFiles: [
         { source: "/oauth/:path*", destination: `${backendUrl}/oauth/:path*` },
         { source: "/mcp", destination: `${backendUrl}/mcp` },
+        { source: "/mcp/docs", destination: `${backendUrl}/mcp/docs` },
         { source: "/.well-known/oauth-authorization-server", destination: `${backendUrl}/.well-known/oauth-authorization-server` },
         { source: "/.well-known/oauth-protected-resource/:path*", destination: `${backendUrl}/.well-known/oauth-protected-resource/:path*` },
       ],

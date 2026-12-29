@@ -13,6 +13,7 @@ page.tsx (server)
   |-- TelegramCard  (client)  -> /api/account/telegram (+ /link, /unlink)
   |-- Notifications (shared component, components/notifications)
   |-- ConnectedApps (client)  -> /api/oauth/apps, /apps/revoke
+  |     `-- DocsAddress (client): the address /mcp/docs with a copy button, no call
   |-- Plan facts (inline) + link to /dashboard/plans
   `-- SpendLimit    (shared component, components/billing)
 account.module.css: styles for all of them
@@ -24,7 +25,7 @@ Page load:
 ```
 GET /dashboard/account
   AccountPage -> Suspense (null fallback) -> Account
-    Promise.all(getCurrentUser, getBilling, getGames)
+    getCurrentUser, then Promise.all(getBilling, getGames, siteOrigin)
     no user -> redirect("/login")
     else render cards with plain props
 ```

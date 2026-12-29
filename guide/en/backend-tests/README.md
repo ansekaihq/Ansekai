@@ -28,7 +28,7 @@ Nothing in the product calls this folder. It only calls the product.
 
 ```
 developer / CI                       (who calls the tests)
-  |  ctest                           -> 16 unit programs + the "e2e" test
+  |  ctest                           -> 17 unit programs + the "e2e" test
   |  python3 tests/e2e <binary>      -> the e2e runner (CI does this one directly)
   |  .github/scripts/backend-ci.sh   -> modes e2e, tsan, asan, fuzz
   v
@@ -111,6 +111,7 @@ Each row links to the part file that explains every function of that file. The p
 | `cache_test.cpp` | what goes when the cache gets smaller | [part 8](part-8.md#ansekaibackendtestscache_testcpp--what-goes-when-the-cache-gets-smaller) |
 | `code_test.cpp` | code, bodies and steps that end in time | [part 8](part-8.md#ansekaibackendtestscode_testcpp--code-bodies-and-steps-that-end-in-time) |
 | `crashes_test.cpp` | code the server died with | [part 8](part-8.md#ansekaibackendtestscrashes_testcpp--code-the-server-died-with) |
+| `docs_search_test.cpp` | the search over the docs | [part 8](part-8.md#ansekaibackendtestsdocs_search_testcpp-the-search-over-the-docs) |
 | `game_mail_test.cpp` | what may go into a mail of a game and where a connection may go | [part 8](part-8.md#ansekaibackendtestsgame_mail_testcpp-what-may-go-into-a-mail-and-where-it-may-go) |
 | `http_test.cpp` | HTTP parser, router and response head | [part 8](part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-and-response-head) |
 | `limits_test.cpp` | rate limiter and IP rules | [part 8](part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-and-ip-rules) |
@@ -138,7 +139,7 @@ For a list of every test function with one line about what it proves, see the en
 ## Reading order for a newcomer
 
 1. This file, then [ARCHITECTURE.md](../../../backend/tests/ARCHITECTURE.md) (the big picture).
-2. [Part 8](part-8.md): the small C++ unit tests (`cache_test`, `code_test`, `crashes_test`, `game_mail_test`, `http_test`, `limits_test`, `link_test`, `mail_pictures_test`, `members_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). They need no setup and are the easiest to read.
+2. [Part 8](part-8.md): the small C++ unit tests (`cache_test`, `code_test`, `crashes_test`, `docs_search_test`, `game_mail_test`, `http_test`, `limits_test`, `link_test`, `mail_pictures_test`, `members_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). They need no setup and are the easiest to read.
 3. [Part 1](part-1.md): CMake wiring, `auth_test`, `billing_test`, then the e2e runner, accounts, alerts, billing and the test clients.
 4. [Part 2](part-2.md): `harness.py` (the toolbox every e2e file uses), connections, content, fault tests, mails of games, games, Kumi.
 5. [Part 4](part-4.md), [part 5](part-5.md), [part 6](part-6.md), [part 3](part-3.md), [part 7](part-7.md): the rest of the e2e suites (network, OAuth/MCP, players, realtime, rooms, security, plugins, storage, soak, stress, native SDKs, latency, load, sync, website, worlds). Read the ones for the area you work on.

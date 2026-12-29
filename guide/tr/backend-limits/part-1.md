@@ -35,7 +35,7 @@ player request (players/routes.cpp)
 
 `check_rule` içinde sayaç, iki sabit zaman kovasından (bucket) oluşan kayan bir pencere (sliding window) kullanır: mevcut kova ve önceki kova. Sayım şudur: `previous * (1 - mevcut kovada ne kadar ilerlendiği) + current`. Bu sayıya bu istek de eklenince `max_requests` aşılırsa istek reddedilir. Kuralda `block_seconds > 0` ise anahtar ayrıca o süre boyunca engellenir.
 
-Diğer çağıranlar aynı sınıfı sabit yazılmış politikalarla kullanır: `auth/routes.cpp` içindeki kayıt sınırı (`too_many_sign_ups`), `site/site.cpp` içindeki site geneli sınır (`limited`), `players/routes.cpp` içindeki e-posta denetimi sınırı ve bir adresin bir oyundaki yanlış şifreleri. Her biri kendi `static` `Limiter` nesnesini tutar.
+Diğer çağıranlar aynı sınıfı sabit yazılmış politikalarla kullanır: `auth/routes.cpp` içindeki kayıt sınırı (`too_many_sign_ups`), `site/site.cpp` içindeki site geneli sınır (`limited`), `mcp/mcp.cpp` içinde bir adresin `/mcp/docs` çağrıları (`handle_docs`), `players/routes.cpp` içindeki e-posta denetimi sınırı ve bir adresin bir oyundaki yanlış şifreleri. Her biri kendi `static` `Limiter` nesnesini tutar.
 
 Yanlış şifreler `Guesses` üzerinden geçer: panel (`auth/routes.cpp`), adminin ikinci adımı (`auth/second_factor.cpp`) ve oyuncular (`players/routes.cpp`) birer `static` nesne tutar.
 
@@ -184,7 +184,7 @@ Reddedilen istekler sayılmaz. Not: kova, sabit saatin `now.time_since_epoch()` 
 #### `Limiter::check(std::string_view owner, const Policy &policy, std::string_view ip, Clock::time_point now)`
 Herkese açık giriş noktası. `owner`, hangi oyunun hangi modülü olduğunu söyler (örneğin `gameId|module`, `gameId|email`, `signup`, `site` ya da `site:auth`). Adımlar: `address_allowed` false ise saymadan `{403, "ip_blocked", 0}` döndür. Aksi halde `counted_source(ip)` hesapla. Her kural için anahtarı `counter_key` ile kur ve `check_rule` çağır. Önceki bir kural reddetmiş olsa bile her kural her zaman denetlenir ve sayılır. Dönen karar, en büyük `retry_after` değerine sahip reddedilen karardır (sonraki biri yalnızca kesin olarak daha büyükse kazanır). Kural yoksa status 0. Varsayılan `now`, `Clock::now()` değeridir.
 Anahtar window, max ve block değerlerini içerdiği için politikadaki bir kuralı değiştirmek yeni bir sayaç başlatır; eski sayaçlar temizlikle ölür.
-Çağıranlar: `players/routes.cpp` (modül kapısı, e-posta denetimi ve bir adresin yanlış şifreleri için `login`), `auth/routes.cpp` (`too_many_sign_ups`), `site/site.cpp` (`limited`), `worlds/routes.cpp` (`keep_upload`), `billing/billing.cpp` (`may_call`), `Guesses::take`.
+Çağıranlar: `players/routes.cpp` (modül kapısı, e-posta denetimi ve bir adresin yanlış şifreleri için `login`), `auth/routes.cpp` (`too_many_sign_ups`), `site/site.cpp` (`limited`), `mcp/mcp.cpp` (`handle_docs`), `worlds/routes.cpp` (`keep_upload`), `billing/billing.cpp` (`may_call`), `Guesses::take`.
 
 #### `Limiter::give_back(std::string_view owner, const Policy &policy, std::string_view ip, Clock::time_point now)`
 `check`'in saydığı ama sayılmaması gerektiği anlaşılan bir isteği geri alır: her kural için sayacı parçasının kilidi altında bulur ve `current` değerini bir azaltır. Bir önceki kovada sayılmış istek kalır, kendiliğinden biter. Bir engeli kaldırmaz. Çağıranlar: `Guesses::give_back`, `players/routes.cpp` (`login`).
@@ -243,7 +243,7 @@ Testler `Ansekai/backend/tests/limits_test.cpp` içindedir (bu parçanın dış�
 
 ## Nasıl değiştirilir
 
-1. Bir kurala yeni alan eklemek (örneğin istek başına maliyet): alanı `limits.hpp` içindeki `Rule`'a ekleyin, `parse_policy` içinde `read_number` ile (yeni bir `k...` sınır sabitiyle) okuyun, `check_rule` içinde kullanın ve değişen değerler eski sayaçları yeniden kullanmasın diye `counter_key` içinde kurulan anahtara ekleyin. `Rule`'u süslü parantez ilklendirmesiyle kuran kodun (`auth/routes.cpp`, `site/site.cpp`, `players/routes.cpp`) alan sırasına bağlı olduğunu unutmayın; yeni alanları varsayılan değerle sona ekleyin.
+1. Bir kurala yeni alan eklemek (örneğin istek başına maliyet): alanı `limits.hpp` içindeki `Rule`'a ekleyin, `parse_policy` içinde `read_number` ile (yeni bir `k...` sınır sabitiyle) okuyun, `check_rule` içinde kullanın ve değişen değerler eski sayaçları yeniden kullanmasın diye `counter_key` içinde kurulan anahtara ekleyin. `Rule`'u süslü parantez ilklendirmesiyle kuran kodun (`auth/routes.cpp`, `site/site.cpp`, `mcp/mcp.cpp`, `players/routes.cpp`) alan sırasına bağlı olduğunu unutmayın; yeni alanları varsayılan değerle sona ekleyin.
 2. Bir sınırı değiştirmek (örneğin 20 kurala izin vermek): `limits.cpp` başındaki `kMaxRules` (ya da ilgili sabit) değerini değiştirin. Sayıyı anan panele ve dokümanlara bakın.
 3. Üçüncü bir kapsam türü eklemek (örneğin oyun-kullanıcı başına): `Scope`'a bir değer ekleyin, metnini `parse_policy` içinde kabul edin ve `counter_key` içinde ele alın.
 4. Yeni bir rotayı sınırlamak: o rotanın dosyasında bir `static ansekai::limits::Limiter limiter;` tutun, bir `Policy` kurun (`site/site.cpp`'nin yaptığı gibi) ve `limiter.check(owner, policy, ip)` çağırın; `status != 0` ise `verdict.status`, `verdict.code` ve `retryAfter` ile yanıt verin.

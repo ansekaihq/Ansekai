@@ -35,7 +35,7 @@ player request (players/routes.cpp)
 
 Inside `check_rule` the counter uses a sliding window made of two fixed time buckets (the current one and the previous one). The count is `previous * (1 - how far we are into the current bucket) + current`. If that count plus this request goes over `max_requests`, the request is refused. If the rule has `block_seconds > 0`, the key is also blocked for that long.
 
-Other callers use the same class with hard-coded policies: the sign-up limit in `auth/routes.cpp` (`too_many_sign_ups`), the site-wide limit in `site/site.cpp` (`limited`), and in `players/routes.cpp` the email-check limit and the wrong passwords of one address in a game. Each of them keeps its own static `Limiter`.
+Other callers use the same class with hard-coded policies: the sign-up limit in `auth/routes.cpp` (`too_many_sign_ups`), the site-wide limit in `site/site.cpp` (`limited`), the calls of an address to `/mcp/docs` in `mcp/mcp.cpp` (`handle_docs`), and in `players/routes.cpp` the email-check limit and the wrong passwords of one address in a game. Each of them keeps its own static `Limiter`.
 
 Wrong passwords go through `Guesses`: the panel (`auth/routes.cpp`), the second step of the admin (`auth/second_factor.cpp`) and the players (`players/routes.cpp`) each keep a static one.
 
@@ -184,7 +184,7 @@ Refused requests are not counted. Note: the bucket is based on `now.time_since_e
 #### `Limiter::check(std::string_view owner, const Policy &policy, std::string_view ip, Clock::time_point now)`
 The public entry. `owner` says which module of which game (for example `gameId|module`, `gameId|email`, `signup`, `site` or `site:auth`). Steps: if `address_allowed` is false, return `{403, "ip_blocked", 0}` without counting. Otherwise compute `counted_source(ip)`. For every rule build the key with `counter_key` and call `check_rule`. Every rule is always checked and counted, even if an earlier one refused. The verdict returned is the refused one with the largest `retry_after` (a later one wins only if strictly larger). No rules means status 0. The default `now` is `Clock::now()`.
 Because the key includes window, max and block, changing a rule in the policy starts a fresh counter; old counters die by the cleanup.
-Callers: `players/routes.cpp` (module gate, the email check, and `login` for the wrong passwords of an address), `auth/routes.cpp` (`too_many_sign_ups`), `site/site.cpp` (`limited`), `worlds/routes.cpp` (`keep_upload`), `billing/billing.cpp` (`may_call`), `Guesses::take`.
+Callers: `players/routes.cpp` (module gate, the email check, and `login` for the wrong passwords of an address), `auth/routes.cpp` (`too_many_sign_ups`), `site/site.cpp` (`limited`), `mcp/mcp.cpp` (`handle_docs`), `worlds/routes.cpp` (`keep_upload`), `billing/billing.cpp` (`may_call`), `Guesses::take`.
 
 #### `Limiter::give_back(std::string_view owner, const Policy &policy, std::string_view ip, Clock::time_point now)`
 Takes back a request that `check` counted and that turned out not to count: for every rule it finds the counter under its shard lock and lowers `current` by one. A request that was counted in the bucket before this one stays, it runs out by itself. A block isn't lifted. Callers: `Guesses::give_back`, `players/routes.cpp` (`login`).
@@ -243,7 +243,7 @@ The tests are in `Ansekai/backend/tests/limits_test.cpp` (outside this chunk).
 
 ## How to change it
 
-1. Add a new field to a rule (for example a cost per request): add the field to `Rule` in `limits.hpp`, read it in `parse_policy` with `read_number` (with a new `k...` limit constant), use it in `check_rule`, and include it in the key built in `counter_key` so changed values do not reuse old counters. Remember that code building `Rule` by brace initialization (`auth/routes.cpp`, `site/site.cpp`, `players/routes.cpp`) depends on field order; add new fields at the end with a default.
+1. Add a new field to a rule (for example a cost per request): add the field to `Rule` in `limits.hpp`, read it in `parse_policy` with `read_number` (with a new `k...` limit constant), use it in `check_rule`, and include it in the key built in `counter_key` so changed values do not reuse old counters. Remember that code building `Rule` by brace initialization (`auth/routes.cpp`, `site/site.cpp`, `mcp/mcp.cpp`, `players/routes.cpp`) depends on field order; add new fields at the end with a default.
 2. Change a limit (for example allow 20 rules): change `kMaxRules` (or the matching constant) at the top of `limits.cpp`. Check the panel and docs that quote the number.
 3. Add a third kind of scope (for example per game-user): add a value to `Scope`, accept its string in `parse_policy`, and handle it in `counter_key`.
 4. Rate-limit a new route: in that route's file keep a `static ansekai::limits::Limiter limiter;`, build a `Policy` (like `site/site.cpp` does) and call `limiter.check(owner, policy, ip)`; on `status != 0` answer with `verdict.status`, `verdict.code` and `retryAfter`.

@@ -11,7 +11,7 @@ Sözlük: Burada "ticket", sunucunun bir e-posta kodu gönderdikten sonra geri v
 ```
 browser GET /dashboard/account
   -> AccountPage (server)  -> Suspense -> Account (async server)
-       Promise.all: getCurrentUser, getBilling, getGames   (lib/auth)
+       getCurrentUser, then Promise.all: getBilling, getGames, siteOrigin   (lib/auth, lib/site)
        no user -> redirect("/login")
        renders: ProfileCard, EmailCard, TelegramCard, Notifications box,
                 ConnectedApps, Plan facts, SpendLimit (maybe)
@@ -32,12 +32,12 @@ Next'in yönlendiricisi (router) tarafından `/dashboard/account` adresi için �
 Tarayıcı sekmesi başlığını "Account · Ansekai" yapar.
 
 #### `Account()` (async, private)
-Mevcut kullanıcıyı çeker (`@/lib/auth` içinden `getCurrentUser`). Kullanıcı yoksa `redirect("/login")` çağırır. Fatura bilgisini ve oyun listesini ancak ondan sonra paralel olarak çeker (`getBilling`, `getGames`): hesap olmadan `getGames` hata fırlatır. Bir plan etiketi hesaplar: `user.plan === "unlimited"` ise "Unlimited", değilse `plans` içindeki (`@/lib/site-data`) eşleşen kaydın `name` değeri, o da yoksa ham plan id'si. Şunları çizer:
+Mevcut kullanıcıyı çeker (`@/lib/auth` içinden `getCurrentUser`). Kullanıcı yoksa `redirect("/login")` çağırır. Fatura bilgisini ve oyun listesini ancak ondan sonra paralel olarak çeker (`getBilling`, `getGames`), sitenin adresiyle birlikte (`siteOrigin`): hesap olmadan `getGames` hata fırlatır. Bir plan etiketi hesaplar: `user.plan === "unlimited"` ise "Unlimited", değilse `plans` içindeki (`@/lib/site-data`) eşleşen kaydın `name` değeri, o da yoksa ham plan id'si. Şunları çizer:
 - `ProfileCard`: email, displayName, avatar ile.
 - `EmailCard`: email ve `hasPassword={user.hasPassword !== false}` ile (yani alan yoksa "parolası var" sayılır).
 - `TelegramCard` (sunucuda bot yoksa hiçbir şey çizmez).
 - Ortak `Notifications` bileşenini kullanan bir Bildirimler bölümü; plan "solo" ise `solo` true, ayrıca email ve `row` yerleşimi.
-- `ConnectedApps`.
+- `docsAddress` ile `ConnectedApps`: sitenin adresi ve `/mcp/docs`.
 - Bir Plan bölümü: plan adı ve `/dashboard/plans` adresine bir "Change" bağlantısı (unlimited için gizli), ayrıca oyun sayısı: `gameLimit` null ise sadece sayı, değilse "N of limit".
 - `SpendLimit` (initial = `billing.overage`); yalnızca `billing.enabled` ise ve plan unlimited değilse.
 
@@ -106,12 +106,19 @@ Kullanıcının OAuth ile izin verdiği programları (Ansekai'nin kendi OAuth 2.
 #### `App` (tip)
 `client` (client id), `name`, `uri`, `logo` (programın kayıt sırasında gönderdikleri, çoğunlukla boş), `scopes` (string listesi), `games` (`{id, name}` listesi ya da her oyun anlamına gelen null), `createdAt`, `lastUsedAt` (ya da null).
 
-#### `ConnectedApps()`
+#### `ConnectedApps({ docsAddress })`
 State: `apps` (yüklenirken null), `removing` (kaldırılmakta olan client id), `error`.
 - Mount'ta effect: GET `/api/oauth/apps`; ok değilse ya da istisnada "Connected apps couldn't load." ayarlar. Başarıda `apps` değerini `answer.apps` ile ayarlar.
 - `remove(app)`: `/api/oauth/apps/revoke` adresine JSON `{ client }` POST eder. ok ise uygulamayı yerel listeden çıkarır; değilse "<name> couldn't be disconnected, try again." gösterir. `removing` değerini temizler.
 - Çizim: null iken ve hata yokken "Loading..."; liste boşsa boş bir metin; aksi halde her uygulama için bir satır: `AppMark` (küçük), ad, oyunlar (adlar virgülle birleştirilir, liste boşsa "No games", null ise "Every game") ve kapsamlar (scopes), `toLocaleString()` ile son kullanım zamanı ya da "Not used yet" ve bir Disconnect düğmesi (kaldırılırken metni "Disconnecting..." olur ve devre dışıdır).
 - `uri` tipe okunur ama gösterilmez (belirsiz: bu dosyada kullanımı yok).
+- Listenin altında her zaman: aldığı adresle `DocsAddress`.
+
+### `Ansekai/frontend/src/app/dashboard/account/docs-address.tsx` — bir yapay zekâ asistanı için dokümanlar
+Bağlı uygulamalar kartında tek bir satır. Dokümanların hesap istemeyen, kendi MCP sunucusu vardır ([backend-mcp](../backend-mcp/part-1.md#response-handle_docsconst-request-request)); bu yüzden onu kullanan bir asistan listede hiç görünmez.
+
+#### `DocsAddress({ address })`
+Adresi ve onu kopyalayan bir düğmeyi gösterir. Düğme iki buçuk saniye "Copied" der, tarayıcı izin vermediyse "Couldn't copy".
 
 ### `Ansekai/frontend/src/app/dashboard/account/account.module.css` — stiller (parçada yok, tek satır)
 Tüm kartlar için CSS modülü: sayfa, giriş cümlesi, yığın (stack), kart, gerçekler listesi (facts), profil/avatar, satır içi formlar ve alanlar, düğmeler (`primary`, `quiet`, `link`), satırlar, `problem`/`note` mesajları ve uygulamalar listesi.

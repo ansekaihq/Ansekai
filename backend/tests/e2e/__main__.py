@@ -166,6 +166,7 @@ PLAN = [
     Step(website, website.test_site, needs="admin"),
     Step(website, website.test_hero, needs="admin"),
     Step(website, website.test_docs, needs="admin"),
+    Step(oauth, oauth.test_docs_mcp, needs="admin"),
     Step(website, website.test_pre_registration, needs="admin"),
     Step(jams, jams.test_jams, needs="admin"),
     Step(jams, jams.test_jam_places, needs="admin"),

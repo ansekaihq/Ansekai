@@ -53,7 +53,7 @@ Two kinds of guide files exist for every module:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | The build recipe. Builds `ansekai_core` and the executable `ansekai`. `cmake/luau-saturate.cmake` and `cmake/luau-time.cmake` patch Luau after download, `cmake/box2d-pairs.cmake` and `cmake/box2d-hits.cmake` Box2D, `cmake/jolt-trees.cmake` Jolt |
 | `src/` and `include/ansekai/` | The source (`.cpp`) and the headers (`.hpp`), one folder per module |
-| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (205 files at the time of writing, the last is `205_jams_by_code_docs.sql`). [guide](../backend-migrations/README.md) |
+| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (208 files at the time of writing, the last is `208_docs_mcp_docs.sql`). [guide](../backend-migrations/README.md) |
 | `cql/` | Four CQL files for ScyllaDB: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Unit tests, the end to end tests in Python, and fuzzers. [guide](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Local development files: test certificates, mail logo, and the default folders where Kura keeps files and the disk cache |
@@ -76,7 +76,7 @@ Each row: the module, what it does in one line, then its guide and architecture 
 | `scylla` | The ScyllaDB side: usage and logs shared by all servers | [backend-scylla](../backend-scylla/README.md) | [file](../../../backend/src/scylla/ARCHITECTURE.md) |
 | `auth` | "Who is asking?" for panel accounts: sign-up, sign-in, sessions | [backend-auth](../backend-auth/README.md) | [file](../../../backend/src/auth/ARCHITECTURE.md) |
 | `oauth` | General OAuth 2.1 so programs can act for an owner. The MCP server is its first client | [backend-oauth](../backend-oauth/README.md) | [file](../../../backend/src/oauth/ARCHITECTURE.md) |
-| `mcp` | The remote MCP endpoint at `/mcp` for AI assistants | [backend-mcp](../backend-mcp/README.md) | [file](../../../backend/src/mcp/ARCHITECTURE.md) |
+| `mcp` | The remote MCP endpoint at `/mcp` for AI assistants, and `/mcp/docs` for the docs without an account | [backend-mcp](../backend-mcp/README.md) | [file](../../../backend/src/mcp/ARCHITECTURE.md) |
 | `players` | Players of a game: register, login, guest, Google, tokens, codes by mail, the gate for game calls | [backend-players](../backend-players/README.md) | [file](../../../backend/src/players/ARCHITECTURE.md) |
 | `games` | Games of a developer: create, modules, plan limits, purge | [backend-games](../backend-games/README.md) | [file](../../../backend/src/games/ARCHITECTURE.md) |
 | `limits` | The small gate: "may this client come in right now?" (rate limits and rules) | [backend-limits](../backend-limits/README.md) | [file](../../../backend/src/limits/ARCHITECTURE.md) |

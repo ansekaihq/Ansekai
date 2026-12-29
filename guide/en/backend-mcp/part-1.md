@@ -4,7 +4,7 @@
 
 Ansekai is a backend for multiplayer games (accounts, saves, realtime data, rooms, files). This module adds a small server inside the Ansekai backend that speaks MCP, the Model Context Protocol. MCP is the way an AI assistant (Claude Code, Cursor and similar) talks to outside tools. The assistant sends a JSON-RPC message ("JSON-RPC" = a JSON object with `jsonrpc`, `id`, `method`, `params`) and gets a JSON answer back.
 
-The server lives at one URL: `/mcp`. It is "Streamable HTTP without streams": each call is one HTTP POST with one request and one answer. No long-lived stream, no session.
+The server lives at one URL: `/mcp`. It is "Streamable HTTP without streams": each call is one HTTP POST with one request and one answer. No long-lived stream, no session. A second server at `/mcp/docs` holds the public docs for everybody, without a token and with only two tools.
 
 The key idea: a tool is not new logic. Nearly every tool just calls a route of the panel API (the HTTP API the Ansekai web panel uses, `/api/game/...`) inside the same process, using the same OAuth token. So the assistant can never do more than the scopes and the games that the user allowed when they connected it. Scopes are named permissions such as `games:read` or `code:write`. Kumi = the server-side scripting of Ansekai: Luau plugins, loops and room templates (a plugin is server code that answers client calls, a loop runs every tick, a room template describes a game room).
 
@@ -32,6 +32,8 @@ Assistant --POST /mcp (Bearer token, JSON-RPC)--> handle()
                        Response -> clipped to 60 KB -> {content:[text], isError}
 ```
 
+`POST /mcp/docs` goes to `handle_docs()` instead: no token, a limit for each address, a small body, then the same protocol over the two tools of the docs.
+
 Example: the assistant calls `list_code` with `{"gameId":"abc","kind":"plugin"}`. The tool picks the `plugin` row of `kKinds`, and calls `GET /api/game/plugins?id=abc` through the router with the same token. The panel route checks the token again. The text it returns goes back to the assistant.
 
 Errors from tools are not HTTP errors. They come back as a normal 200 answer with `"isError": true` and a text message, so the assistant can read it and react. Protocol errors (unknown tool, unknown method) are JSON-RPC errors, also with HTTP 200.
@@ -43,18 +45,22 @@ Errors from tools are not HTTP errors. They come back as a normal 200 answer wit
 It includes only `ansekai/http/router.hpp` and declares one function in namespace `ansekai::mcp`.
 
 #### `void add_routes(http::Router &router)`
-Registers the four `/mcp` routes. It also stores a pointer to the router, because tools later call panel routes through it. Called once from `main.cpp` at startup. The router must outlive the program's request handling (the pointer is kept forever).
+Registers the four routes of `/mcp` and the four of `/mcp/docs`. It also stores a pointer to the router, because tools later call panel routes through it. Called once from `main.cpp` at startup. The router must outlive the program's request handling (the pointer is kept forever).
 
 ### `backend/src/mcp/mcp.cpp` — the whole server
 
-Uses `ansekai::db` (database), `ansekai::logs`, `ansekai::oauth` and nlohmann `json` (aliased `json`). Everything except `add_routes` lives in an anonymous namespace (private to the file).
+Uses `ansekai::db` (database), `ansekai::limits`, `ansekai::logs`, `ansekai::oauth`, `ansekai::site` (the settings and the search over the docs) and nlohmann `json` (aliased `json`). Everything except `add_routes` lives in an anonymous namespace (private to the file).
 
 #### Top-level constants (outside the anonymous namespace)
 
 - `kMaxResultSize` = 60 * 1024 bytes. Longest answer text sent to the assistant. More only fills its context.
-- `kMaxQuerySize` = 200. Longest `search_docs` query.
+- `kMaxQuerySize` = 500 bytes. Longest `search_docs` query, a question of a few sentences.
+- `kMaxSections` = 8. Most sections in an answer of `search_docs`.
+- `kMaxDocsBody` = 16 * 1024 bytes. Largest body at `/mcp/docs`.
+- `kDocsCalls` = 60 calls in 60 seconds from one address (`Scope::SameIp`, no block time) at `/mcp/docs`.
 - `kProtocols` = `"2025-11-25"`, `"2025-06-18"`, `"2025-03-26"`, `"2024-11-05"`. MCP versions the server accepts. The first is the newest and is the fallback.
 - `kInstructions` = a text sent in `initialize`. It tells the assistant: start with `list_games`, read docs with `search_docs`/`read_doc` before client code, server code is Kumi, use `save_code`, `test_code`, and `publish_code` only when the user wants it live, and tools that change a live game ask the user first.
+- `kDocsInstructions` = the same for `/mcp/docs`: what Ansekai is, that nothing here reaches a game or an account, search first, name the address of the page that was used, and say so when the docs don't have the answer.
 
 #### `const Router *router`
 Pointer set by `add_routes`. Used only by `call`. Null before `add_routes` (not reachable then, since the routes do not exist yet).
@@ -89,7 +95,7 @@ An answer as JSON text. A letter that is no UTF-8 becomes a replacement mark, it
 #### `Result call(const Request &original, std::string_view method, std::string path, std::string query = "", const json &body = nullptr)`
 The heart of the module. Calls a panel route in process.
 
-1. If the path does not start with `/api/docs`: asks `oauth::route_scope(method, path)` which scope the route needs. No scope (the route is not one tokens may use) gives `"Not allowed: ... is not a route an assistant can use."`. Then `oauth::bearer_access(original)` must contain that scope, else `"Not allowed: this needs the X scope..."` so the assistant can tell the user what to allow. Docs routes skip this (the docs are public).
+1. Asks `oauth::route_scope(method, path)` which scope the route needs. No scope (the route is not one tokens may use) gives `"Not allowed: ... is not a route an assistant can use."`. Then `oauth::bearer_access(original)` must contain that scope, else `"Not allowed: this needs the X scope..."` so the assistant can tell the user what to allow.
 2. Builds an inner `Request`: method, path, query, body (the JSON dumped, empty if null), headers `Authorization` (copied from the original) and `Content-Type: application/json`, and copies `peer` and `secure`.
 3. Runs `router->handle(inner)`.
 4. 401 or 403 becomes a "Not allowed ... connect again" error. Other status 400 and up becomes `"Error <status>: <body>"` with `error = true`. Else the body is the result.
@@ -117,11 +123,18 @@ Schema of the optional `settings` object of `create_code` and `save_code`: integ
 #### `json with_settings(const json &args, json body)`
 If `args.settings` is an object, copies each key into `body` (overwriting same keys). Returns the body. So settings are sent flat in the POST body.
 
-#### `std::vector<Tool> make_tools()`
-Builds the list of tools once. Each tool, in source order:
+#### `std::string address_of(slug, anchor)` and `json with_address(value, slug, anchor)`
+The public address of a page: `docs_url` of the settings without its last `/`, then `/slug` and `#anchor`. Empty when the admin gave no address of the docs. `with_address` adds it to an answer as `url`, or leaves it out.
 
-- **`search_docs`** (no scope, read-only). Argument `query` (1..200 chars, else `missing("query")`). Lowercases it, splits on space, tab and `, . ; : ? !`, keeps words of 2+ characters, at most 8 words. Reads all published docs (`SELECT slug, title, section, body FROM docs WHERE published ORDER BY position, title`). For each page score = per word: +5 if in title+section, +2 if in body. Pages with score above 0 are hits with a piece of the body of at most 400 bytes, whole letters only, starting about 120 bytes before the first match (`first` is the smallest found position). Hits sorted by score (stable, so docs order breaks ties), top 8 returned as `{"pages": [...]}`. If nothing matched: returns `pages: []`, a note, and `all` (slug, title, section of every page) so the assistant can choose. Edge: `first` is taken with `std::min` over positions, so a word not found (`npos`) does not lower it. Reads the database directly, not through a route.
-- **`read_doc`** (no scope). Argument `slug`. Calls `GET /api/docs/page?slug=...`. Docs paths skip the scope check in `call`.
+#### `std::vector<Tool> make_docs_tools()`
+The two tools of the docs. `/mcp/docs` has only these, `make_tools()` starts with them. Neither has a scope, neither calls a route or looks at the `Access` it gets. Both read `site::docs::current()`, the index of the published pages (see [backend-site](../backend-site/part-1.md#srcsitedocs_searchcpp--the-search-over-the-docs)).
+
+- **`search_docs`** (no scope, read-only). Argument `query`, a question or words (1 to 500 bytes, else `missing`). Answers `{"results": [...]}` with up to 8 sections, the best first: `slug`, `title` and `section` of the page, the `heading` (empty for the start of a page), its `url` and a `piece` of at most 600 bytes around the best place. If nothing matched: `results: []`, a note, and `all` (slug, title, section of every page) so the assistant can choose.
+- **`read_doc`** (no scope, read-only). Argument `slug`, optional `heading` of at most 500 bytes. Answers `{"doc": {slug, title, section, url, body}}` with the Markdown of the page, or with `heading` only that section and what stands below it (`site::docs::below`). The heading may be written in any case, or be its anchor. A page that isn't there is an error; for a heading that isn't there the error lists the ones the page has.
+
+#### `std::vector<Tool> make_tools()`
+Builds the list of tools of `/mcp` once: the two of the docs, then these, in source order:
+
 - **`list_games`** (`games:read`). SQL: games owned by the token's user, not deleted, ordered by `created_at`; keeps only games `reaches_game` allows. Returns `{"games":[{id,name,created (YYYY-MM-DD UTC)}]}`.
 - **`get_game`** (`games:read`). `gameId`. `GET /api/game?id=`. Settings of a game: modules, auth, SDK keys, limits.
 - **`create_game`** (`games:write`, not read-only). `name` required, `region` optional. `POST /api/games`. The description says it only works when the user allowed every game.
@@ -146,6 +159,9 @@ Builds the list of tools once. Each tool, in source order:
 #### `const std::vector<Tool> &tools()`
 Returns a function-local static, built once by `make_tools()` on first use (thread-safe in C++). Same list for everyone.
 
+#### `const std::vector<Tool> &docs_tools()`
+The same for `make_docs_tools()`. It is a list of its own and not `tools()` with a filter, so a tool that is added to `make_tools()` never gets to `/mcp/docs` by itself.
+
 #### `bool allowed(const Tool &tool, const Access &access)`
 True when the tool has no scope or the token's `scopes` include it. Used in `tools/list` and `tools/call`.
 
@@ -167,35 +183,46 @@ JSON-RPC success object.
 #### `json tool_json(const Tool &tool)`
 The MCP description of a tool: name, title, description, `inputSchema`, and `annotations` (title, `readOnlyHint`, `destructiveHint`, `openWorldHint` always false).
 
-#### `Response handle(const Request &request)`
-The request handler of `POST /mcp`; described in the flow above. Details:
-- `initialize`: answers with the asked `protocolVersion` if it is in `kProtocols`, else the newest. Capabilities: tools with `listChanged: false`. `serverInfo`: name `ansekai`, title `Ansekai`, version from the macro `ANSEKAI_VERSION` (defined by the build). Plus `kInstructions`.
+#### `struct Desk`
+What one of the two addresses is: `info` (the `serverInfo` of its answer), `instructions` and a reference to its list of `tools`.
+
+#### `Response reply(const Request &request, const Desk &desk, const Access &access)`
+Answers one message for a desk. Both handlers end here. Details:
+- `initialize`: answers with the asked `protocolVersion` if it is in `kProtocols`, else the newest. Capabilities: tools with `listChanged: false`. Plus `serverInfo` and the instructions of the desk.
 - `ping`: empty result.
 - `tools/list`: only allowed tools.
 - `tools/call`: `name` and `arguments` (non-object arguments become `{}`). Unknown or not allowed tool: JSON-RPC error -32602 "Unknown tool: name" (a tool without the scope looks unknown on purpose).
 - anything else: -32601.
 - Messages without `id` (notifications) get `202` with an empty body, even for an unknown method. Batches (JSON arrays) are rejected as invalid request (the message must be an object), and so is an `id` that is a list or an object.
-- Auth runs before parsing, so a bad token never sees parse errors.
+
+#### `Response handle(const Request &request)`
+The request handler of `POST /mcp`; described in the flow above. Takes the `Access` of the token or answers `unauthorized`, then `reply` with `tools()`. `serverInfo`: name `ansekai`, title `Ansekai`, version from the macro `ANSEKAI_VERSION` (defined by the build). Auth runs before parsing, so a bad token never sees parse errors.
+
+#### `Response handle_docs(const Request &request)`
+The request handler of `POST /mcp/docs`. The gate of the site ran before it like before every route: a private site, a node and a server that isn't set up answer 404 here as they do at `GET /api/docs`.
+1. Counts the call for its address (`kDocsCalls`, an IPv6 address counts as its /64). Above the limit: 429 with `{"error":"rate_limited","retryAfter":seconds}` and the header `Retry-After`. The panel on this machine (`site::is_local`) isn't counted.
+2. Refuses a body over `kMaxDocsBody` with 413 `body_too_large`.
+3. `reply` with `docs_tools()` and an empty `Access{}`. The `Authorization` header is never read, so a token opens nothing more and a wrong one closes nothing. `serverInfo` is `ansekai-docs`, `Ansekai Docs`, version `1`: which build runs is told only to an account.
 
 #### `Response preflight(const Request &)`
-CORS preflight for `OPTIONS /mcp`: 204 with allowed methods `POST, OPTIONS`, allowed headers `Content-Type, Authorization, Mcp-Protocol-Version, Mcp-Session-Id`, exposed `WWW-Authenticate`, max age 86400. Allows any origin (`*`); this is safe because access depends on the bearer token, not cookies.
+CORS preflight for `OPTIONS /mcp` and `OPTIONS /mcp/docs`: 204 with allowed methods `POST, OPTIONS`, allowed headers `Content-Type, Authorization, Mcp-Protocol-Version, Mcp-Session-Id`, exposed `WWW-Authenticate`, max age 86400. Allows any origin (`*`); this is safe because access depends on the bearer token, not cookies, and the docs are public.
 
 #### `Response no_stream(const Request &)`
-For `GET` and `DELETE /mcp`: 405 `method_not_allowed` with `Allow: POST, OPTIONS`. There is no stream or session to open or close.
+For `GET` and `DELETE` of both addresses: 405 `method_not_allowed` with `Allow: POST, OPTIONS`. There is no stream or session to open or close.
 
 #### `void ansekai::mcp::add_routes(Router &routes)` (definition)
-Sets `router = &routes` and registers `POST /mcp` (`RouteMode::Blocking`, because tools do database work and call other routes), `OPTIONS /mcp`, `GET /mcp`, `DELETE /mcp`.
+Sets `router = &routes` and registers `POST /mcp` (`RouteMode::Blocking`, because tools do database work and call other routes) and `POST /mcp/docs` (`Blocking` too, the index asks the database whether a page changed), then `OPTIONS`, `GET` and `DELETE` for both.
 
 ## Settings, constants and limits
 
 | name | value | meaning |
 |---|---|---|
 | `kMaxResultSize` | 61440 bytes | answer text cap, then cut with a note |
-| `kMaxQuerySize` | 200 | longest docs search query |
+| `kMaxQuerySize` | 500 bytes | longest docs search query, and the longest heading of `read_doc` |
+| `kMaxSections` | 8 | most sections in an answer of `search_docs` |
+| `kMaxDocsBody` | 16384 bytes | largest body at `/mcp/docs` |
+| `kDocsCalls` | 60 in 60 s, by address | limit of `/mcp/docs` |
 | `kProtocols` | 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 | accepted MCP versions, first is the default |
-| search words | max 8, min 2 chars | `search_docs` parsing |
-| search results | max 8 pages, a piece of at most 400 bytes | `search_docs` output |
-| title / body score | +5 / +2 per word | `search_docs` ranking |
 | CORS max age | 86400 s | preflight cache |
 | default metrics range | `24h` | `get_metrics` |
 | JSON-RPC codes | -32700, -32600, -32601, -32602 | parse, invalid request, method not found, unknown tool |
@@ -205,9 +232,10 @@ Scopes used by tools: `games:read`, `games:write`, `code:read`, `code:write`, `c
 
 ## Things that bite
 
-- Security lives in the panel routes and in `oauth::route_scope`, not in the tools. The tools that read the database directly (`search_docs`, `list_games`, `read_logs`) must check access themselves (`reaches_game`, `owns`). A new direct-database tool must do the same.
+- Security lives in the panel routes and in `oauth::route_scope`, not in the tools. The tools that read the database directly (`list_games`, `read_logs`) must check access themselves (`reaches_game`, `owns`). A new direct-database tool must do the same.
+- Everything in `make_docs_tools()` is open to anybody on the internet. A tool there must not use `call`, `Access` or anything of an account.
 - `call` only forwards the `Authorization` header. If the panel route needs other headers or cookies, it will not see them.
-- `call_api` has no scope of its own, so it shows to every token. Safety comes from `call`'s route scope check. Never skip that check for paths other than `/api/docs`.
+- `call_api` has no scope of its own, so it shows to every token. Safety comes from `call`'s route scope check. Never skip that check.
 - A tool without the scope is hidden in `tools/list` and answers "Unknown tool" in `tools/call`. The `call` check gives the more helpful "needs the X scope" message only for tools that are visible.
 - `escaped` must be used on every value put into a query string by hand.
 - `clipped` can cut JSON in the middle; the assistant gets the "(cut ...)" note but not valid JSON.
@@ -224,3 +252,4 @@ Scopes used by tools: `games:read`, `games:write`, `code:read`, `code:write`, `c
 3. **Add a new kind of server code.** Add a row to `kKinds` (and change `std::array<Kind, 3>` to 4), add the name to the `enum` in `kKind`, and make sure the matching panel routes exist (`list`, `detail`, `base/create|save|test|publish|delete`). `test_code` has its own check that rejects `room` and its own `plugin` branch, so look at it too.
 4. **Support a new MCP protocol version.** Add the string to the front of `kProtocols` (first is the fallback). Check that the answers still fit that version.
 5. **Change the answer size.** Change `kMaxResultSize`. Remember `search_docs` and `read_code` already use `clipped`.
+6. **Change how the docs are searched.** That is `backend/src/site/docs_search.cpp`, both addresses use it.

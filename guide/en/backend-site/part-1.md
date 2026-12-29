@@ -71,7 +71,7 @@ Account page -> POST /api/account/telegram/link -> a code (10 min) in telegram_c
 user opens the link, bot gets "/start CODE" -> run_telegram() -> hear() -> user_telegram row
 ```
 
-The docs flow: the admin creates/saves/moves/deletes docs with `POST /api/admin/docs/*`; the docs site reads `GET /api/docs` (menu) and `GET /api/docs/page?slug=...`.
+The docs flow: the admin creates/saves/moves/deletes docs with `POST /api/admin/docs/*`; the docs site reads `GET /api/docs` (menu) and `GET /api/docs/page?slug=...`. AI assistants ask the same pages through `/mcp` and `/mcp/docs`: `docs_search.cpp` finds the sections that answer a question.
 
 The numbers flow: every minute the main calls `count_numbers`, which asks every alive node `GET /api/network/numbers` with a short ticket, adds up the answers into `last_numbers`; the landing reads `GET /api/site/numbers`.
 
@@ -365,6 +365,41 @@ Errors: 400 `invalid_slug`, `invalid_title` (empty or over 120), `invalid_sectio
 #### `add_doc_routes(router)`
 Registers the eight routes: `GET /api/docs`, `GET /api/docs/page`, `GET /api/admin/docs`, `GET /api/admin/doc`, `POST /api/admin/docs/create|save|move|delete`.
 
+### `src/site/docs_search.cpp` — the search over the docs
+
+With its header `include/ansekai/site/docs_search.hpp`, namespace `ansekai::site::docs`. AI assistants ask the docs through the tools `search_docs` and `read_doc` of [backend-mcp](../backend-mcp/part-1.md#stdvectortool-make_docs_tools), this file finds the answer. It looks at the sections of the pages and not at whole pages: "room tick rate" should lead to the table with the tick rates, not to 14 KB about rooms.
+
+The docs are a few hundred kilobytes, so the index lives in memory and there is no table and no search engine for it. PostgreSQL gives two things that it has anyway: the stems of English words, and the version of every row.
+
+#### `struct Page`, `struct Part`, `struct Passage`, `struct Hit`
+`Page`: slug, title, section (its group in the menu) and body. `Part`: one section of a page with its `heading`, the `##` heading `above` it, its `anchor`, `level` (2, 3, or 0 for the start of a page) and where it begins and ends in the body. `Passage`: heading, anchor and Markdown of one heading. `Hit`: a page, a part and a piece of its text; both pointers lead into the index, so whoever has a hit keeps the index.
+
+#### `parts_of(page)` (public)
+Splits a page at its `##` and `###` headings. What stands before the first one is a part without a heading. A line inside a code block (three or more backticks or `~`) is never a heading. The anchors are the ones the docs site makes: small letters and digits with single dashes between them, `-1`, `-2` for a heading that comes again, and none for a first `#` heading that says the title. Change them together with `idOf` in `src/lib/markdown.ts` of the docs site.
+
+#### `below(page, heading)` (public)
+The passage of a heading: for `##` with its `###` ones, for `###` up to the next heading. Upper and lower case don't matter, `## ` in front of it neither, and its anchor finds it too. Empty when the page has no such heading.
+
+#### `words_of(text)`
+Cuts a text into words in small letters, with the place of each:
+- A name of code gives itself (`ansekai.mail.send`), its ends (`mail.send`) and each word in it (`ansekai`, `mail`, `send`). `AnsekaiClient` gives `ansekaiclient`, `ansekai` and `client`.
+- `player's` gives `player`, `isn't` gives nothing.
+- Words over 64 bytes are left out, they are keys and hashes.
+
+#### `stems_of(words)`
+One query with `ts_lexize('english_stem', ...)`: "saving" and "saves" become "save", words like "how" and "the" become empty. The dictionary comes with every PostgreSQL.
+
+#### `class Index`
+Made once from the pages, only read after it, so all threads share it.
+- The constructor takes the pages and a function for the stems (`Stems`), the unit test gives its own. For each word in each part it keeps a weight: 2.5 when it is in the heading, 2 in the title, 1 in the `##` heading above, 0.3 in the group of the menu, and up to 2.2 for the text, where a word that comes often counts more and a long text counts it less (BM25). The start of a page has the title as its heading. Two words behind each other are a term of their own.
+- `asked(question)`: the terms of a question and what each counts, by how few parts have it: `log(1 + (N - n + 0.5) / (n + 0.5))`. A word of at least 3 letters also stands for the longer words it begins, for half. Two words that stand side by side in the question and in the text count 0.4 extra. Words like "want" or "please" count a tenth. The first 32 words count.
+- `search(question, most)`: adds that up for every part. No word has to be there. The best parts first, at most 3 of one page.
+- `piece_of(...)`: the 600 bytes of a part with the most of the words, from the beginning of a line where one is near, with whole letters at both ends.
+- `find(slug)` and `pages()`: a page and all of them.
+
+#### `current()` (public)
+The index of the published pages. It asks for `id` and `xmin` of the published rows: PostgreSQL gives a row another `xmin` with every write, so a page that was saved, moved, hidden or deleted is seen at once, also when a migration or a person with `psql` did it. When nothing changed the index that is there comes back, else one thread makes a new one (about 40 ms) and the others wait for it.
+
 ### `src/site/notify.cpp` — notifications and the Telegram bot
 
 Constants: `kSendSeconds = 10` (curl timeout), `kPollSeconds = 25` (Telegram holds a read this long), `kCodeMinutes = 10` (life of a link code), `kMaxCents = 10 000 000` ($100 000, upper limit for amounts), `kCurvePoints = 5` (start of month, quarters, end).
@@ -589,6 +624,9 @@ Backup: back the key file up apart from the database backups, a backup that leak
 | docs `kMaxBody` | 120 KiB | Body of one page |
 | docs `kMaxDocs` | 500 | Documents in total |
 | docs `kStep` | 10 | Gap between positions |
+| docs search `kPieceSize` / `kPieceLead` | 600 / 120 bytes | The piece of a section, and how far before the best word it may begin |
+| docs search `kMostOfPage` / `kMaxAsked` | 3 / 32 | Sections of one page in an answer, words of a question that count |
+| docs search `kMaxWordSize` / `kMinBeginning` | 64 bytes / 3 letters | The longest word, and the shortest that stands for the ones it begins |
 | numbers `kMaxMemberNumber` | 10 000 000 | Clamp of a member's answer |
 | numbers ticket life | 60 s | Ticket the main sends to nodes |
 | hero `kMaxVideo` / `kMaxPicture` | 16 MiB / 2 MiB | Largest file of a scene |
@@ -615,6 +653,7 @@ Backup: back the key file up apart from the database backups, a backup that leak
 - The bytes of a scene are in the file store and not in the database: a copy of the database alone has the list, but no files for it.
 - `docs` ids from the client must pass `is_uuid` before reaching PostgreSQL, otherwise a bad cast throws a 500.
 - `docs` slug change breaks public links; the docs site has no redirects here.
+- The anchors of `docs_search.cpp` are a copy of what the docs site does. When the two differ, the address in an answer opens the page at its top.
 - `count_numbers` calls nodes one by one with blocking calls; one slow alive node delays the others and the status thread of the main. A dead node is skipped by gossip health.
 - `observe` does one `count(*)` per member plus about a dozen others; do not make the page poll faster.
 - `record_acceptance` throws on a database failure; the sign up or purchase that calls it fails with it. That is intended (no purchase without a record), but keep that in mind when you move it.

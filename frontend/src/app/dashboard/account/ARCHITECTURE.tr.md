@@ -13,6 +13,7 @@ page.tsx (sunucu)
   |-- TelegramCard  (istemci)  -> /api/account/telegram (+ /link, /unlink)
   |-- Notifications (ortak bileşen, components/notifications)
   |-- ConnectedApps (istemci)  -> /api/oauth/apps, /apps/revoke
+  |     `-- DocsAddress (istemci): kopyalama düğmesiyle /mcp/docs adresi, çağrı yapmaz
   |-- Plan bilgisi (satır içi) + /dashboard/plans bağlantısı
   `-- SpendLimit    (ortak bileşen, components/billing)
 account.module.css: hepsinin stilleri
@@ -24,7 +25,7 @@ Sayfa yükleme:
 ```
 GET /dashboard/account
   AccountPage -> Suspense (fallback null) -> Account
-    Promise.all(getCurrentUser, getBilling, getGames)
+    getCurrentUser, sonra Promise.all(getBilling, getGames, siteOrigin)
     kullanıcı yok -> redirect("/login")
     varsa kartları düz prop'larla çiz
 ```

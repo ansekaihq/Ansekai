@@ -28,7 +28,7 @@ Bu modülde geçen kelimeler (etrafta aramayasın diye kısaca):
 
 ```
 geliştirici / CI                     (testleri kim çağırır)
-  |  ctest                           -> 16 birim programı + "e2e" testi
+  |  ctest                           -> 17 birim programı + "e2e" testi
   |  python3 tests/e2e <program>     -> e2e çalıştırıcı (CI bunu doğrudan çalıştırır)
   |  .github/scripts/backend-ci.sh   -> modlar e2e, tsan, asan, fuzz
   v
@@ -111,6 +111,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `cache_test.cpp` | önbellek küçülünce ne gider | [part 8](part-8.md#ansekaibackendtestscache_testcpp--önbellek-küçülünce-ne-gider) |
 | `code_test.cpp` | zamanında biten kod, gövdeler ve adımlar | [part 8](part-8.md#ansekaibackendtestscode_testcpp--zamanında-biten-kod-gövdeler-ve-adımlar) |
 | `crashes_test.cpp` | sunucunun birlikte öldüğü kod | [part 8](part-8.md#ansekaibackendtestscrashes_testcpp--sunucunun-birlikte-öldüğü-kod) |
+| `docs_search_test.cpp` | dokümanlarda arama | [part 8](part-8.md#ansekaibackendtestsdocs_search_testcpp-dokümanlarda-arama) |
 | `game_mail_test.cpp` | bir oyunun mailine ne girebileceği ve bir bağlantının nereye gidebileceği | [part 8](part-8.md#ansekaibackendtestsgame_mail_testcpp-bir-maile-ne-girebilir-ve-nereye-gidebilir) |
 | `http_test.cpp` | HTTP parser, router ve response head | [part 8](part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-ve-response-head) |
 | `limits_test.cpp` | rate limiter ve IP kuralları | [part 8](part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-ve-ip-kuralları) |
@@ -138,7 +139,7 @@ Her test fonksiyonunun ne kanıtladığını gösteren tek satırlık liste içi
 ## Yeni gelen için okuma sırası
 
 1. Bu dosya, sonra [ARCHITECTURE.tr.md](../../../backend/tests/ARCHITECTURE.tr.md) (büyük resim).
-2. [Part 8](part-8.md): küçük C++ birim testleri (`cache_test`, `code_test`, `crashes_test`, `game_mail_test`, `http_test`, `limits_test`, `link_test`, `mail_pictures_test`, `members_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). Kurulum istemezler, okuması en kolay olanlardır.
+2. [Part 8](part-8.md): küçük C++ birim testleri (`cache_test`, `code_test`, `crashes_test`, `docs_search_test`, `game_mail_test`, `http_test`, `limits_test`, `link_test`, `mail_pictures_test`, `members_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). Kurulum istemezler, okuması en kolay olanlardır.
 3. [Part 1](part-1.md): CMake bağlantısı, `auth_test`, `billing_test`, sonra e2e çalıştırıcı, hesaplar, uyarılar, faturalama ve test istemcileri.
 4. [Part 2](part-2.md): `harness.py` (her e2e dosyasının kullandığı alet çantası), connections, content, hata testleri, oyunların mailleri, games, Kumi.
 5. [Part 4](part-4.md), [part 5](part-5.md), [part 6](part-6.md), [part 3](part-3.md), [part 7](part-7.md): diğer e2e takımları (network, OAuth/MCP, players, realtime, rooms, security, plugin'ler, storage, soak, stress, native SDK'lar, latency, load, sync, website, worlds). Üzerinde çalıştığınız alana ait olanı okuyun.

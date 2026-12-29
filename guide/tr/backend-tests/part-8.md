@@ -2,7 +2,7 @@
 
 ## Bu bölüm ne işe yarar
 
-Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan on dördünü anlatır: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
+Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan on beşini anlatır: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
 
 Her dosya kendi `main()` fonksiyonu olan ayrı bir programdır. Test çatısı (framework) yoktur (GoogleTest da yok, Catch de). Her dosya aynı `ANSEKAI_CHECK(condition)` makrosunu tanımlar. Koşul yanlışsa stderr'e `file:line: check failed: <koşulun metni>` yazar ve `std::abort()` çağırır. `assert` kullanmaz; bu yüzden release derlemelerinde de çalışır (orada `assert` kapalıdır). Test fonksiyonları isimsiz bir namespace (anonymous namespace) içindedir ve `main()` onları tek tek çağırır. Sıfır olmayan çıkış (abort) testin başarısız olduğu anlamına gelir.
 
@@ -17,6 +17,7 @@ ctest
   |-- cache_test        -> what goes when the cache gets smaller
   |-- code_test         -> code, bodies, steps and values that end in time, a full machine
   |-- crashes_test      -> code the server died with
+  |-- docs_search_test  -> sections and anchors of the docs, questions, pieces of text
   |-- game_mail_test    -> addresses, texts, templates and pictures of mails, where a connection may go
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
@@ -30,7 +31,7 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `cache_test` ve `http_test` `ok`, `code_test` `code tests passed`, `crashes_test` `crashes tests passed`, `game_mail_test` `game mail tests passed`, `mail_pictures_test` `mail pictures tests passed`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
+Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `cache_test` ve `http_test` `ok`, `code_test` `code tests passed`, `crashes_test` `crashes tests passed`, `docs_search_test` `docs search tests passed`, `game_mail_test` `game mail tests passed`, `mail_pictures_test` `mail pictures tests passed`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
 
 ## Dosyalar
 
@@ -175,6 +176,28 @@ Kodlu bir mailin tasarımı görünüşünü değiştirir, söylediğini asla. �
 
 #### `pictures_are_only_pictures()`
 Tek noktalık bir PNG: herhangi bir yerinden kesilince ya da herhangi bir baytı değişince resim değildir, sonundan sonraki hiçbir şey saklanmaz.
+
+### `Ansekai/backend/tests/docs_search_test.cpp`: dokümanlarda arama
+
+[`docs_search.cpp`](../backend-site/part-1.md#srcsitedocs_searchcpp--dokümanlarda-arama)'yi veritabanı olmadan sınar. Kelimelerin gerçek kökleri PostgreSQL'den gelir; burada `stems` sondaki "ing", "s" ve "e"yi keser, `kPages`'in beş küçük sayfası için bu yeter. Gerçek sayfalara `test_docs_mcp` sorar.
+
+#### `stems(words)`, `found(index, question)`, `first(index, question, place)`
+Özel yardımcılar: kökler, ilk 8 cevabın `rooms#ending` gibi yerleri ve en iyisinin bu olup olmadığı.
+
+#### `pages_in_parts()`
+Bölmeyi zorlaştıran her şeyin olduğu bir sayfa: kod bloğundaki yorumlar, içinde daha kısası olan bir `~~~~` bloğu, sonunda `##` olan bir başlık, iki kez gelen bir başlık, bağlantılı bir başlık, boşluksuz bir `##` ve dört boşluğun koda çevirdiği bir satır. Her bölüm bir sonrakinin başladığı yerde biter. Sayfanın adı anchor almaz, başka bir ilk başlık alır. Kimsenin kapatmadığı bir kod bloğu sona kadar sürer.
+
+#### `one_heading()`
+`below`, bir `##` başlığını altındaki `###`'lerle, bir `###` başlığını tek başına verir; büyük küçük harfe bakmaz, anchor'la da bulur. Olmayan bir başlık, boş bir başlık ve sayfanın adı için hiçbir şey vermez.
+
+#### `questions()`
+Tekil ve çoğul, bütün cümleler, aranan gibi başlayan kelimeler, bütün ve parça parça `ansekai.mail.send`, büyük küçük harfe bakmadan `AnsekaiClient`. "how do I", "isn't" ve işaretler hiçbir şey bulmaz; kimsede olmayan bir kelime diğerlerinden bir şey eksiltmez.
+
+#### `many_parts()`
+Aynı altı bölümü olan beş sayfa: cevapta 8 yer vardır, bir sayfadan en çok üç.
+
+#### `pieces()`
+Uzun bir metnin ortasında bir kelime ve iki ile üç baytlık harflerin arasında bir kelime: parçada kelime vardır, yarım harf yoktur ve en çok 600 bayttır.
 
 ### `Ansekai/backend/tests/mail_pictures_test.cpp`: maillerin QR kodları ve resimleri
 

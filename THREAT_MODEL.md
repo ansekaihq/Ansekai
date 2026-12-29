@@ -249,6 +249,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/api/admin/*`, `/api/setup` | admin / local setup | `admin_of` (hidden path + login + `is_admin` + TOTP) else 404; setup: `is_local`, once, setup code | site limit |
 | `/api/plan-requests` | owner | sign-in | site limit |
 | `/api/oauth/*`, `/oauth/*`, `/mcp` | see section 10 | | |
+| `/mcp/docs` | anyone, where the site is public | none, an `Authorization` header is not read | 60 calls a minute from one address (IPv6 per /64), a body of 16 KB, a question of 500 bytes |
 | `/api/game/ticket`, `/api/regions` | owner / anyone | sign-in and ownership | site limit |
 | `/metrics` | local panel or scraper | `is_local` or bearer token | none |
 | `/api/health`, `/api/site*`, `/api/docs*` | anyone | none | `/api/site` exempt from the site limit |
@@ -477,8 +478,9 @@ A general OAuth 2.1 server (`backend/src/oauth`) and a remote MCP endpoint `/mcp
 - **Authorization code**: PKCE S256 only (challenge 43 chars, verifier 43-128), exact redirect match, `good_redirect` rules (https, loopback, app scheme; only letters an address may have; no `@` in host; no `javascript` and similar) at registration, when a sign in starts and each time the waiting request is loaded, resource must be `public_url` or `public_url/mcp`, scopes known and a subset of the offered ones, games owned and not deleted. Codes are single use; reuse kills the token family.
 - **Tokens**: access 1 hour (`kAccessSeconds`), refresh 30 days (`kRefreshDays`); stored as SHA-256; never admin (`is_admin = false`); banned users refused; nodes refuse tokens; `end_all` when the password or the e-mail changes, waiting codes included. A refresh token names its family, so an old one that comes back ends its line however old it is. Unused dynamic clients are removed after 30 days.
 - **Route allow-list**: `kRoutes` (70 routes) maps a route to a scope (`games:read/write`, `code:read/write/publish/delete`, `data:read/write`, 12 scopes in `kScopes`). Deleting a game, game secrets, the account and everything of the admin are not in it. A limited-games grant cannot call `/api/games`.
-- **MCP** (`mcp/mcp.cpp`): checks the token before parsing; scope before listing or calling a tool (a tool without scope looks unknown); `call_api` accepts only GET or POST on `/api/games`, `/api/game` or `/api/game/*`; direct database tools filter with `reaches_game` / `owns`; forwards only the `Authorization` header, never cookies; `search_docs` reads only published docs (query at most 200 bytes and 8 words).
-- CORS `*` on token, register, revoke and metadata answers (no cookies there) and on `/mcp`.
+- **MCP** (`mcp/mcp.cpp`): checks the token before parsing; scope before listing or calling a tool (a tool without scope looks unknown); `call_api` accepts only GET or POST on `/api/games`, `/api/game` or `/api/game/*`; direct database tools filter with `reaches_game` / `owns`; forwards only the `Authorization` header, never cookies.
+- **Docs over MCP** (`/mcp/docs`): the same protocol for everybody, without a token. It has a list of tools of its own with only `search_docs` and `read_doc`; both read the published pages from an index in memory (`site/docs_search.cpp`), call no route and get an empty `Access`. A draft is never in the index. The gate of the site closes it where it closes `GET /api/docs`: a private site, a node, a server that isn't set up. It doesn't tell the version of the server.
+- CORS `*` on token, register, revoke and metadata answers (no cookies there), on `/mcp` and on `/mcp/docs`.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -487,7 +489,9 @@ A general OAuth 2.1 server (`backend/src/oauth`) and a remote MCP endpoint `/mcp
 | S | Stolen refresh token | reuse of a code or a refresh token kills the family; revoke endpoints; `end_all` on password and e-mail change |
 | T | Prompt injection through MCP data (logs, docs, game content) makes an assistant change a live game | scope limits what a token can do; `kInstructions` tells the assistant to ask the user |
 | I | Token reaches other games | games checked on every call; limited grants |
-| D | Many MCP calls | normal site limit |
+| D | Many MCP calls | normal site limit; `/mcp/docs` has 60 calls a minute from one address on top of it, counted before the message is read |
+| D | A question that takes long | at most 500 bytes and 32 words of it, an index in memory, one thread makes a new one while the others wait |
+| E | A caller of `/mcp/docs` reaches a tool of an account | another list of tools, not a filter over the one of `/mcp`; unknown names answer `-32602` whatever token comes along |
 | E | Token becomes admin | `is_admin = false`; admin routes need the hidden path header which tokens do not carry |
 
 ---

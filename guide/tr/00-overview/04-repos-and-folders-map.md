@@ -53,7 +53,7 @@ Her modül için iki tür rehber dosyası vardır:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | Derleme tarifi. `ansekai_core` ve `ansekai` çalıştırılabilir dosyasını derler. `cmake/luau-saturate.cmake` ve `cmake/luau-time.cmake` Luau'yu, `cmake/box2d-pairs.cmake` ve `cmake/box2d-hits.cmake` Box2D'yi, `cmake/jolt-trees.cmake` Jolt'u indirildikten sonra yamalar |
 | `src/` ve `include/ansekai/` | Kaynak (`.cpp`) ve başlıklar (`.hpp`), modül başına bir klasör |
-| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 205 dosya, sonuncusu `205_jams_by_code_docs.sql`). [rehber](../backend-migrations/README.md) |
+| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 208 dosya, sonuncusu `208_docs_mcp_docs.sql`). [rehber](../backend-migrations/README.md) |
 | `cql/` | ScyllaDB için dört CQL dosyası: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Birim testler, Python'da uçtan uca testler ve fuzzer'lar. [rehber](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Yerel geliştirme dosyaları: test sertifikaları, mail logosu ve Kura'nın dosyaları ile disk cache'ini tuttuğu varsayılan klasörler |
@@ -76,7 +76,7 @@ Her satır: modül, tek satırda ne yaptığı, sonra rehberi ve mimari dosyası
 | `scylla` | ScyllaDB tarafı: tüm sunucuların paylaştığı kullanım ve loglar | [backend-scylla](../backend-scylla/README.md) | [dosya](../../../backend/src/scylla/ARCHITECTURE.tr.md) |
 | `auth` | Panel hesapları için "kim soruyor?": kayıt, giriş, oturumlar | [backend-auth](../backend-auth/README.md) | [dosya](../../../backend/src/auth/ARCHITECTURE.tr.md) |
 | `oauth` | Programlar bir sahip adına davranabilsin diye genel OAuth 2.1. MCP sunucusu ilk istemcisi | [backend-oauth](../backend-oauth/README.md) | [dosya](../../../backend/src/oauth/ARCHITECTURE.tr.md) |
-| `mcp` | Yapay zeka asistanları için `/mcp` adresinde uzak MCP ucu | [backend-mcp](../backend-mcp/README.md) | [dosya](../../../backend/src/mcp/ARCHITECTURE.tr.md) |
+| `mcp` | Yapay zeka asistanları için `/mcp` adresinde uzak MCP ucu, hesapsız dokümanlar için de `/mcp/docs` | [backend-mcp](../backend-mcp/README.md) | [dosya](../../../backend/src/mcp/ARCHITECTURE.tr.md) |
 | `players` | Bir oyunun oyuncuları: kayıt, giriş, misafir, Google, token'lar, maille gelen kodlar, oyun çağrıları için kapı | [backend-players](../backend-players/README.md) | [dosya](../../../backend/src/players/ARCHITECTURE.tr.md) |
 | `games` | Bir geliştiricinin oyunları: oluştur, modüller, plan limitleri, temizlik | [backend-games](../backend-games/README.md) | [dosya](../../../backend/src/games/ARCHITECTURE.tr.md) |
 | `limits` | Küçük kapı: "bu istemci şimdi girebilir mi?" (hız sınırları ve kurallar) | [backend-limits](../backend-limits/README.md) | [dosya](../../../backend/src/limits/ARCHITECTURE.tr.md) |

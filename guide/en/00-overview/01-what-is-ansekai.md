@@ -62,7 +62,7 @@ The README lists it in one sentence. Here it is split into pieces (each piece is
 | Content | Texts in many languages and remote config (settings you can change without a new game version) | `backend/src/content` |
 | Billing, plans, usage | Plans like Solo, Studio and Live, counting what a game uses, prices | `backend/src/billing`, `usage`, `limits` |
 | Many servers | One installation can be a network of servers in many regions | `backend/src/network`, [docs/cluster.md](../../../docs/cluster.md) |
-| AI assistants | A remote MCP endpoint at `/mcp` so AI assistants can use the panel; OAuth 2.1 behind it | `backend/src/mcp`, `backend/src/oauth` |
+| AI assistants | A remote MCP endpoint at `/mcp` so AI assistants can use the panel; OAuth 2.1 behind it. The docs alone at `/mcp/docs`, for everybody | `backend/src/mcp`, `backend/src/oauth` |
 
 A game talks to all of this "through one SDK on HTTP, WebSocket, WebTransport, TCP or UDP" (README). Those five words are five ways to send data over the internet. File 2 explains why there are so many.
 

@@ -11,7 +11,7 @@ Word list: "ticket" here means a short-lived opaque token the server gives back 
 ```
 browser GET /dashboard/account
   -> AccountPage (server)  -> Suspense -> Account (async server)
-       Promise.all: getCurrentUser, getBilling, getGames   (lib/auth)
+       getCurrentUser, then Promise.all: getBilling, getGames, siteOrigin   (lib/auth, lib/site)
        no user -> redirect("/login")
        renders: ProfileCard, EmailCard, TelegramCard, Notifications box,
                 ConnectedApps, Plan facts, SpendLimit (maybe)
@@ -32,12 +32,12 @@ Called by Next's router for the URL `/dashboard/account`. The nav (`dashboard-na
 Sets the browser tab title to "Account · Ansekai".
 
 #### `Account()` (async, private)
-Fetches the current user (`getCurrentUser` from `@/lib/auth`). If there is no user it calls `redirect("/login")`. Only then it fetches billing info and the game list in parallel (`getBilling`, `getGames`): without an account `getGames` throws. Computes a plan label: "Unlimited" when `user.plan === "unlimited"`, else the `name` of the matching entry in `plans` (from `@/lib/site-data`), else the raw plan id. Renders:
+Fetches the current user (`getCurrentUser` from `@/lib/auth`). If there is no user it calls `redirect("/login")`. Only then it fetches billing info and the game list in parallel (`getBilling`, `getGames`), with the address of the site (`siteOrigin`): without an account `getGames` throws. Computes a plan label: "Unlimited" when `user.plan === "unlimited"`, else the `name` of the matching entry in `plans` (from `@/lib/site-data`), else the raw plan id. Renders:
 - `ProfileCard` with email, displayName, avatar.
 - `EmailCard` with email and `hasPassword={user.hasPassword !== false}` (so if the field is missing it is treated as "has a password").
 - `TelegramCard` (renders nothing if the server has no bot).
 - A Notifications section using the shared `Notifications` component, with `solo` true when the plan is "solo", the email, and `row` layout.
-- `ConnectedApps`.
+- `ConnectedApps` with `docsAddress`, the address of the site and `/mcp/docs`.
 - A Plan section: plan name plus a "Change" link to `/dashboard/plans` (hidden for unlimited), and the game count: just the count when `gameLimit` is null, otherwise "N of limit".
 - `SpendLimit` (initial = `billing.overage`) only if `billing.enabled` and the plan is not unlimited.
 
@@ -106,12 +106,19 @@ Lists programs the user allowed through OAuth (Ansekai has its own OAuth 2.1 ser
 #### `App` (type)
 `client` (client id), `name`, `uri`, `logo` (what the program sent at registration, mostly empty), `scopes` (string list), `games` (list of `{id, name}` or null meaning every game), `createdAt`, `lastUsedAt` (or null).
 
-#### `ConnectedApps()`
+#### `ConnectedApps({ docsAddress })`
 State: `apps` (null while loading), `removing` (client id being removed), `error`.
 - Effect on mount: GET `/api/oauth/apps`; on non-ok or exception sets "Connected apps couldn't load." On success sets `apps` from `answer.apps`.
 - `remove(app)`: POSTs JSON `{ client }` to `/api/oauth/apps/revoke`. On ok removes the app from the local list; else shows "<name> couldn't be disconnected, try again." Clears `removing`.
 - Render: "Loading..." while null and no error; an empty text when the list is empty; otherwise a row per app with `AppMark` (small), the name, the games (names joined by comma, "No games" if the list is empty, "Every game" if null) and scopes, last-used time via `toLocaleString()` or "Not used yet", and a Disconnect button (text "Disconnecting..." and disabled while removing).
 - `uri` is read into the type but not shown (unclear: no use in this file).
+- Below the list, always: `DocsAddress` with the address it got.
+
+### `Ansekai/frontend/src/app/dashboard/account/docs-address.tsx` — the docs for an AI assistant
+One line in the card of the connected apps. The docs have an MCP server of their own that needs no account ([backend-mcp](../backend-mcp/part-1.md#response-handle_docsconst-request-request)), so an assistant that uses it never appears in the list.
+
+#### `DocsAddress({ address })`
+Shows the address and a button that copies it. For two and a half seconds the button says "Copied", or "Couldn't copy" when the browser refused it.
 
 ### `Ansekai/frontend/src/app/dashboard/account/account.module.css` — styles (not in the chunk, one line)
 CSS module for all cards: page, lead, stack, card, facts list, profile/avatar, inline forms and fields, buttons (`primary`, `quiet`, `link`), rows, `problem`/`note` messages and the apps list.

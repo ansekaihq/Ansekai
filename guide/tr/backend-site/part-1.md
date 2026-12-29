@@ -71,7 +71,7 @@ Account page -> POST /api/account/telegram/link -> a code (10 min) in telegram_c
 user opens the link, bot gets "/start CODE" -> run_telegram() -> hear() -> user_telegram row
 ```
 
-Doküman akışı: admin dokümanları `POST /api/admin/docs/*` ile oluşturur, kaydeder, taşır ve siler; doküman sitesi `GET /api/docs` (menü) ve `GET /api/docs/page?slug=...` ile okur.
+Doküman akışı: admin dokümanları `POST /api/admin/docs/*` ile oluşturur, kaydeder, taşır ve siler; doküman sitesi `GET /api/docs` (menü) ve `GET /api/docs/page?slug=...` ile okur. Yapay zekâ asistanları aynı sayfalara `/mcp` ve `/mcp/docs` üzerinden sorar: bir soruyu cevaplayan bölümleri `docs_search.cpp` bulur.
 
 Sayı akışı: main her dakika `count_numbers` fonksiyonunu çağırır; bu fonksiyon yaşayan her node'a kısa ömürlü bir bilet (ticket) ile `GET /api/network/numbers` sorar, cevapları toplayıp `last_numbers` içine koyar; ana sayfa `GET /api/site/numbers` ile okur.
 
@@ -365,6 +365,41 @@ Hatalar: 400 `invalid_slug`, `invalid_title` (boş ya da 120'den uzun), `invalid
 #### `add_doc_routes(router)`
 Sekiz rotayı kaydeder: `GET /api/docs`, `GET /api/docs/page`, `GET /api/admin/docs`, `GET /api/admin/doc`, `POST /api/admin/docs/create|save|move|delete`.
 
+### `src/site/docs_search.cpp` — dokümanlarda arama
+
+Başlığı `include/ansekai/site/docs_search.hpp`, namespace'i `ansekai::site::docs`. Yapay zekâ asistanları dokümanlara [backend-mcp](../backend-mcp/part-1.md#stdvectortool-make_docs_tools) içindeki `search_docs` ve `read_doc` araçlarıyla sorar, cevabı bu dosya bulur. Bütün sayfalara değil sayfaların bölümlerine bakar: "room tick rate" sorusu odalar hakkındaki 14 KB'a değil, tick hızlarının tablosuna götürmeli.
+
+Dokümanlar birkaç yüz kilobayt, bu yüzden dizin bellekte durur; bunun için ne bir tablo ne de bir arama motoru var. PostgreSQL zaten elinde olan iki şeyi verir: İngilizce kelimelerin köklerini ve her satırın sürümünü.
+
+#### `struct Page`, `struct Part`, `struct Passage`, `struct Hit`
+`Page`: slug, title, section (menüdeki grubu) ve body. `Part`: bir sayfanın tek bir bölümü; `heading`'i, üstündeki `##` başlığı (`above`), `anchor`'ı, `level`'ı (2, 3 ya da sayfanın başı için 0) ve gövdede nerede başlayıp bittiği. `Passage`: bir başlığın adı, anchor'ı ve Markdown'ı. `Hit`: bir sayfa, bir bölüm ve metninden bir parça; iki işaretçi de dizinin içini gösterir, yani elinde bir hit olan dizini de tutar.
+
+#### `parts_of(page)` (public)
+Bir sayfayı `##` ve `###` başlıklarında böler. İlkinden önce duranlar başlıksız bir bölümdür. Kod bloğunun (üç ya da daha çok ters tırnak veya `~`) içindeki bir satır asla başlık sayılmaz. Anchor'lar doküman sitesinin ürettikleridir: aralarında tek tire olan küçük harfler ve rakamlar, tekrar eden bir başlık için `-1`, `-2`, sayfanın adını söyleyen ilk `#` başlığı için ise hiçbiri. Onları doküman sitesindeki `src/lib/markdown.ts` içinde duran `idOf` ile birlikte değiştir.
+
+#### `below(page, heading)` (public)
+Bir başlığın bölümü: `##` için altındaki `###`'lerle birlikte, `###` için bir sonraki başlığa kadar. Büyük küçük harf ve başındaki `## ` fark etmez, anchor'ı da onu bulur. Sayfada böyle bir başlık yoksa boştur.
+
+#### `words_of(text)`
+Bir metni küçük harfli kelimelere ayırır, her birinin yeriyle:
+- Bir kod adı kendisini (`ansekai.mail.send`), sonlarını (`mail.send`) ve içindeki her kelimeyi (`ansekai`, `mail`, `send`) verir. `AnsekaiClient`; `ansekaiclient`, `ansekai` ve `client` verir.
+- `player's`, `player` verir; `isn't` hiçbir şey vermez.
+- 64 bayttan uzun kelimeler atlanır, onlar anahtar ve hash'tir.
+
+#### `stems_of(words)`
+`ts_lexize('english_stem', ...)` ile tek bir sorgu: "saving" ve "saves", "save" olur; "how" ve "the" gibi kelimeler boş kalır. Sözlük her PostgreSQL ile gelir.
+
+#### `class Index`
+Sayfalardan bir kez kurulur, sonra yalnızca okunur, bu yüzden bütün thread'ler onu paylaşır.
+- Yapıcısı sayfaları ve kökler için bir fonksiyon (`Stems`) alır, birim testi kendisininkini verir. Her bölümdeki her kelime için bir ağırlık tutar: başlıktaysa 2.5, sayfanın adındaysa 2, üstteki `##` başlığındaysa 1, menüdeki grubundaysa 0.3 ve metin için en çok 2.2; metinde sık geçen bir kelime daha çok, uzun bir metindeki daha az sayılır (BM25). Sayfanın başında başlık yerine sayfanın adı durur. Arka arkaya gelen iki kelime kendi başına bir terimdir.
+- `asked(question)`: bir sorunun terimleri ve her birinin ne kadar saydığı, kaç bölümde geçtiğine göre: `log(1 + (N - n + 0.5) / (n + 0.5))`. En az 3 harfli bir kelime, başında durduğu daha uzun kelimeleri de yarı değerle karşılar. Soruda da metinde de yan yana duran iki kelime 0.4 fazladan sayılır. "want" ya da "please" gibi kelimeler onda bir sayılır. İlk 32 kelime sayılır.
+- `search(question, most)`: bunu her bölüm için toplar. Hiçbir kelime şart değildir. En iyi bölümler önce gelir, bir sayfadan en çok 3.
+- `piece_of(...)`: bölümün, kelimelerin en çoğunu tutan 600 baytı; yakında bir satır başı varsa oradan başlar, iki ucunda da bütün harfler vardır.
+- `find(slug)` ve `pages()`: bir sayfa ve hepsi.
+
+#### `current()` (public)
+Yayınlanmış sayfaların dizini. Yayınlanmış satırların `id` ve `xmin`'ini sorar: PostgreSQL her yazmada satıra başka bir `xmin` verir; kaydedilen, taşınan, gizlenen ya da silinen bir sayfa hemen görülür, bunu bir migration ya da `psql` kullanan biri yapmış olsa da. Hiçbir şey değişmediyse eldeki dizin döner, değiştiyse bir thread yenisini kurar (40 ms kadar) ve diğerleri onu bekler.
+
 ### `src/site/notify.cpp` — bildirimler ve Telegram botu
 
 Sabitler: `kSendSeconds = 10` (curl zaman aşımı), `kPollSeconds = 25` (Telegram bir okumayı bu kadar tutar), `kCodeMinutes = 10` (bağlantı kodunun ömrü), `kMaxCents = 10 000 000` ($100 000, tutarlar için üst sınır), `kCurvePoints = 5` (ayın başı, çeyrekler, sonu).
@@ -589,6 +624,9 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 | docs `kMaxBody` | 120 KiB | Bir sayfanın gövdesi |
 | docs `kMaxDocs` | 500 | Toplam doküman |
 | docs `kStep` | 10 | Pozisyonlar arası boşluk |
+| docs araması `kPieceSize` / `kPieceLead` | 600 / 120 bayt | Bir bölümün parçası ve en iyi kelimeden ne kadar önce başlayabileceği |
+| docs araması `kMostOfPage` / `kMaxAsked` | 3 / 32 | Bir cevapta aynı sayfadan bölümler, bir sorunun sayılan kelimeleri |
+| docs araması `kMaxWordSize` / `kMinBeginning` | 64 bayt / 3 harf | En uzun kelime ve başında durduğu kelimeleri karşılayan en kısa kelime |
 | numbers `kMaxMemberNumber` | 10 000 000 | Bir üyenin cevabının sıkıştırma sınırı |
 | numbers bilet ömrü | 60 s | Main'in node'lara gönderdiği bilet |
 | hero `kMaxVideo` / `kMaxPicture` | 16 MiB / 2 MiB | Bir sahnenin en büyük dosyası |
@@ -615,6 +653,7 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 - Bir sahnenin baytları veritabanında değil dosya deposundadır: tek başına bir veritabanı kopyasında liste vardır ama dosyaları yoktur.
 - İstemciden gelen `docs` id'leri PostgreSQL'e ulaşmadan önce `is_uuid` kontrolünden geçmelidir, yoksa kötü bir çevirme 500 fırlatır.
 - `docs` slug değişimi herkese açık bağlantıları bozar; burada doküman sitesinin yönlendirmesi yoktur.
+- `docs_search.cpp`'deki anchor'lar, doküman sitesinin yaptığının bir kopyasıdır. İkisi ayrışırsa cevaptaki adres sayfayı en başından açar.
 - `count_numbers` node'ları tek tek bloklayan çağrılarla çağırır; yavaş bir yaşayan node diğerlerini ve main'in durum iş parçacığını geciktirir. Ölü bir node gossip sağlığı tarafından atlanır.
 - `observe` üye başına bir `count(*)` ve ayrıca yaklaşık bir düzine başka sorgu çalıştırır; sayfayı daha sık yoklatmayın.
 - `record_acceptance` veritabanı hatasında fırlatır; onu çağıran kayıt ya da satın alma da onunla birlikte başarısız olur. Bu istenen bir şeydir (kayıtsız satın alma olmaz) ama taşırken bunu aklınızda tutun.

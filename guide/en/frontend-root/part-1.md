@@ -6,7 +6,7 @@ Ansekai is a game backend. It has a C++ backend (the "backend", listens on port 
 
 Words you need. **main** is the server that owns the panel and the database. A **node** is a server that only runs games; it has no site. The **admin side** is a hidden part of the panel: its home is a secret first path segment (for example `/abc123`), only the signed-in admin who knows the path can see it. **Caddy** is the reverse proxy (web server in front) used in production. **Local** means "the request came from the same machine the server runs on".
 
-The browser only talks to the Next server. Next forwards `/api/...`, `/oauth/...` and `/mcp` to the C++ backend by rewrites. Before any page renders, `proxy.ts` asks the backend "what is this site's state?" and decides: show setup, show 404, redirect to login, or let the request pass. `server.mjs` stamps every request with the real client address and a shared secret, so the backend can trust who the visitor is.
+The browser only talks to the Next server. Next forwards `/api/...`, `/oauth/...`, `/mcp` and `/mcp/docs` to the C++ backend by rewrites. Before any page renders, `proxy.ts` asks the backend "what is this site's state?" and decides: show setup, show 404, redirect to login, or let the request pass. `server.mjs` stamps every request with the real client address and a shared secret, so the backend can trust who the visitor is.
 
 ## How it works from start to finish
 
@@ -19,7 +19,7 @@ server.mjs  (node http server)
    v
 Next request handler
    |  headers() adds frame + cache headers
-   |  rewrites beforeFiles: /oauth, /mcp, /.well-known/oauth-*  -> backend
+   |  rewrites beforeFiles: /oauth, /mcp, /mcp/docs, /.well-known/oauth-*  -> backend
    v
 src/proxy.ts  (not run for api/, oauth/, mcp, _next/, static files)
    |  fetchSite()  -> GET backend /api/site
@@ -52,7 +52,7 @@ Declares the configuration object. It is the default export, typed as `NextConfi
   2. For the files below `/models/`, `/landing/`, `/worlds/` and `/characters/` and for `/logo.svg`: `Cache-Control: public, max-age=604800, stale-while-revalidate=86400` (one week, plus one day of serving stale while refreshing). These files (models, the characters, the logo, the pictures and videos of the landing, the pictures of the pages) rarely change and hold no word of any account, so a cache in front may keep them too. Only names with a dot count: `/models/users` is no file, the route `[admin]/users` would match it, and no cache may keep that.
   3. For `/engines/...`, `/compare/...` and `/guides/...`, the pages of `lib/pages`: `Cache-Control: public, max-age=0, s-maxage=60`, so a cache in front may keep a page for a minute and a browser always asks. A request with the header `RSC` gets `no-store` instead. That is the router of Next asking the same address for its data, and the answer is a redirect or data and not the page; a cache that kept it would hand it to everybody. This can't move to `src/proxy.ts`: Next takes that header away before the proxy runs, and without a rule of its own the data would be allowed to stay in a cache for a year.
 - `async rewrites()`: returns `beforeFiles`, `afterFiles`, `fallback`.
-  - `beforeFiles` (run before pages, so the hidden admin path, which is a catch-all single segment, never swallows them): `/oauth/:path*` to backend `/oauth/:path*`; `/mcp` to backend `/mcp`; `/.well-known/oauth-authorization-server`; `/.well-known/oauth-protected-resource/:path*`. In production Caddy sends these to the backend directly; the rewrites are for development and for setups without Caddy. (OAuth = login protocol for outside apps; MCP = the tool server for AI assistants.)
+  - `beforeFiles` (run before pages, so the hidden admin path, which is a catch-all single segment, never swallows them): `/oauth/:path*` to backend `/oauth/:path*`; `/mcp` to backend `/mcp`; `/mcp/docs` to backend `/mcp/docs`; `/.well-known/oauth-authorization-server`; `/.well-known/oauth-protected-resource/:path*`. In production Caddy sends these to the backend directly; the rewrites are for development and for setups without Caddy. (OAuth = login protocol for outside apps; MCP = the tool server for AI assistants.)
   - `afterFiles`: `/api/:path*` to backend `/api/:path*`. This is how the browser reaches the backend API through one address.
   - `fallback`: empty.
 
@@ -144,7 +144,7 @@ Redirects and rewrites are built with `new URL(..., request.url)`. Calls `fetchS
 Helpers from `@/lib/site-fetch` that `proxy` uses (that file is outside this chunk, summary only): `fetchSite(client)` also returns `fallbackSite` when the backend answers with a non-OK status or invalid JSON, merges the answer over `fallbackSite`, and forces `language` to `"en"` if it is not a known language. `backendHeaders(client)` returns `x-ansekai-frontend` (the secret) and `x-ansekai-client`, but only when `client` is not null; with no client it sends neither, so the backend treats the call as a stranger. `adminState(path, cookie, client)` returns the parsed JSON on an OK answer, otherwise `null`. `fetchJam(slug, client)` asks `GET /api/jam`: `null` means that there is no such jam, `undefined` that it can't be told right now, then the page goes on.
 
 #### `config` (exported, Next matcher)
-`matcher` with a regex that skips: `api/`, `oauth/`, `mcp` (exact), `.well-known/oauth-`, `_next/`, the files below `characters/`, `models/`, `landing/`, `worlds/` and `draco/`, `logo.svg` and `icon.svg`. Reason: the API, OAuth and MCP have their own gate in the backend, and the public files are only pictures, videos or models. A file is a name with a dot: `/models/users` goes through the proxy like any other path. There is no `favicon.ico`, so it is a missing page and not skipped, else the route `[admin]` would answer it even on a closed site.
+`matcher` with a regex that skips: `api/`, `oauth/`, `mcp` and `mcp/docs` (exact), `.well-known/oauth-`, `_next/`, the files below `characters/`, `models/`, `landing/`, `worlds/` and `draco/`, `logo.svg` and `icon.svg`. Reason: the API, OAuth and MCP have their own gate in the backend, and the public files are only pictures, videos or models. A file is a name with a dot: `/models/users` goes through the proxy like any other path. There is no `favicon.ico`, so it is a missing page and not skipped, else the route `[admin]` would answer it even on a closed site.
 
 ## Settings, constants and limits
 

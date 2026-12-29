@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers fourteen of them: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
+Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers fifteen of them: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
 
 Every file is its own program with its own `main()`. There is no test framework (no GoogleTest, no Catch). Each file defines the same macro `ANSEKAI_CHECK(condition)`. If the condition is false, it prints `file:line: check failed: <the condition text>` to stderr and calls `std::abort()`. It does not use `assert`, so it also works in release builds (where `assert` is switched off). The test functions sit in an anonymous namespace and `main()` calls them one by one. A non-zero exit (abort) means the test failed.
 
@@ -17,6 +17,7 @@ ctest
   |-- cache_test        -> what goes when the cache gets smaller
   |-- code_test         -> code, bodies, steps and values that end in time, a full machine
   |-- crashes_test      -> code the server died with
+  |-- docs_search_test  -> sections and anchors of the docs, questions, pieces of text
   |-- game_mail_test    -> addresses, texts, templates and pictures of mails, where a connection may go
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
@@ -30,7 +31,7 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `cache_test` and `http_test` print `ok`, `code_test` prints `code tests passed`, `crashes_test` prints `crashes tests passed`, `game_mail_test` prints `game mail tests passed`, `mail_pictures_test` prints `mail pictures tests passed`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
+Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `cache_test` and `http_test` print `ok`, `code_test` prints `code tests passed`, `crashes_test` prints `crashes tests passed`, `docs_search_test` prints `docs search tests passed`, `game_mail_test` prints `game mail tests passed`, `mail_pictures_test` prints `mail pictures tests passed`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
 
 ## Files
 
@@ -175,6 +176,28 @@ The design of a mail with a code changes how it looks and never what it says. A 
 
 #### `pictures_are_only_pictures()`
 A PNG of one point: cut at every place or with any byte changed it is none, and nothing behind its end is kept.
+
+### `Ansekai/backend/tests/docs_search_test.cpp`: the search over the docs
+
+Tests [`docs_search.cpp`](../backend-site/part-1.md#srcsitedocs_searchcpp--the-search-over-the-docs) without a database. The real stems of words come from PostgreSQL, here `stems` cuts "ing", "s" and "e" off, which is enough for the five small pages of `kPages`. `test_docs_mcp` asks the real pages.
+
+#### `stems(words)`, `found(index, question)`, `first(index, question, place)`
+Private helpers: the stems, the places of the first 8 answers like `rooms#ending`, and whether the best one is this.
+
+#### `pages_in_parts()`
+One page with everything that makes a split hard: comments in a code block, a block of `~~~~` with a shorter one in it, a heading with `##` at its end, one that comes twice, one with a link, `##` without a space and one that four spaces make to code. Each part ends where the next one begins. The title of a page takes no anchor, any other first heading does. A code block nobody closes goes on to the end.
+
+#### `one_heading()`
+`below` gives a `##` heading with its `###` ones, a `###` heading alone, in any case and by the anchor. Nothing for a heading that isn't there, for an empty one and for the title.
+
+#### `questions()`
+One word and many, whole sentences, words that begin like the one asked for, `ansekai.mail.send` whole and in pieces, `AnsekaiClient` in any case. "how do I", "isn't" and marks find nothing, and a word nobody has takes nothing away from the others.
+
+#### `many_parts()`
+Five pages with the same six sections: the answer has 8 places and three of a page at most.
+
+#### `pieces()`
+A word in the middle of a long text, and one between letters of two and three bytes: the piece has the word, no half letter and at most 600 bytes.
 
 ### `Ansekai/backend/tests/mail_pictures_test.cpp`: QR codes and pictures of mails
 

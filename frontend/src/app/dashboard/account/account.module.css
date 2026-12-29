@@ -254,3 +254,12 @@
 .apps .row small {
   white-space: normal;
 }
+
+/* The address of the docs for assistants, below the apps */
+.docs {
+  margin-top: 0.75rem;
+}
+
+.docs small {
+  overflow-wrap: anywhere;
+}

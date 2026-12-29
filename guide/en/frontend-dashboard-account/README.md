@@ -7,7 +7,7 @@ The page is a server component: it loads the user on the server. The cards that 
 
 ## Where it sits
 - Who calls it: Next's router for the URL `/dashboard/account`. Links to it come from `dashboard/dashboard-nav.tsx`, `dashboard/layout.tsx` (avatar link) and `components/billing/spend-limit.tsx`.
-- What it calls: `getCurrentUser`, `getBilling`, `getGames` from `@/lib/auth`; the shared `Notifications` and `SpendLimit` components; `plans` from `@/lib/site-data`; `initials` from `@/lib/initials`; `AppMark` from `@/components/ui/app-mark`; and the backend routes `/api/account/*` and `/api/oauth/apps*`.
+- What it calls: `getCurrentUser`, `getBilling`, `getGames` from `@/lib/auth`; `siteOrigin` from `@/lib/site`; the shared `Notifications` and `SpendLimit` components; `plans` from `@/lib/site-data`; `initials` from `@/lib/initials`; `AppMark` from `@/components/ui/app-mark`; and the backend routes `/api/account/*` and `/api/oauth/apps*`.
 
 ## Files
 | File | What it holds | Where to read |
@@ -17,6 +17,7 @@ The page is a server component: it loads the user on the server. The cards that 
 | `email-card.tsx` | `problems`, `EmailCard` (two-step email change) | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccountemail-cardtsx--change-the-email-with-codes) |
 | `telegram-card.tsx` | `Telegram` type, `TelegramCard` (link, unlink, polling) | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccounttelegram-cardtsx--link-the-account-to-telegram) |
 | `connected-apps.tsx` | `App` type, `ConnectedApps` (list and revoke OAuth apps) | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccountconnected-appstsx--oauth-apps-the-account-allowed) |
+| `docs-address.tsx` | `DocsAddress` (the address of the docs for AI assistants, with a copy button) | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccountdocs-addresstsx--the-docs-for-an-ai-assistant) |
 | `account.module.css` | Styles for all cards | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccountaccountmodulecss--styles-not-in-the-chunk-one-line) |
 
 Settings, constants and traps are at the end of [part-1](part-1.md#settings-constants-and-limits).

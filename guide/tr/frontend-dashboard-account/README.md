@@ -7,7 +7,7 @@ Sayfa bir sunucu bileşenidir (server component): kullanıcıyı sunucuda yükle
 
 ## Sistemde nerede durur
 - Kim çağırır: Next'in yönlendiricisi, `/dashboard/account` adresi için. Buraya `dashboard/dashboard-nav.tsx`, `dashboard/layout.tsx` (avatar bağlantısı) ve `components/billing/spend-limit.tsx` bağlantı verir.
-- Ne çağırır: `@/lib/auth` içinden `getCurrentUser`, `getBilling`, `getGames`; ortak `Notifications` ve `SpendLimit` bileşenleri; `@/lib/site-data` içinden `plans`; `@/lib/initials` içinden `initials`; `@/components/ui/app-mark` içinden `AppMark`; ve backend rotaları `/api/account/*` ile `/api/oauth/apps*`.
+- Ne çağırır: `@/lib/auth` içinden `getCurrentUser`, `getBilling`, `getGames`; `@/lib/site` içinden `siteOrigin`; ortak `Notifications` ve `SpendLimit` bileşenleri; `@/lib/site-data` içinden `plans`; `@/lib/initials` içinden `initials`; `@/components/ui/app-mark` içinden `AppMark`; ve backend rotaları `/api/account/*` ile `/api/oauth/apps*`.
 
 ## Dosyalar
 | Dosya | Ne içerir | Nerede okunur |
@@ -17,6 +17,7 @@ Sayfa bir sunucu bileşenidir (server component): kullanıcıyı sunucuda yükle
 | `email-card.tsx` | `problems`, `EmailCard` (iki adımlı e-posta değişimi) | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccountemail-cardtsx--e-postayı-kodlarla-değiştirme) |
 | `telegram-card.tsx` | `Telegram` tipi, `TelegramCard` (bağla, kopar, yoklama) | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccounttelegram-cardtsx--hesabı-telegrama-bağlama) |
 | `connected-apps.tsx` | `App` tipi, `ConnectedApps` (OAuth uygulamalarını listele ve geri al) | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccountconnected-appstsx--hesabın-izin-verdiği-oauth-uygulamaları) |
+| `docs-address.tsx` | `DocsAddress` (yapay zekâ asistanları için dokümanların adresi, kopyalama düğmesiyle) | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccountdocs-addresstsx--bir-yapay-zekâ-asistanı-için-dokümanlar) |
 | `account.module.css` | Tüm kartların stilleri | [part-1](part-1.md#ansekaifrontendsrcappdashboardaccountaccountmodulecss--stiller-parçada-yok-tek-satır) |
 
 Ayarlar, sabitler ve tuzaklar [part-1](part-1.md#ayarlar-sabitler-ve-sınırlar) sonunda.

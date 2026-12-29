@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { AppMark } from "@/components/ui/app-mark";
 
 import styles from "./account.module.css";
+import { DocsAddress } from "./docs-address";
 
 type App = {
   client: string;
@@ -18,7 +19,7 @@ type App = {
 };
 
 // Programs the account allowed through OAuth, like an AI assistant on the MCP server: what each may do, and a way to take it back
-export function ConnectedApps() {
+export function ConnectedApps({ docsAddress }: { docsAddress: string }) {
   const [apps, setApps] = useState<App[] | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +78,8 @@ export function ConnectedApps() {
       )}
 
       {error && <p className={styles.problem}>{error}</p>}
+
+      <DocsAddress address={docsAddress} />
     </section>
   );
 }

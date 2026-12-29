@@ -3,8 +3,11 @@
 #include "ansekai/core/json.hpp"
 #include "ansekai/core/text.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/limits/limits.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/oauth/oauth.hpp"
+#include "ansekai/site/docs_search.hpp"
+#include "ansekai/site/site.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -20,6 +23,7 @@
  * Usings
  */
 using ansekai::db::Row;
+using ansekai::http::error_response;
 using ansekai::http::Request;
 using ansekai::http::Response;
 using ansekai::http::RouteMode;
@@ -31,14 +35,23 @@ using json = nlohmann::json;
  * Constants
  */
 constexpr std::size_t kMaxResultSize = 60 * 1024; // An assistant reads the answer, more than this only fills its context
-constexpr std::size_t kMaxQuerySize = 200;
+constexpr std::size_t kMaxQuerySize = 500;        // A question of a few sentences, a heading is shorter
+constexpr std::size_t kMaxSections = 8;
+constexpr std::size_t kMaxDocsBody = 16 * 1024;   // A question to the docs is short, code only goes to /mcp
+constexpr ansekai::limits::Rule kDocsCalls{ansekai::limits::Scope::SameIp, 60, 60, 0}; // Nobody signs in at /mcp/docs, so an address counts
 constexpr std::array<std::string_view, 4> kProtocols = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
 
 constexpr std::string_view kInstructions =
-    "Ansekai is a backend for multiplayer games: accounts, saves, realtime data, rooms with server physics and files, for Web, Godot and soon Unity. "
+    "Ansekai is a backend for multiplayer games: accounts, saves, realtime data, rooms with server physics and files, for Web, Godot, Unity and C. "
     "Start with list_games to find the game of the user and its id. search_docs and read_doc hold the guides and the SDK reference, read them before "
     "writing client code. Server code is Kumi: Luau plugins, loops and room templates. Save code with save_code, try it with test_code, and only "
     "publish_code when the user wants it live. Tools that change a live game ask the user first.";
+
+constexpr std::string_view kDocsInstructions =
+    "Ansekai is a backend for multiplayer games: accounts, saves, realtime data, files, mails, server code in Luau and rooms with physics on the server, "
+    "with SDKs for Web, Godot, Unity and C. These are its public docs, nothing here reaches a game or an account. Search first: search_docs takes a question or "
+    "the name of a function and gives the sections that answer it, read_doc gives a whole page or one heading of it. Answer from what the docs say, name the "
+    "address of the page you used when it has one, and say so when the docs don't have the answer.";
 
 namespace
 {
@@ -128,20 +141,17 @@ namespace
     // A refused route answers like a missing game, the scope is checked here first so the assistant learns what to ask the user for
     Result call(const Request &original, std::string_view method, std::string path, std::string query = "", const json &body = nullptr)
     {
-        if (!path.starts_with("/api/docs"))
+        auto scope = ansekai::oauth::route_scope(method, path);
+        auto access = ansekai::oauth::bearer_access(original);
+
+        if (!scope)
         {
-            auto scope = ansekai::oauth::route_scope(method, path);
-            auto access = ansekai::oauth::bearer_access(original);
+            return {"Not allowed: " + std::string(method) + " " + path + " is not a route an assistant can use.", true};
+        }
 
-            if (!scope)
-            {
-                return {"Not allowed: " + std::string(method) + " " + path + " is not a route an assistant can use.", true};
-            }
-
-            if (!access || std::ranges::find(access->scopes, *scope) == access->scopes.end())
-            {
-                return {"Not allowed: this needs the " + std::string(*scope) + " scope, which the user didn't give. They can allow it by connecting the assistant again.", true};
-            }
+        if (!access || std::ranges::find(access->scopes, *scope) == access->scopes.end())
+        {
+            return {"Not allowed: this needs the " + std::string(*scope) + " scope, which the user didn't give. They can allow it by connecting the assistant again.", true};
         }
 
         std::string method_text(method);
@@ -229,115 +239,133 @@ namespace
         return body;
     }
 
-    std::vector<Tool> make_tools()
+    // The address of a page of the docs, at one heading of it. Empty when this site doesn't say where its docs are
+    std::string address_of(const std::string &slug, const std::string &anchor)
+    {
+        std::string address = ansekai::site::settings()->docs_url;
+
+        while (address.ends_with('/'))
+        {
+            address.pop_back();
+        }
+
+        return address.empty() ? "" : address + "/" + slug + (anchor.empty() ? "" : "#" + anchor);
+    }
+
+    // Name the address of a page, a site without one leaves it out
+    json with_address(json value, const std::string &slug, const std::string &anchor = "")
+    {
+        if (std::string address = address_of(slug, anchor); !address.empty())
+        {
+            value["url"] = address;
+        }
+
+        return value;
+    }
+
+    // The tools of the docs, everybody has them: they read published pages and nothing else
+    std::vector<Tool> make_docs_tools()
     {
         std::vector<Tool> tools;
 
-        tools.push_back({"search_docs", "Search the docs", "Search the Ansekai docs: guides, the SDKs of Web and Godot, Kumi and the API. Returns the matching pages with a piece of each.", "", true, false,
-                         object_schema({{"query", {{"type", "string"}, {"description", "Words to look for"}}}}, {"query"}),
+        tools.push_back({"search_docs", "Search the docs",
+                         "Search the Ansekai docs: guides, the SDKs for Web, Godot, Unity and C, Kumi, Luau on the server and the API. Ask a question or give words, or a name in code like "
+                         "ansekai.mail.send. Returns the sections that fit best, each with its page, its heading, which is empty for the start of a page, and a piece of its text.",
+                         "", true, false,
+                         object_schema({{"query", {{"type", "string"}, {"description", "A question or words to look for"}, {"maxLength", kMaxQuerySize}}}}, {"query"}),
                          [](const Request &, const Access &, const json &args)
                          {
                              std::string query = text_arg(args, "query");
 
                              if (query.empty() || query.size() > kMaxQuerySize)
                              {
-                                 return missing("query");
+                                 return missing("query, a text of at most " + std::to_string(kMaxQuerySize) + " bytes");
                              }
 
-                             // Every word counts on its own, a page with more of them and with them in its title comes first
-                             std::vector<std::string> words;
-                             std::string lowered = query;
+                             auto index = ansekai::site::docs::current();
+                             json results = json::array();
 
-                             std::ranges::transform(lowered, lowered.begin(), [](unsigned char letter) { return std::tolower(letter); });
-
-                             for (std::size_t start = 0; start < lowered.size();)
+                             for (const auto &hit : index->search(query, kMaxSections))
                              {
-                                 std::size_t end = lowered.find_first_of(" \t,.;:?!", start);
-                                 std::string word = lowered.substr(start, end == std::string::npos ? std::string::npos : end - start);
-
-                                 if (word.size() >= 2 && words.size() < 8)
-                                 {
-                                     words.push_back(word);
-                                 }
-
-                                 if (end == std::string::npos)
-                                 {
-                                     break;
-                                 }
-
-                                 start = end + 1;
-                             }
-
-                             struct Hit
-                             {
-                                 json page;
-                                 int score;
-                             };
-
-                             std::vector<Hit> hits;
-                             json index = json::array();
-
-                             for (const Row &row : ansekai::db::thread_connection().query("SELECT slug, title, section, body FROM docs WHERE published ORDER BY position, title"))
-                             {
-                                 std::string title = *row[1] + " " + *row[2];
-                                 std::string body = *row[3];
-                                 std::string lower = body;
-                                 int score = 0;
-                                 std::size_t first = std::string::npos;
-
-                                 std::ranges::transform(title, title.begin(), [](unsigned char letter) { return std::tolower(letter); });
-                                 std::ranges::transform(lower, lower.begin(), [](unsigned char letter) { return std::tolower(letter); });
-                                 index.push_back({{"slug", *row[0]}, {"title", *row[1]}, {"section", *row[2]}});
-
-                                 for (const std::string &word : words)
-                                 {
-                                     std::size_t at = lower.find(word);
-
-                                     score += (title.find(word) != std::string::npos ? 5 : 0) + (at != std::string::npos ? 2 : 0);
-                                     first = std::min(first, at);
-                                 }
-
-                                 if (score > 0)
-                                 {
-                                     std::size_t start = first == std::string::npos || first < 120 ? 0 : first - 120;
-
-                                     // Back to where the letter begins, the piece starts and ends with a whole one
-                                     while (start > 0 && (static_cast<unsigned char>(body[start]) & 0xC0) == 0x80)
-                                     {
-                                         start--;
-                                     }
-
-                                     hits.push_back({{{"slug", *row[0]}, {"title", *row[1]}, {"section", *row[2]}, {"piece", ansekai::core::start_of(std::string_view(body).substr(start), 400)}},
-                                                     score});
-                                 }
-                             }
-
-                             std::ranges::stable_sort(hits, [](const Hit &first, const Hit &second) { return first.score > second.score; });
-
-                             json pages = json::array();
-
-                             for (std::size_t index = 0; index < hits.size() && index < 8; index++)
-                             {
-                                 pages.push_back(hits[index].page);
+                                 results.push_back(with_address({{"slug", hit.page->slug}, {"title", hit.page->title}, {"section", hit.page->section}, {"heading", hit.part->heading}, {"piece", hit.piece}},
+                                                                hit.page->slug, hit.part->anchor));
                              }
 
                              // Nothing matched: every page, so the assistant picks one to read
-                             if (pages.empty())
+                             if (results.empty())
                              {
-                                 return clipped(written(json{{"pages", json::array()}, {"note", "No page has these words, here are all of them."}, {"all", index}}));
+                                 json all = json::array();
+
+                                 for (const auto &page : index->pages())
+                                 {
+                                     all.push_back({{"slug", page.slug}, {"title", page.title}, {"section", page.section}});
+                                 }
+
+                                 return clipped(written(json{{"results", results}, {"note", "No page has these words, here are all of them."}, {"all", all}}));
                              }
 
-                             return clipped(written(json{{"pages", pages}}));
+                             return clipped(written(json{{"results", results}}));
                          }});
 
-        tools.push_back({"read_doc", "Read a page of the docs", "Read a whole page of the docs in Markdown by its slug, from search_docs.", "", true, false,
-                         object_schema({{"slug", {{"type", "string"}, {"description", "The slug of the page"}}}}, {"slug"}),
-                         [](const Request &request, const Access &, const json &args)
+        tools.push_back({"read_doc", "Read a page of the docs",
+                         "Read a page of the docs in Markdown by its slug, from search_docs. With a heading only that section of it, which is enough for most questions.", "", true, false,
+                         object_schema({{"slug", {{"type", "string"}, {"description", "The slug of the page"}}},
+                                        {"heading", {{"type", "string"}, {"description", "Only the section under this heading, like search_docs names it"}}}},
+                                       {"slug"}),
+                         [](const Request &, const Access &, const json &args)
                          {
                              std::string slug = text_arg(args, "slug");
+                             std::string heading = text_arg(args, "heading");
 
-                             return slug.empty() ? missing("slug") : call(request, "GET", "/api/docs/page", "slug=" + escaped(slug));
+                             if (slug.empty() || heading.size() > kMaxQuerySize)
+                             {
+                                 return missing("slug or heading");
+                             }
+
+                             auto index = ansekai::site::docs::current();
+                             const auto *page = index->find(slug);
+
+                             if (!page)
+                             {
+                                 return clipped("There is no page with the slug " + slug + ", search_docs finds the pages.", true);
+                             }
+
+                             json doc = {{"slug", page->slug}, {"title", page->title}, {"section", page->section}};
+
+                             // The start of a page has no heading, search_docs names an empty one for it
+                             if (heading.empty())
+                             {
+                                 doc["body"] = page->body;
+
+                                 return clipped(written(json{{"doc", with_address(doc, page->slug)}}, -1));
+                             }
+
+                             auto part = ansekai::site::docs::below(*page, heading);
+
+                             if (!part)
+                             {
+                                 std::string headings;
+
+                                 for (const auto &other : ansekai::site::docs::parts_of(*page))
+                                 {
+                                     headings += other.level > 0 ? "\n" + other.heading : "";
+                                 }
+
+                                 return clipped("The page " + page->slug + " has no such heading, " + (headings.empty() ? "it has none at all." : "it has these:" + headings), true);
+                             }
+
+                             doc["heading"] = part->heading;
+                             doc["body"] = part->body;
+
+                             return clipped(written(json{{"doc", with_address(doc, page->slug, part->anchor)}}, -1));
                          }});
+
+        return tools;
+    }
+
+    std::vector<Tool> make_tools()
+    {
+        std::vector<Tool> tools = make_docs_tools();
 
         tools.push_back({"list_games", "List games", "List the games this assistant may work on, with their ids.", "games:read", true, false, object_schema(json::object(), {}),
                          [](const Request &, const Access &access, const json &)
@@ -757,6 +785,14 @@ namespace
         return list;
     }
 
+    // A list of its own and not the other one with a filter, a tool that is added there never gets here by itself
+    const std::vector<Tool> &docs_tools()
+    {
+        static const std::vector<Tool> list = make_docs_tools();
+
+        return list;
+    }
+
     bool allowed(const Tool &tool, const Access &access)
     {
         return tool.scope.empty() || std::ranges::find(access.scopes, tool.scope) != access.scopes.end();
@@ -806,15 +842,17 @@ namespace
                 {"annotations", {{"title", tool.title}, {"readOnlyHint", tool.read_only}, {"destructiveHint", tool.destructive}, {"openWorldHint", false}}}};
     }
 
-    Response handle(const Request &request)
+    // What one of the two addresses is: how it names itself, what it tells an assistant first and the tools behind it
+    struct Desk
     {
-        auto access = ansekai::oauth::bearer_access(request);
+        json info;
+        std::string_view instructions;
+        const std::vector<Tool> &tools;
+    };
 
-        if (!access)
-        {
-            return unauthorized(request);
-        }
-
+    // Answer one message of an assistant
+    Response reply(const Request &request, const Desk &desk, const Access &access)
+    {
         json message = ansekai::core::parse_json(request.body);
 
         if (message.is_discarded())
@@ -851,8 +889,8 @@ namespace
 
             return answer(200, rpc_result(id, {{"protocolVersion", version},
                                                {"capabilities", {{"tools", {{"listChanged", false}}}}},
-                                               {"serverInfo", {{"name", "ansekai"}, {"title", "Ansekai"}, {"version", ANSEKAI_VERSION}}},
-                                               {"instructions", kInstructions}}));
+                                               {"serverInfo", desk.info},
+                                               {"instructions", desk.instructions}}));
         }
 
         if (method == "ping")
@@ -865,9 +903,9 @@ namespace
         {
             json list = json::array();
 
-            for (const Tool &tool : tools())
+            for (const Tool &tool : desk.tools)
             {
-                if (allowed(tool, *access))
+                if (allowed(tool, access))
                 {
                     list.push_back(tool_json(tool));
                 }
@@ -880,19 +918,63 @@ namespace
         {
             std::string name = text_arg(params, "name");
             json args = params.contains("arguments") && params["arguments"].is_object() ? params["arguments"] : json::object();
-            auto tool = std::ranges::find_if(tools(), [&name](const Tool &item) { return item.name == name; });
+            auto tool = std::ranges::find_if(desk.tools, [&name](const Tool &item) { return item.name == name; });
 
-            if (tool == tools().end() || !allowed(*tool, *access))
+            if (tool == desk.tools.end() || !allowed(*tool, access))
             {
                 return answer(200, rpc_error(id, -32602, "Unknown tool: " + name));
             }
 
-            Result result = tool->run(request, *access, args);
+            Result result = tool->run(request, access, args);
 
             return answer(200, rpc_result(id, {{"content", {{{"type", "text"}, {"text", result.text}}}}, {"isError", result.error}}));
         }
 
         return answer(200, rpc_error(id, -32601, "Method not found: " + method));
+    }
+
+    // The tools of the games of an account, for an assistant its user signed in
+    Response handle(const Request &request)
+    {
+        auto access = ansekai::oauth::bearer_access(request);
+
+        if (!access)
+        {
+            return unauthorized(request);
+        }
+
+        return reply(request, {{{"name", "ansekai"}, {"title", "Ansekai"}, {"version", ANSEKAI_VERSION}}, kInstructions, tools()}, *access);
+    }
+
+    // The docs for everybody, without a token. One that comes along isn't even looked at: these tools get the access of nobody
+    Response handle_docs(const Request &request)
+    {
+        static ansekai::limits::Limiter limiter;
+
+        // The panel on this machine is itself, like at the limit of the site
+        if (!ansekai::site::is_local(request))
+        {
+            auto verdict = limiter.check("mcp:docs", {.rules = {kDocsCalls}, .allow = {}, .block = {}}, request.peer);
+
+            if (verdict.status != 0)
+            {
+                return {.status = verdict.status,
+                        .body = json{{"error", verdict.code}, {"retryAfter", verdict.retry_after}}.dump(),
+                        .headers = {{"Retry-After", std::to_string(verdict.retry_after)}, {"Access-Control-Allow-Origin", "*"}, {"Access-Control-Expose-Headers", "Retry-After"}}};
+            }
+        }
+
+        if (request.body.size() > kMaxDocsBody)
+        {
+            Response refused = error_response(413, "body_too_large");
+
+            refused.headers.emplace_back("Access-Control-Allow-Origin", "*");
+
+            return refused;
+        }
+
+        // Which build runs here is told to nobody without an account, the protocol only wants some version
+        return reply(request, {{{"name", "ansekai-docs"}, {"title", "Ansekai Docs"}, {"version", "1"}}, kDocsInstructions, docs_tools()}, Access{});
     }
 
     Response preflight(const Request &)
@@ -914,14 +996,19 @@ namespace
 } // namespace
 
 /**
- * Add the routes of /mcp
+ * Add the routes of /mcp and /mcp/docs
  */
 void ansekai::mcp::add_routes(Router &routes)
 {
     router = &routes;
 
     routes.add("POST", "/mcp", [](const Request &request) { return handle(request); }, RouteMode::Blocking);
-    routes.add("OPTIONS", "/mcp", [](const Request &request) { return preflight(request); });
-    routes.add("GET", "/mcp", [](const Request &request) { return no_stream(request); });
-    routes.add("DELETE", "/mcp", [](const Request &request) { return no_stream(request); });
+    routes.add("POST", "/mcp/docs", [](const Request &request) { return handle_docs(request); }, RouteMode::Blocking);
+
+    for (const char *path : {"/mcp", "/mcp/docs"})
+    {
+        routes.add("OPTIONS", path, [](const Request &request) { return preflight(request); });
+        routes.add("GET", path, [](const Request &request) { return no_stream(request); });
+        routes.add("DELETE", path, [](const Request &request) { return no_stream(request); });
+    }
 }

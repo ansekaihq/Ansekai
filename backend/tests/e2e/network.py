@@ -143,6 +143,7 @@ def test_network(admin, path):
         check(json.loads(text) == {"setup": True, "local": True, "public": False, "role": "node"}, "the node tells the frontend that it has no site")
         check(call("GET", "/api/games", base=node_url)[0] == 404, "no panel on a node")
         check(call("POST", "/api/auth/login", {"email": "root", "password": "a good password"}, base=node_url)[0] == 404, "no signing in on a node")
+        check(call("POST", "/mcp/docs", {"jsonrpc": "2.0", "method": "ping", "id": 1}, base=node_url)[0] == 404, "no docs on a node, over MCP neither")
         check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={"X-Ansekai-Key": "nothing"}, base=node_url)[0] == 401, "games reach a node")
 
         check([member["name"] for member in network()[1]["members"]] == [MAIN_NAME, node_url], "the main knows the node")

@@ -16,9 +16,9 @@ browser/Caddy
    |
 server.mjs  name(): x-ansekai-client = clientOf(request), x-ansekai-frontend = ANSEKAI_FRONTEND_SECRET
    |
-Next handler -- beforeFiles: /oauth/*, /mcp, /.well-known/oauth-* ----> backend
+Next handler -- beforeFiles: /oauth/*, /mcp, /mcp/docs, /.well-known/oauth-* ----> backend
    |
-proxy.ts (skipped by matcher for api/, oauth/, mcp, _next/, files of characters/, models/, landing/, worlds/, draco/, logo/icon)
+proxy.ts (skipped by matcher for api/, oauth/, mcp, mcp/docs, _next/, files of characters/, models/, landing/, worlds/, draco/, logo/icon)
    |-- fetchSite() ---> GET /api/site
    |     not set up: non-local -> 404 rewrite; local -> /setup
    |     role node -> 404

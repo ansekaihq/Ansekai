@@ -62,7 +62,7 @@ README bunu tek cümleyle sayar. Burada parçalara ayrılmış hali var (her par
 | Content (İçerik) | Birçok dilde metinler ve uzaktan ayar (oyunun yeni sürümü olmadan değiştirebildiğin ayarlar) | `backend/src/content` |
 | Billing, planlar, kullanım | Solo, Studio ve Live gibi planlar, bir oyunun ne kullandığını sayma, fiyatlar | `backend/src/billing`, `usage`, `limits` |
 | Çok sunucu | Bir kurulum, birçok bölgede sunuculardan oluşan bir ağ olabilir | `backend/src/network`, [docs/cluster.md](../../../docs/cluster.md) |
-| Yapay zeka asistanları | Asistanların paneli kullanabilmesi için `/mcp` adresinde uzak bir MCP ucu; arkasında OAuth 2.1 | `backend/src/mcp`, `backend/src/oauth` |
+| Yapay zeka asistanları | Asistanların paneli kullanabilmesi için `/mcp` adresinde uzak bir MCP ucu; arkasında OAuth 2.1. Yalnızca dokümanlar `/mcp/docs`'ta, herkes için | `backend/src/mcp`, `backend/src/oauth` |
 
 Bir oyun bütün bunlarla "HTTP, WebSocket, WebTransport, TCP ya da UDP üzerinden tek bir SDK ile" konuşur (README). Bu beş kelime, internet üzerinden veri göndermenin beş yoludur. 2. dosya neden bu kadar çok olduğunu açıklar.
 

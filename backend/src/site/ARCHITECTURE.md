@@ -6,7 +6,7 @@ Short words: **Ansekai** is the game backend. **Tsunagi** is its io_uring networ
 
 ## 1. The parts and how they talk
 
-Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Sources are in this folder.
+Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `docs_search.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Sources are in this folder.
 
 ```
                           +----------------------------+
@@ -28,6 +28,8 @@ Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `hero.hpp`, `legal
    +--- operations.cpp calls alerts::raise/clear (store behind)
  hero.cpp: the scenes behind the headline of the landing, with a memory copy of its own that site::load fills;
  their files are in the file store of the storage module.
+ docs_search.cpp: the search over the published pages for AI assistants, the tools of mcp.cpp call it; an index in memory,
+ made from the table docs when a page changed.
  users.cpp, plan_requests.cpp, pre_registrations.cpp, legal.cpp: admin or sign-up helpers,
  they call auth, billing and mail; legal.cpp only writes one table.
 ```
@@ -39,6 +41,7 @@ Talks to other modules:
 - `billing`: `give_plan`, `cancel_plan`, `kMaxGiftMonths`; billing calls back `notify::tell/clear/settings_of`, `legal`, `alerts`.
 - `network` and `rooms::network`: `gossip::health()`, `homes::call_member`, `homes::read_ticket`, `homes::call_stats`, `homes::games_differ`, `homes::misdirected`, `homes::push_user`, `regions`, `caller`, `call`, `create`, `setup_node`, `peers::set_transport`, `protocol::*`.
 - `mail`: `send_to_user` and templates (`kAlert`, `kNotice`, `kPlanRequested`, `kPlanRequestRejected`, `kPreRegistered`, `kPreApproved`, `kPreRejected`, `kAccountHeld`, `kAccountReleased`).
+- `mcp`: calls `docs::current()`, `Index::search`, `Index::find`, `docs::below` and `docs::parts_of` for `search_docs` and `read_doc`.
 - `db`: `thread_connection`, `Transaction`. `scylla`/`usage`: only read in `observe.cpp`.
 - `http`: `Router`, `set_gate`, `limits::Limiter`, `take_counts`, `from_frontend`, `parse_range`, stream routes (`Exchange`).
 - `games`, `loops`, `players`: `enforce_game_limit`, `apply_plan`, `stop_games_of`, `follow_hold`.
@@ -132,6 +135,22 @@ GET /api/site                -> "hero": order + shown scenes, {} while nothing w
 GET /api/site/hero?id=       -> only files a saved scene names, whole or a range, kept by a browser for a year
 ```
 
+### A question to the docs
+
+```
+search_docs (mcp.cpp)
+  docs::current()
+     SELECT id, xmin of the published pages -- the same as last time --> the index that is there
+        else: read the pages again --> Index(pages, stems_of)
+                 parts_of(page): split at ## and ###, never inside a code block, with the anchors of the docs site
+                 words_of(text): words, names of code whole and by their parts, stems from PostgreSQL
+                 a weight for each word in each part: heading 2.5, title 2, the ## above 1, text up to 2.2 by how often it comes
+  index->search(question, 8)
+     the stems of its words, words that say nothing fall out
+     each word: how rare it is x its weight, half for a longer word it begins, two words side by side count extra
+     best parts first, at most 3 of one page, each with a piece of 600 bytes around the best place
+```
+
 ## 3. State and where it lives
 
 | State | Where | Notes |
@@ -144,6 +163,7 @@ GET /api/site/hero?id=       -> only files a saved scene names, whole or a range
 | Notifications of a user | `users.notifications` (jsonb), `notices_told`, `user_telegram`, `telegram_codes` | |
 | Terms acceptance | `terms_acceptances` | version `kTermsVersion` |
 | Docs | table `docs` (rows with slug, section, position, published, body) | |
+| Index of the docs | `made` in `docs_search.cpp` (`shared_ptr<const Index>` and the version of its pages) | made on the first question and again when a page changed, whoever changed it: PostgreSQL gives a row another `xmin` with every write |
 | Scenes of the landing | `site_settings.hero` (jsonb), table `hero_files`, bytes in the bucket `site` of the file store; `current` in `hero.cpp` (`shared_ptr<const State>`, mutex) | refresh with `site::load` or `hero::load` |
 | Numbers | `last_numbers` (memory, mutex); reads `rooms`, `games`, `status_days` | |
 | Status | `status_days`, `incidents`, `site_settings.status_checked_at`; `down_for` map in memory | |
@@ -171,6 +191,8 @@ Locks:
 | `mutex`/`current` in `site.cpp` | the settings pointer | copy the pointer, never hold the lock while you work |
 | `mutex`/`current` in `hero.cpp` | the scenes and what is known of their files | copy the pointer, like the settings |
 | `loading` in `hero.cpp` | `hero::load` | one load after the other, so a look from before a change never replaces the one from after it |
+| `reading` in `docs_search.cpp` | the pointer to the index and its version | copy both, never search under it |
+| `making` in `docs_search.cpp` | making the index | one thread makes it, the others that need it wait and find it made; it is held during a query |
 | `mutex` in `alerts.cpp` | `events`, `raised`, `active`, settings of the module | `send` runs after the lock is released (it blocks up to 10 s per channel) |
 | `numbers_mutex` | `last_numbers` | short |
 | `bot_mutex` | bot name cache | held during the `getMe` call (a blocking network call under a lock) |
@@ -224,14 +246,16 @@ What it checks:
 - `check_stores` calls GitHub once per repo and each store, one by one, 20 s timeout each.
 - `admin_settings` with a changed `unlimited` loops over every user (revision, game limit, loops).
 - A file of a scene has 16 MiB (video) or 2 MiB (picture) at most and is held in memory while it arrives, 100 files in all. A visitor gets it in pieces of 256 KiB; the scenes themselves come from memory.
+- The index of the docs takes about 40 ms for 40 pages with 240 KB and a few megabytes, a question well below a millisecond. Every question asks the database for the ids of the pages and for the stems of its words.
 - Alert queue max 1000; docs max 500 pages of 120 KiB; users per page 50; plan and pre-registration pages 50.
 - Flood limit defaults 3000 per minute per IP (site) and 30 (auth paths).
 
 ## 8. How it is tested
 
-There is no C++ unit test for this module. It is tested end to end, with Python tests in `backend/tests/e2e/`:
+`backend/tests/docs_search_test.cpp` tests the search over the docs without a database: the parts and anchors of a page, code blocks, one heading, questions, names of code, the beginning of a word and the pieces. The rest is tested end to end, with Python tests in `backend/tests/e2e/`:
 
 - `website.py`: `test_setup`, `test_site`, `test_hero` (who may send, what is no video or picture, every field, ranges, a private site, what is deleted), `test_docs`, `test_status`, `test_pre_registration` (also covers plan requests), `test_numbers`.
+- `oauth.py` `test_docs_mcp`: the search with the real pages and the stems of PostgreSQL, over `/mcp/docs`.
 - `alerts.py`: `test_alerts`, `test_database_alert`, `test_watchdog`, `test_telegram` (a fake Telegram and Discord receiver; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
 - `operations.py`: `test_operations` with `FakeOutside` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member side (gossip, numbers, alerts from nodes); `billing.py`, `oauth.py`, `native.py`, `faults.py` touch the gate and settings. Entry point: `__main__.py`.
@@ -251,3 +275,4 @@ There is no C++ unit test for this module. It is tested end to end, with Python 
 9. **Status speed**: `kDownToOpen`, `kGapToCount`, `ANSEKAI_STATUS_MINUTE`.
 10. **A new setting of a scene of the landing**: `hero::read` in `hero.cpp`, `lib/hero.ts` and `admin-hero.tsx` in the frontend, `test_hero`. No migration, the column is JSON.
 11. After any change to `site_settings`: call `site::load(database)`.
+12. **How the docs are searched**: the weights are constants at the top of `docs_search.cpp`. Try a change with real questions, `test_docs_mcp` has a list of them. The anchors have to stay the ones `idOf` of the docs site makes (`src/lib/markdown.ts` there).

@@ -249,6 +249,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/admin/*`, `/api/setup` | admin / yerel kurulum | `admin_of` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404; kurulum: `is_local`, bir kez, kurulum kodu | site sınırı |
 | `/api/plan-requests` | sahip | giriş | site sınırı |
 | `/api/oauth/*`, `/oauth/*`, `/mcp` | bölüm 10'a bakın | | |
+| `/mcp/docs` | site herkese açıksa herkes | yok, `Authorization` başlığı okunmaz | bir adresten dakikada 60 çağrı (IPv6'da /64 başına), 16 KB gövde, 500 baytlık bir soru |
 | `/api/game/ticket`, `/api/regions` | sahip / herkes | giriş ve sahiplik | site sınırı |
 | `/metrics` | yerel panel veya scraper | `is_local` veya bearer token | yok |
 | `/api/health`, `/api/site*`, `/api/docs*` | herkes | yok | `/api/site` site sınırından muaf |
@@ -477,8 +478,9 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 - **Yetkilendirme kodu**: yalnız PKCE S256 (challenge 43 karakter, verifier 43-128), tam yönlendirme eşleşmesi, kayıtta, giriş başlarken ve bekleyen istek her yüklendiğinde `good_redirect` kuralları (https, loopback, uygulama şeması; yalnız bir adreste olabilecek karakterler; host'ta `@` yok; `javascript` ve benzeri yok), resource `public_url` veya `public_url/mcp` olmalı, kapsamlar bilinen ve sunulanların alt kümesi, oyunlar sahip olunan ve silinmemiş. Kodlar tek kullanımlık; yeniden kullanım token ailesini öldürür.
 - **Tokenlar**: erişim 1 saat (`kAccessSeconds`), yenileme 30 gün (`kRefreshDays`); SHA-256 olarak saklanır; asla admin değil (`is_admin = false`); banlı kullanıcılar reddedilir; node'lar token reddeder; parola ya da e-posta değişince, bekleyen kodlar dahil, `end_all`. Yenileme token'ı ailesini yazar; geri gelen eski bir token, ne kadar eski olursa olsun zincirini bitirir. Kullanılmayan dinamik istemciler 30 gün sonra silinir.
 - **Route izin listesi**: `kRoutes` (70 route) her route'u bir kapsama eşler (`games:read/write`, `code:read/write/publish/delete`, `data:read/write`, `kScopes` içinde 12 kapsam). Oyun silme, oyun sırları, hesap ve adminin her şeyi listede yok. Sınırlı oyunlu bir yetki `/api/games` çağıramaz.
-- **MCP** (`mcp/mcp.cpp`): ayrıştırmadan önce token'ı kontrol eder; araç listelenmeden veya çağrılmadan önce kapsamı kontrol eder (kapsamı olmayan araç bilinmiyormuş gibi görünür); `call_api` yalnız `/api/games`, `/api/game` veya `/api/game/*` üzerinde GET veya POST kabul eder; doğrudan veritabanı araçları `reaches_game` / `owns` ile süzer; yalnız `Authorization` başlığını iletir, çerezleri asla; `search_docs` yalnız yayımlanmış belgeleri okur (sorgu en fazla 200 bayt ve 8 kelime).
-- CORS `*`: token, register, revoke ve metadata cevaplarında (orada çerez yok) ve `/mcp` üzerinde.
+- **MCP** (`mcp/mcp.cpp`): ayrıştırmadan önce token'ı kontrol eder; araç listelenmeden veya çağrılmadan önce kapsamı kontrol eder (kapsamı olmayan araç bilinmiyormuş gibi görünür); `call_api` yalnız `/api/games`, `/api/game` veya `/api/game/*` üzerinde GET veya POST kabul eder; doğrudan veritabanı araçları `reaches_game` / `owns` ile süzer; yalnız `Authorization` başlığını iletir, çerezleri asla.
+- **MCP üzerinden belgeler** (`/mcp/docs`): aynı protokol, herkes için ve token'sız. Yalnız `search_docs` ve `read_doc`'un olduğu kendi araç listesi vardır; ikisi de yayımlanmış sayfaları bellekteki bir dizinden okur (`site/docs_search.cpp`), hiçbir route çağırmaz ve boş bir `Access` alır. Bir taslak dizine hiç girmez. Sitenin kapısı onu `GET /api/docs`'u kapattığı yerde kapatır: kapalı bir site, bir node, kurulmamış bir sunucu. Sunucunun sürümünü söylemez.
+- CORS `*`: token, register, revoke ve metadata cevaplarında (orada çerez yok), `/mcp` ve `/mcp/docs` üzerinde.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -487,7 +489,9 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 | S | Çalınmış yenileme token'ı | kodun ya da yenileme token'ının yeniden kullanımı aileyi öldürür; iptal uçları; parola ve e-posta değişiminde `end_all` |
 | T | MCP verisi (log, belge, oyun içeriği) üzerinden prompt enjeksiyonu ile asistanın canlı oyunu değiştirmesi | kapsamlar bir token'ın yapabileceğini sınırlar; `kInstructions` asistana kullanıcıya sormasını söyler |
 | I | Token başka oyunlara ulaşır | oyunlar her çağrıda kontrol edilir; sınırlı yetkiler |
-| D | Çok sayıda MCP çağrısı | normal site sınırı |
+| D | Çok sayıda MCP çağrısı | normal site sınırı; `/mcp/docs`'ta bunun üstüne bir adresten dakikada 60 çağrı, mesaj okunmadan önce sayılır |
+| D | Uzun süren bir soru | en çok 500 bayt ve içinden 32 kelime, bellekte bir dizin; yenisini bir thread kurarken diğerleri bekler |
+| E | `/mcp/docs`'u çağıran biri bir hesabın aracına ulaşır | `/mcp`'nin listesine bir süzgeç değil, ayrı bir araç listesi; bilinmeyen adlar, yanında hangi token gelirse gelsin `-32602` alır |
 | E | Token admin olur | `is_admin = false`; admin route'ları tokenların taşımadığı gizli yol başlığı ister |
 
 ---

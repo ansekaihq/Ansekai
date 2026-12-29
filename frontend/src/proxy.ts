@@ -88,7 +88,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // The API, OAuth and the MCP server have their own gate in the backend, files of the public folder are only pictures
+  // The API, OAuth and the MCP servers have their own gate in the backend, files of the public folder are only pictures
   // Only names with a dot are files: /models/users would reach the admin side without the check above, and so would a favicon.ico nobody made
-  matcher: ["/((?!api/|oauth/|mcp$|\\.well-known/oauth-|_next/|(?:characters|models|landing|worlds|jams|draco)/.*\\.|logo\\.svg$|icon\\.svg$).*)"],
+  matcher: ["/((?!api/|oauth/|mcp$|mcp/docs$|\\.well-known/oauth-|_next/|(?:characters|models|landing|worlds|jams|draco)/.*\\.|logo\\.svg$|icon\\.svg$).*)"],
 };

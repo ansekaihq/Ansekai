@@ -392,7 +392,7 @@ def test_mcp():
     error, text = tool(token, "read_logs", {"gameId": game, "kind": "plugin"})
     check(not error and "lines" in json.loads(text), f"read_logs, got {text[:300]}")
     error, text = tool(token, "search_docs", {"query": "claude mcp add"})
-    check(not error and any(page["slug"] == "ai-assistants" for page in json.loads(text)["pages"]), f"search_docs finds the page of assistants, got {text[:300]}")
+    check(not error and any(result["slug"] == "ai-assistants" for result in json.loads(text)["results"]), f"search_docs finds the page of assistants, got {text[:300]}")
 
     # Letters of more than a byte: a piece and a long page are cut between two of them, wherever the cut falls
     for shift in range(3):
@@ -402,7 +402,7 @@ def test_mcp():
     long_page = "a" + "€" * 60000
     main_sql(f"INSERT INTO docs (slug, title, section, body, published) SELECT 'letters-long', 'Long', 'Test', 'a' || repeat('€', {len(long_page) - 1}), true")
     error, text = tool(token, "search_docs", {"query": "zzletters"})
-    pieces = [page["piece"] for page in json.loads(text)["pages"]]
+    pieces = [result["piece"] for result in json.loads(text)["results"]]
     check(not error and len(pieces) == 3 and all("zzletters" in piece and "\ufffd" not in piece for piece in pieces), f"pieces of whole letters, got {text[:200]}")
     error, text = tool(token, "read_doc", {"slug": "letters-long"})
     check(not error and text.endswith("(cut, the answer was longer)") and "\ufffd" not in text, f"a long page is cut after a whole letter, got {text[-80:]}")
@@ -428,9 +428,9 @@ def test_mcp():
     check(not error and any(route["path"] == "/api/game/plugins/save" and route["allowed"] for route in routes)
           and any(route["path"] == "/api/game/module" and not route["allowed"] for route in routes), "list_api_routes tells what call_api reaches")
     error, text = tool(token, "search_docs", {"query": "pricing overview rooms"})
-    check(not error and json.loads(text)["pages"], f"a search of a few words finds pages with any of them, got {text[:200]}")
+    check(not error and json.loads(text)["results"], f"a search of a few words finds pages with any of them, got {text[:200]}")
     error, text = tool(token, "search_docs", {"query": "zzqx"})
-    check(not error and json.loads(text)["all"], "nothing found lists every page")
+    check(not error and json.loads(text)["results"] == [] and json.loads(text)["all"], "nothing found lists every page")
     tokens, _, _ = consent(owner, client, ["games:read", "games:write", "code:read", "code:write"])
     setter = tokens["access_token"]
     error, text = tool(setter, "set_sign_in_methods", {"gameId": game, "guest": True})
@@ -469,3 +469,146 @@ def test_mcp():
     check(not error and game in text and other not in text, f"list_games shows only the games of the grant, got {text}")
     error, text = tool(tokens["access_token"], "read_logs", {"gameId": other, "kind": "plugin"})
     check(error, "and no logs of the others")
+
+
+def test_docs_mcp(admin, path):
+    # The docs over MCP for everybody: no sign in, two tools, and nothing else of the server behind the address
+    visitor = {"X-Ansekai-Client": "198.18.7.1"}
+
+    def docs(method, params=None, id=1, extra=None):
+        body = {"jsonrpc": "2.0", "method": method, **({"id": id} if id is not None else {}), **({"params": params} if params is not None else {})}
+        status, headers, text = call("POST", "/mcp/docs", body, extra=extra)
+
+        return status, headers, json.loads(text) if text else None
+
+    def ask(name, arguments):
+        status, _, answer = docs("tools/call", {"name": name, "arguments": arguments})
+        check(status == 200 and "result" in answer, f"{name} answers, got {status} {answer}")
+
+        return answer["result"]["isError"], answer["result"]["content"][0]["text"]
+
+    def search(query):
+        error, text = ask("search_docs", {"query": query})
+        check(not error, f"search for {query}, got {text[:300]}")
+
+        return json.loads(text)["results"]
+
+    def read(**arguments):
+        error, text = ask("read_doc", arguments)
+        check(not error, f"read_doc with {arguments}, got {text[:300]}")
+
+        return json.loads(text)["doc"]
+
+    def site():
+        return json.loads(call("GET", "/api/site")[2])
+
+    before = {key: site()[key] for key in ("public", "landing", "signIn", "signUp", "language", "docsUrl")}
+
+    def settings(**values):
+        status, _, text = call("POST", "/api/admin/settings", {**before, **values}, cookie=admin, extra={"X-Ansekai-Admin": path})
+        check(status == 200, f"settings of the site, got {status} {text}")
+
+    settings(public=True, docsUrl="")
+
+    # An assistant connects from anywhere, without a token
+    status, headers, answer = docs("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}, extra=visitor)
+    check(status == 200 and answer["result"]["protocolVersion"] == "2025-06-18" and answer["result"]["serverInfo"]["name"] == "ansekai-docs", f"initialize without a sign in, got {status} {answer}")
+    check("search_docs" in answer["result"]["instructions"] and headers["Access-Control-Allow-Origin"] == "*" and "WWW-Authenticate" not in headers, "with instructions of its own")
+    check(answer["result"]["serverInfo"]["version"] == "1", "it doesn't tell which build runs here")
+    check(docs("notifications/initialized", id=None, extra=visitor)[0] == 202 and docs("ping", extra=visitor)[2]["result"] == {}, "the rest of the protocol")
+    check(call("GET", "/mcp/docs", extra=visitor)[0] == 405 and call("DELETE", "/mcp/docs", extra=visitor)[0] == 405, "there is no stream to open")
+    status, headers, _ = call("OPTIONS", "/mcp/docs", extra=visitor)
+    check(status == 204 and headers["Access-Control-Allow-Origin"] == "*" and "POST" in headers["Access-Control-Allow-Methods"], "a page of another site may ask too")
+    check(call("GET", "/mcp/docs/x", extra=visitor)[0] == 404, "nothing below it")
+
+    # Two tools for everybody, a token of an account opens no more of them and a wrong one closes nothing
+    owner = new_account("docs.mcp@example.com")
+    _, client = register()
+    tokens, _, _ = consent(owner, client["client_id"], ["games:read", "code:read"])
+
+    for authorization in (None, f"Bearer {tokens['access_token']}", "Bearer ansekai_at_" + "0" * 64, "Basic x"):
+        extra = {**visitor, **({"Authorization": authorization} if authorization else {})}
+        status, _, answer = docs("tools/list", extra=extra)
+        check(status == 200 and [item["name"] for item in answer["result"]["tools"]] == ["search_docs", "read_doc"], f"two tools with {authorization}, got {status} {answer}")
+
+        for name in ("list_games", "list_api_routes", "call_api", ""):
+            status, _, answer = docs("tools/call", {"name": name, "arguments": {"method": "GET", "path": "/api/games"}}, extra=extra)
+            check(status == 200 and answer["error"]["code"] == -32602, f"no tool {name} with {authorization}, got {status} {answer}")
+
+    check(docs("resources/list")[2]["error"]["code"] == -32601, "an unknown method")
+    check(mcp(None, "ping")[0] == 401, "the address beside it still asks for a sign in")
+
+    # A question is short: 16 KB of body and not a byte more
+    message = b'{"jsonrpc":"2.0","method":"ping","id":1}'
+    plain = {"Content-Type": "application/json"}
+    check(raw_call("POST", "/mcp/docs", message.ljust(16 * 1024), plain)[0] == 200, "a body of 16 KB")
+    check(raw_call("POST", "/mcp/docs", message.ljust(16 * 1024 + 1), plain)[0] == 413, "a larger one is refused")
+    check(raw_call("POST", "/mcp/docs", b"no json", plain)[0] == 400 and raw_call("POST", "/mcp/docs", b"[" + message + b"]", plain)[0] == 400, "one message of JSON-RPC")
+
+    # Real questions, the page that answers is among the first three
+    for question, wanted in (("how do I save player data", {"player-data"}), ("How can I save the data of my players?", {"player-data"}), ("room tick rate limit", {"rooms", "plans-and-billing"}),
+                             ("ansekai.mail.send", {"mail"}), ("deploy keys", {"cli"}), ("why is my room closed", {"rooms"}), ("AnsekaiClient", {"unity-sdk"}),
+                             ("sign in with google", {"authentication"}), ("webtransport", {"connections"}), ("forgotten password", {"mail"}), ("connect cursor", {"ai-assistants"})):
+        results = search(question)
+        slugs = [result["slug"] for result in results]
+        pages = list(dict.fromkeys(slugs))
+        check(wanted & set(pages[:3]), f"{question} finds {wanted}, got {slugs}")
+        check(len(results) <= 8 and all(slugs.count(slug) <= 3 for slug in slugs), f"a few sections and not all of one page, got {slugs}")
+        check(all({"slug", "title", "section", "heading", "piece"} == set(result) and len(result["piece"].encode()) <= 600 for result in results), f"what a section has, got {results[:1]}")
+
+    check(search("rooms")[0]["slug"] == "rooms" and search("room")[0]["slug"] == "rooms", "one and many are the same word")
+    check("save" in " ".join(result["piece"].lower() for result in search("saving")), "so are the forms of a verb")
+    check(any("webtransport" in result["piece"].lower() for result in search("webtransp")), "the beginning of a word finds it")
+    check(any("ansekai.mail.send" in result["piece"] for result in search("ansekai.mail.send")), "a name of code is in the piece")
+    error, text = ask("search_docs", {"query": "how do I"})
+    check(not error and json.loads(text)["results"] == [] and {page["slug"] for page in json.loads(text)["all"]} >= {"rooms", "player-data"}, f"words that say nothing give the list of pages, got {text[:200]}")
+    check(ask("search_docs", {"query": ""})[0] and ask("search_docs", {"query": "x" * 501})[0] and ask("search_docs", {"query": 5})[0], "a question has a length")
+
+    # The index follows the docs, whoever writes them
+    body = "# Zoo\n\n## Feeding hours\n\nThe zorblax eats at noon.\n\n```sh\n## a comment of the shell\n```\n\n### At night\n\nIt sleeps.\n\n## Tickets\n\nAt the door.\n"
+    check(search("zorblax") == [], "a page that isn't there yet")
+    main_sql(f"INSERT INTO docs (slug, title, section, body, published) VALUES ('docs-mcp-zoo', 'Zoo', 'Test', '{body}', true)")
+    found = search("zorblax")
+    check([(result["slug"], result["title"], result["section"], result["heading"]) for result in found] == [("docs-mcp-zoo", "Zoo", "Test", "Feeding hours")]
+          and found[0]["piece"].startswith("The zorblax eats at noon."), f"a new page is found at once, got {found}")
+
+    # A heading brings its section, with what stands below it
+    check(read(slug="docs-mcp-zoo")["body"] == body, "a whole page")
+    part = read(slug="docs-mcp-zoo", heading="feeding HOURS")
+    check(part["heading"] == "Feeding hours" and part["body"].startswith("## Feeding hours") and "a comment of the shell" in part["body"] and "It sleeps." in part["body"]
+          and "Tickets" not in part["body"], f"a section, got {part}")
+    check(read(slug="docs-mcp-zoo", heading="At night")["body"] == "### At night\n\nIt sleeps.\n\n" and read(slug="docs-mcp-zoo", heading="at-night")["heading"] == "At night", "one inside it, by its anchor too")
+    error, text = ask("read_doc", {"slug": "docs-mcp-zoo", "heading": "a comment of the shell"})
+    check(error and "Feeding hours" in text and "Tickets" in text, f"a heading that isn't there gets the ones that are, got {text}")
+    check(ask("read_doc", {"slug": "nothing"})[0] and ask("read_doc", {})[0], "a page that isn't there")
+    check("Missing" in ask("read_doc", {"slug": "rooms", "heading": "[" * 501})[1], "a heading has a length")
+    check(len(read(slug="rooms", heading="Matching")["body"]) < len(read(slug="rooms")["body"]) / 2, "a section saves most of a long page")
+
+    # The address of a section, once the site says where its docs are
+    settings(public=True, docsUrl="https://docs.example.com/")
+    check([result["url"] for result in search("zorblax")] == ["https://docs.example.com/docs-mcp-zoo#feeding-hours"], "the address of a section")
+    check(read(slug="docs-mcp-zoo")["url"] == "https://docs.example.com/docs-mcp-zoo" and read(slug="docs-mcp-zoo", heading="At night")["url"].endswith("/docs-mcp-zoo#at-night"), "and of what was read")
+
+    # A draft is no page here
+    main_sql("UPDATE docs SET body = replace(body, 'zorblax', 'quorblax') WHERE slug = 'docs-mcp-zoo'")
+    check(search("zorblax") == [] and len(search("quorblax")) == 1, "a changed page")
+    main_sql("UPDATE docs SET published = false WHERE slug = 'docs-mcp-zoo'")
+    check(search("quorblax") == [] and ask("read_doc", {"slug": "docs-mcp-zoo"})[0] and ask("read_doc", {"slug": "admin-side"})[0], "a draft is found and read by nobody")
+    main_sql("DELETE FROM docs WHERE slug = 'docs-mcp-zoo'")
+
+    # Closed like the docs themselves: a private site answers only this machine
+    settings(public=False, docsUrl="")
+    check(docs("ping", extra=visitor)[0] == 404 and call("GET", "/api/docs", extra=visitor)[0] == 404 and call("OPTIONS", "/mcp/docs", extra=visitor)[0] == 404, "a private site has no docs for a stranger")
+    check(docs("ping")[0] == 200, "this machine still reads them")
+
+    # Sixty calls a minute from one address, an IPv6 line counts as one. The minute slides, so the limit lands a call or two early
+    settings(public=True)
+
+    for name, addresses, other in (("an address", ["198.18.7.2"], "198.18.7.3"), ("a line", ["2001:db8:7:1::1", "2001:db8:7:1:ffff::2"], "2001:db8:7:2::1")):
+        statuses = [docs("ping", extra={"X-Ansekai-Client": addresses[index % len(addresses)]})[0] for index in range(61)]
+        check(all(status == 200 for status in statuses[:55]) and statuses[60] == 429, f"about sixty calls a minute from {name}, got {statuses}")
+        status, headers, answer = docs("ping", extra={"X-Ansekai-Client": addresses[0]})
+        check(status == 429 and answer["error"] == "rate_limited" and 0 < int(headers["Retry-After"]) <= 60 and headers["Access-Control-Allow-Origin"] == "*", f"then it waits, got {status} {answer}")
+        check(docs("ping", extra={"X-Ansekai-Client": other})[0] == 200, "another one doesn't")
+
+    settings()

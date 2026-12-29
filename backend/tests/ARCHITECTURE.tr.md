@@ -10,7 +10,7 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-16 birim programı          e2e çalıştırıcı <----------+
+17 birim programı          e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -20,6 +20,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  crashes_test,               |
  game_mail_test,             |
  mail_pictures_test,         |
+ docs_search_test,           |
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
@@ -146,7 +147,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
@@ -427,6 +428,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 - `test_oauth`: İddialar, sırayla: Metadata: `/.well-known/oauth-authorization-server` içinde `issuer`, `token_endpoint`, `code_challenge_methods_supported == ["S256"]` vardır; `/.well-known/oauth-protected-resource/mcp` kaynağı `PUBLIC/mcp` olarak adlandırır.
 - `test_mcp`: İddialar: token olmadan `/mcp` 401 verir ve `WWW-Authenticate` kaynak metadata'sını gösterir; ölü bir token `error="invalid_token"` verir; `GET /mcp` 405 verir.
+- `test_docs_mcp`: `/mcp/docs` girişsiz, iki araçla cevap verir ve yanında hangi token gelirse gelsin başka hiçbir şeyi yoktur; bir adresin ve bir IPv6 hattının limiti, gövdenin boyutu; gerçek sorular doğru sayfayı bulur; değişen bir sayfa; bir sayfanın tek başlığı; kapalı bir sitede bir yabancı için doküman yoktur.
 
 [part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2eoauthpy--oauth-21-ve-mcp-sunucusu)
 
@@ -688,6 +690,16 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `pictures_are_only_pictures`: Herhangi bir baytı değişmiş ya da kesilmiş bir PNG resim değildir, sonundan sonraki hiçbir şey kalmaz.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsgame_mail_testcpp-bir-maile-ne-girebilir-ve-nereye-gidebilir)
+
+### `docs_search_test.cpp`
+
+- `pages_in_parts`: Bir sayfanın nerede bölündüğü, hangi satırların başlık olmadığı ve doküman sitesinin anchor'ları.
+- `one_heading`: Bir başlık altındakileri getirir, kelimeleriyle de anchor'ıyla da.
+- `questions`: Kelimeler, bütün cümleler, bir kelimenin başı ve kod adları doğru bölüme götürür, bir şey söylemeyen kelimeler hiçbirine.
+- `many_parts`: Bir sayfanın bir cevapta en çok üç yeri vardır ve cevabın bir boyutu vardır.
+- `pieces`: Parça kelimenin çevresindedir, en çok 600 bayttır ve iki ucunda da bütün harfler vardır.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsdocs_search_testcpp-dokümanlarda-arama)
 
 ### `mail_pictures_test.cpp`
 

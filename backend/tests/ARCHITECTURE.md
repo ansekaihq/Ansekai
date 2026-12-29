@@ -10,7 +10,7 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-16 unit programs           e2e runner  <--------------+
+17 unit programs           e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -20,6 +20,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  crashes_test,               |
  game_mail_test,             |
  mail_pictures_test,         |
+ docs_search_test,           |
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
@@ -146,7 +147,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
@@ -427,6 +428,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 - `test_oauth`: Claims, in order: Metadata: `/.well-known/oauth-authorization-server` has `issuer`, `token_endpoint`, `code_challenge_methods_supported == ["S256"]`; `/.well-known/oauth-protected-resource/mcp` names resource `PUBLIC/mcp`.
 - `test_mcp`: Claims: without a token `/mcp` gives 401 and `WWW-Authenticate` points to the resource metadata; a dead token gives `error="invalid_token"`; `GET /mcp` gives 405.
+- `test_docs_mcp`: `/mcp/docs` answers without a sign in with two tools and nothing else, whatever token comes along; the limit of an address and of an IPv6 line, the size of a body; real questions find the right page; a page that changed; one heading of a page; a private site has no docs for a stranger.
 
 [part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2eoauthpy--oauth-21-and-the-mcp-server)
 
@@ -688,6 +690,16 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `pictures_are_only_pictures`: A PNG with any byte changed or cut is none, nothing behind its end stays.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsgame_mail_testcpp-what-may-go-into-a-mail-and-where-it-may-go)
+
+### `docs_search_test.cpp`
+
+- `pages_in_parts`: Where a page is split, which lines are no headings, and the anchors of the docs site.
+- `one_heading`: A heading brings what stands below it, by its words or its anchor.
+- `questions`: Words, whole sentences, the beginning of a word and names of code lead to the right section, words that say nothing to none.
+- `many_parts`: One page has at most three places in an answer, and the answer has a size.
+- `pieces`: The piece is around the word, at most 600 bytes, with whole letters at both ends.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsdocs_search_testcpp-the-search-over-the-docs)
 
 ### `mail_pictures_test.cpp`
 

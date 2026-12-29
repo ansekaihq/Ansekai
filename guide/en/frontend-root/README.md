@@ -8,7 +8,7 @@ This module is the four files at the root of the frontend. They are small, but e
 
 - `server.mjs` starts Next inside our own node `http` server. It stamps each request with the real visitor address and a shared secret.
 - `src/proxy.ts` is the gate that runs before any page renders. It decides: setup, 404, redirect to login, or pass.
-- `next.config.ts` holds the Next settings: standalone build, security and cache headers, and rewrites that forward `/api`, `/oauth` and `/mcp` to the backend.
+- `next.config.ts` holds the Next settings: standalone build, security and cache headers, and rewrites that forward `/api`, `/oauth`, `/mcp` and `/mcp/docs` to the backend.
 - `package.json` holds the name, version, scripts and dependencies.
 
 Words used here. **main** is the server that owns the panel and the database. A **node** is a server that only runs games and has no site. The **admin side** is a hidden part of the panel under a secret first path segment. **Caddy** is the web server in front in production. **Tsunagi** is the io_uring network engine under the backend; it is not used in this module.
@@ -18,7 +18,7 @@ Words used here. **main** is the server that owns the panel and the database. A 
 ```
 browser / Caddy  ->  server.mjs  ->  Next (next.config.ts rewrites, src/proxy.ts)  ->  pages
                                           |
-                                          +-> C++ backend: /api/site, /api/admin/state, /api/*, /oauth/*, /mcp
+                                          +-> C++ backend: /api/site, /api/admin/state, /api/*, /oauth/*, /mcp, /mcp/docs
 ```
 
 - Who calls it: the browser, or Caddy in production. The systemd unit `deploy/systemd/ansekai-panel.service` runs `node server.mjs`.

@@ -23,7 +23,7 @@ Modül ne yapar:
 - Sunucu sorunlarını **uyarı** olarak admin'lere e-posta, Telegram ve Discord ile gönderir (`alerts.cpp`).
 - Tek bir geliştirici hesabının olaylarını (bakiye düşük, yükleme...) o geliştiriciye **bildirim** olarak yollar; bir sohbeti hesaba bağlayan **Telegram botunu** çalıştırır (`notify.cpp`).
 - Birinin **şartları kabul ettiğini** kaydeder (`legal.cpp`).
-- Admin'in yazdığı, halkın okuduğu **doküman sayfalarını** saklar (`docs.cpp`).
+- Admin'in yazdığı, halkın okuduğu **doküman sayfalarını** saklar (`docs.cpp`) ve yapay zekâ asistanları için onlarda arar (`docs_search.cpp`).
 - Ana sayfanın **başlığının arkasındaki sahneleri** ve bir adminin onlara eklediği video ve resimleri tutar (`hero.cpp`).
 - Ana sayfanın **sayı şeridini** (`numbers.cpp`) ve kesintileri gösteren **durum sayfasını** (`status.cpp`) hesaplar.
 - Admin'e bir **gözlem sayfası** (`observe.cpp`), askıya alma/yasaklama/plan hediyesi olan bir **hesap listesi** (`users.cpp`), kayıtlar için bir **bekleme listesi** (`pre_registrations.cpp`), bir **plan isteği** formu (`plan_requests.cpp`) ve SDK mağaza sürümleri ile AWS faturasının olduğu bir **Operations sayfası** (`operations.cpp`) verir.
@@ -67,6 +67,7 @@ O kimi çağırır: `auth` (kullanıcılar, parolalar, `request_user`), `billing
 | `src/site/numbers.cpp` | sayı şeridi, `count_numbers`, `admin_games` | [bölüm 1](part-1.md#srcsitenumberscpp--ana-sayfanın-canlı-sayıları) |
 | `include/ansekai/site/hero.hpp`, `src/site/hero.cpp` | ana sayfanın başlığının arkasındaki sahneler: `read`, `load`, `shown`, dosyalarının yüklenmesi ve verilmesi | [bölüm 1](part-1.md#includeansekaisiteherohpp-ve-srcsiteherocpp-ana-sayfanın-başlığının-arkasındaki-sahneler) |
 | `src/site/docs.cpp` | veritabanındaki doküman sayfaları, sekiz route | [bölüm 1](part-1.md#srcsitedocscpp--veritabanında-saklanan-doküman-sayfaları) |
+| `include/ansekai/site/docs_search.hpp`, `src/site/docs_search.cpp` | dokümanlarda arama: `parts_of`, `below`, `Index`, `current` | [bölüm 1](part-1.md#srcsitedocs_searchcpp--dokümanlarda-arama) |
 | `src/site/notify.cpp` | geliştirici bildirimleri ve Telegram botu | [bölüm 1](part-1.md#srcsitenotifycpp--bildirimler-ve-telegram-botu) |
 | `src/site/alerts.cpp` | sunucu sorunları admin'lere, `/api/health` | [bölüm 1](part-1.md#srcsitealertscpp--sunucuların-sorunları-adminlere) |
 | `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | `site_settings` sırlarının, `network_members.secret` ve admin doğrulayıcı sırlarının AES-256-GCM ile kilitlenmesi (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`) ve ondan tek bir amaç için yapılan anahtarlar (`derived`) | [bölüm 1](part-1.md#includeansekaisitesecretshpp-ve-srcsitesecretscpp--sırlar-veritabanında-kilitli) |
@@ -99,7 +100,7 @@ Bu modülde CSS dosyası yoktur.
 2. [`ARCHITECTURE.tr.md`](../../../backend/src/site/ARCHITECTURE.tr.md): parçaları ve akışları görmek için.
 3. [Bölüm 2](part-2.md), `site.cpp` kısmı: ayarlar, `admin_of`, `gate`. Diğer her şey bunlara dayanır.
 4. [Bölüm 1](part-1.md), `site.hpp` (`Settings` struct'ı) ve `alerts.cpp`.
-5. [Bölüm 1](part-1.md), `notify.cpp`, `docs.cpp`, `numbers.cpp`, `hero.cpp`, `observe.cpp`, `legal.cpp`.
+5. [Bölüm 1](part-1.md), `notify.cpp`, `docs.cpp`, `docs_search.cpp`, `numbers.cpp`, `hero.cpp`, `observe.cpp`, `legal.cpp`.
 6. [Bölüm 2](part-2.md), `status.cpp`, `users.cpp`, `pre_registrations.cpp`, `plan_requests.cpp`.
 7. [Bölüm 2](part-2.md), en son `operations.cpp`; en uzunu ve en ayrık olanı.
 8. Bir şeyi değiştirmeden önce iki bölümün "ısıran şeyler" ve "nasıl değiştirilir" kısımları.

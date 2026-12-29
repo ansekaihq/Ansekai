@@ -6,7 +6,7 @@ Ansekai bir oyun backend'idir. C++ ile yazılmış bir backend'i ("backend", var
 
 Bilinmesi gereken kelimeler. **main**, paneli ve veritabanını barındıran sunucudur. **node**, yalnızca oyunları çalıştıran sunucudur; sitesi yoktur. **Yönetici tarafı (admin side)** panelin gizli bir bölümüdür: ana adresi gizli bir ilk yol parçasıdır (örneğin `/abc123`), yalnızca yolu bilen ve giriş yapmış yönetici görebilir. **Caddy**, üretimde kullanılan ters proxy'dir (reverse proxy, önde duran web sunucusu). **Local** (yerel), "istek sunucunun çalıştığı makinenin kendisinden geldi" demektir.
 
-Tarayıcı yalnızca Next sunucusuyla konuşur. Next, `/api/...`, `/oauth/...` ve `/mcp` isteklerini rewrite kurallarıyla C++ backend'ine iletir. Herhangi bir sayfa çizilmeden önce `proxy.ts` backend'e "bu sitenin durumu nedir?" diye sorar ve karar verir: kurulum sayfasını göster, 404 göster, girişe yönlendir ya da isteği geçir. `server.mjs` her isteğe gerçek istemci adresini ve ortak bir sırrı damgalar; böylece backend ziyaretçinin kim olduğuna güvenebilir.
+Tarayıcı yalnızca Next sunucusuyla konuşur. Next, `/api/...`, `/oauth/...`, `/mcp` ve `/mcp/docs` isteklerini rewrite kurallarıyla C++ backend'ine iletir. Herhangi bir sayfa çizilmeden önce `proxy.ts` backend'e "bu sitenin durumu nedir?" diye sorar ve karar verir: kurulum sayfasını göster, 404 göster, girişe yönlendir ya da isteği geçir. `server.mjs` her isteğe gerçek istemci adresini ve ortak bir sırrı damgalar; böylece backend ziyaretçinin kim olduğuna güvenebilir.
 
 ## Baştan sona nasıl çalışır
 
@@ -19,7 +19,7 @@ server.mjs  (node http server)
    v
 Next request handler
    |  headers() adds frame + cache headers
-   |  rewrites beforeFiles: /oauth, /mcp, /.well-known/oauth-*  -> backend
+   |  rewrites beforeFiles: /oauth, /mcp, /mcp/docs, /.well-known/oauth-*  -> backend
    v
 src/proxy.ts  (not run for api/, oauth/, mcp, _next/, static files)
    |  fetchSite()  -> GET backend /api/site
@@ -52,7 +52,7 @@ Yapılandırma nesnesini tanımlar. Varsayılan dışa aktarımdır (default exp
   2. `/models/`, `/landing/`, `/worlds/` ve `/characters/` altındaki dosyalar ile `/logo.svg` için: `Cache-Control: public, max-age=604800, stale-while-revalidate=86400` (bir hafta, artı yenilenirken bir gün eski içeriği sunma). Bu dosyalar (modeller, karakterler, logo, açılış sayfasının resim ve videoları, sayfaların resimleri) nadiren değişir ve hiçbir hesaptan söz taşımaz, bu yüzden öndeki bir önbellek de onları tutabilir. Yalnızca noktalı adlar sayılır: `/models/users` bir dosya değildir, `[admin]/users` rotası onunla eşleşir ve bunu hiçbir önbellek tutmamalıdır.
   3. `/engines/...`, `/compare/...` ve `/guides/...` için, yani `lib/pages` sayfaları: `Cache-Control: public, max-age=0, s-maxage=60`; öndeki bir önbellek sayfayı bir dakika tutabilir, tarayıcı her seferinde sorar. `RSC` başlıklı bir istek bunun yerine `no-store` alır. Bu, Next'in yönlendiricisinin aynı adresten kendi verisini istemesidir ve cevap sayfa değil, bir yönlendirme ya da veridir; bunu tutan bir önbellek onu herkese verirdi. Bu kural `src/proxy.ts` içine taşınamaz: Next o başlığı proxy çalışmadan önce kaldırır ve kendi kuralı olmasa veri bir önbellekte bir yıl kalabilirdi.
 - `async rewrites()`: `beforeFiles`, `afterFiles`, `fallback` döndürür.
-  - `beforeFiles` (sayfalardan önce çalışır; böylece her şeyi yakalayan tek parçalı gizli yönetici yolu bunları yutamaz): `/oauth/:path*` backend'deki `/oauth/:path*`'a; `/mcp` backend'deki `/mcp`'ye; `/.well-known/oauth-authorization-server`; `/.well-known/oauth-protected-resource/:path*`. Üretimde Caddy bunları doğrudan backend'e gönderir; rewrite kuralları geliştirme ve Caddy'siz kurulumlar içindir. (OAuth = dış uygulamalar için giriş protokolü; MCP = yapay zekâ asistanları için araç sunucusu.)
+  - `beforeFiles` (sayfalardan önce çalışır; böylece her şeyi yakalayan tek parçalı gizli yönetici yolu bunları yutamaz): `/oauth/:path*` backend'deki `/oauth/:path*`'a; `/mcp` backend'deki `/mcp`'ye; `/mcp/docs` backend'deki `/mcp/docs`'a; `/.well-known/oauth-authorization-server`; `/.well-known/oauth-protected-resource/:path*`. Üretimde Caddy bunları doğrudan backend'e gönderir; rewrite kuralları geliştirme ve Caddy'siz kurulumlar içindir. (OAuth = dış uygulamalar için giriş protokolü; MCP = yapay zekâ asistanları için araç sunucusu.)
   - `afterFiles`: `/api/:path*` backend'deki `/api/:path*`'a. Tarayıcı backend API'sine bu sayede tek adres üzerinden ulaşır.
   - `fallback`: boş.
 
@@ -144,7 +144,7 @@ Yönlendirmeler ve rewrite'lar `new URL(..., request.url)` ile kurulur. Her iste
 `proxy`'nin kullandığı `@/lib/site-fetch` yardımcıları (bu dosya bu parçanın dışında, yalnızca özet): `fetchSite(client)`, backend OK olmayan bir durumla ya da geçersiz JSON ile yanıt verdiğinde de `fallbackSite` döndürür, yanıtı `fallbackSite` üzerine birleştirir ve `language` bilinen bir dil değilse onu `"en"` yapar. `backendHeaders(client)`, `x-ansekai-frontend` (sır) ve `x-ansekai-client` döndürür, ama yalnızca `client` null değilse; istemci yoksa ikisini de göndermez ve backend çağrıyı yabancı sayar. `adminState(path, cookie, client)`, OK yanıtta ayrıştırılmış JSON'u döndürür, aksi halde `null`. `fetchJam(slug, client)`, `GET /api/jam` sorar: `null` böyle bir jam yok, `undefined` şu anda söylenemiyor demektir, o zaman sayfa devam eder.
 
 #### `config` (dışa aktarılan, Next matcher)
-Şunları atlayan bir regex'li `matcher`: `api/`, `oauth/`, `mcp` (tam eşleşme), `.well-known/oauth-`, `_next/`, `characters/`, `models/`, `landing/`, `worlds/` ve `draco/` altındaki dosyalar, `logo.svg` ve `icon.svg`. Neden: API, OAuth ve MCP'nin backend'de kendi kapısı vardır ve herkese açık dosyalar yalnızca resim, video ya da modeldir. Dosya, noktalı bir addır: `/models/users` her yol gibi proxy'den geçer. `favicon.ico` yoktur, bu yüzden atlanmaz ve eksik bir sayfadır; atlansaydı kapalı bir sitede bile ona `[admin]` rotası cevap verirdi.
+Şunları atlayan bir regex'li `matcher`: `api/`, `oauth/`, `mcp` ve `mcp/docs` (tam eşleşme), `.well-known/oauth-`, `_next/`, `characters/`, `models/`, `landing/`, `worlds/` ve `draco/` altındaki dosyalar, `logo.svg` ve `icon.svg`. Neden: API, OAuth ve MCP'nin backend'de kendi kapısı vardır ve herkese açık dosyalar yalnızca resim, video ya da modeldir. Dosya, noktalı bir addır: `/models/users` her yol gibi proxy'den geçer. `favicon.ico` yoktur, bu yüzden atlanmaz ve eksik bir sayfadır; atlansaydı kapalı bir sitede bile ona `[admin]` rotası cevap verirdi.
 
 ## Ayarlar, sabitler ve sınırlar
 
