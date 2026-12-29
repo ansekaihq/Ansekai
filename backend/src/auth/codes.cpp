@@ -223,9 +223,16 @@ CodeResult ansekai::auth::check_code(Database &database, const char *purpose, co
 }
 
 /**
- * A ticket that opens nothing
+ * Send nothing to an email without an account
  */
-std::string ansekai::auth::fake_ticket()
+std::string ansekai::auth::send_nothing(Database &database, const char *purpose, const std::string &email)
 {
-    return random_token(kTicketSize);
+    std::string token = random_token(kTicketSize);
+
+    // The same row and the same work as for an email that gets a code, so neither the time of the answer nor what a wrong code gets later tells them apart
+    static_cast<void>(room_for_mail(database, purpose, email));
+    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, code_hash, mailed, expires_at) VALUES ($1, $2, $3, '', false, now() + interval '{} minutes')", kLifeMinutes),
+                   {sha256_hex(token), purpose, email});
+
+    return token;
 }

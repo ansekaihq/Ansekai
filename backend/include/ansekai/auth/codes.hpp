@@ -60,6 +60,6 @@ namespace ansekai::auth
     // The same code as a mail shows it, in two halves
     std::string shown_code(const std::string &code);
 
-    // A ticket that looks like a real one, where telling that an email has no account would give it away
-    std::string fake_ticket();
+    // A ticket no code opens, where telling that an email has no account would give it away
+    std::string send_nothing(db::Database &database, const char *purpose, const std::string &email);
 } // namespace ansekai::auth

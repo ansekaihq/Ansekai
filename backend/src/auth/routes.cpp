@@ -831,13 +831,10 @@ namespace
         return response;
     }
 
+    // While signing in is closed only an admin gets a code: a new password ends the sessions of whoever took one, and that has to work on such a server too
     Response forgot(const Config &config, const Request &request)
     {
-        if (!config.login_enabled || !ansekai::site::settings()->sign_in)
-        {
-            return error_response(403, "login_disabled");
-        }
-
+        bool closed = !config.login_enabled || !ansekai::site::settings()->sign_in;
         json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
@@ -853,10 +850,10 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto rows = database.query("SELECT id, display_name, access_epoch FROM users WHERE email = $1", {email});
+        auto rows = database.query("SELECT id, display_name, access_epoch FROM users WHERE email = $1 AND (is_admin OR NOT $2::boolean)", {email, closed ? "true" : "false"});
 
-        // An email without an account gets the same answer, nobody learns here who has one
-        return code_sent(rows.empty() ? ansekai::auth::fake_ticket()
+        // An email without an account gets the same answer, nobody learns here who has one or whose is the admin's
+        return code_sent(rows.empty() ? ansekai::auth::send_nothing(database, codes::kReset, email)
                                       : ansekai::auth::send_code(database, codes::kReset, {email, *rows.front()[0], *rows.front()[1], "", std::stoi(*rows.front()[2])}),
                          email);
     }
