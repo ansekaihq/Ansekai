@@ -1,13 +1,13 @@
 {
   "name": "frontend",
-  "version": "1.24.1",
+  "version": "1.25.0",
   "private": true,
   "scripts": {
     "dev": "node server.mjs --dev",
     "build": "next build",
     "start": "NODE_ENV=production node server.mjs",
     "lint": "eslint",
-    "test": "node --test src/lib/kumi/*.test.ts"
+    "test": "node --test src/lib/*.test.ts src/lib/kumi/*.test.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
