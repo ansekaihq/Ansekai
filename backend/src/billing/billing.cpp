@@ -503,8 +503,8 @@ namespace
         }
 
         auto stored = database.query("INSERT INTO billing_subscriptions (id, user_id, customer_id, status, plan, billing_interval, period_ends_at, cancel_at, updated_at, "
-                                     "started_at, period_starts_at, environment, price_id, price_cents, currency) "
-                                     "VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz, $9::timestamptz, $10::timestamptz, $11::timestamptz, $12, $13, $14::bigint, $15) "
+                                     "started_at, period_starts_at, environment, price_id, price_cents, currency, trial_refused) "
+                                     "VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz, $9::timestamptz, $10::timestamptz, $11::timestamptz, $12, $13, $14::bigint, $15, $16) "
                                      "ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, plan = EXCLUDED.plan, billing_interval = EXCLUDED.billing_interval, "
                                      "period_ends_at = EXCLUDED.period_ends_at, cancel_at = EXCLUDED.cancel_at, updated_at = EXCLUDED.updated_at, "
                                      "started_at = COALESCE(EXCLUDED.started_at, billing_subscriptions.started_at), period_starts_at = EXCLUDED.period_starts_at, "
@@ -514,7 +514,8 @@ namespace
                                      "WHERE billing_subscriptions.updated_at <= EXCLUDED.updated_at RETURNING user_id",
                                      {id, user_id, customer, status, price->plan, price->interval, nullable(text(period, "ends_at")), nullable(cancel_at), updated,
                                       nullable(text(subscription, "started_at")), nullable(text(period, "starts_at")), account().environment, nullable(pays.id),
-                                      pays.currency.empty() ? ansekai::db::Value() : ansekai::db::Value(std::to_string(pays.cents)), nullable(pays.currency)});
+                                      pays.currency.empty() ? ansekai::db::Value() : ansekai::db::Value(std::to_string(pays.cents)), nullable(pays.currency),
+                                      status == "trialing" && !prices::trial_on(price->plan) ? "true" : "false"});
 
         if (stored.empty())
         {
@@ -602,7 +603,7 @@ namespace
         }
     }
 
-    void look_at_trial(Database &database, const json &subscription);
+    void look_at_trial(const json &subscription);
 
     void take_answer(Database &database, const json &subscription)
     {
@@ -634,7 +635,7 @@ namespace
 
         if (owner)
         {
-            look_at_trial(database, subscription);
+            look_at_trial(subscription);
         }
     }
 
@@ -642,7 +643,7 @@ namespace
     std::mutex trials_mutex;
     std::map<std::string, json> trials_seen;
 
-    void look_at_trial(Database &, const json &subscription)
+    void look_at_trial(const json &subscription)
     {
         if (text(subscription, "status") == "trialing")
         {
@@ -658,18 +659,11 @@ namespace
     void end_second_trial(Database &database, const json &subscription)
     {
         std::string id = text(subscription, "id");
-        const prices::Book book = prices::book_of(account().environment);
-        const Price *price = nullptr;
 
-        for (const auto &item : subscription.value("items", json::array()))
-        {
-            price = price != nullptr ? price : prices::price_with(book, text(item.value("price", json::object()), "id"));
-        }
+        // One that began while the admin had the trial of the plan turned off ends the same way. Who had it before keeps it to its last day
+        auto kept = database.query("SELECT s.trial_refused OR EXISTS (" ANSEKAI_BEGAN_BEFORE ") FROM billing_subscriptions s WHERE s.id = $1 AND s.status = 'trialing' AND s.cancel_at IS NULL", {id});
 
-        // A trial of a plan whose trial the admin turned off ends the same way
-        auto kept = database.query("SELECT EXISTS (" ANSEKAI_BEGAN_BEFORE ") FROM billing_subscriptions s WHERE s.id = $1 AND s.status = 'trialing' AND s.cancel_at IS NULL", {id});
-
-        if (kept.empty() || (*kept.front()[0] != "t" && (price == nullptr || prices::trial_on(price->plan))))
+        if (kept.empty() || *kept.front()[0] != "t")
         {
             return;
         }
@@ -704,7 +698,7 @@ namespace
             }
         }
 
-        ansekai::site::alerts::tell("A second trial couldn't be ended", "subscription " + id + " of an account that had one before: " + paddle::problem(answer));
+        ansekai::site::alerts::tell("A trial couldn't be ended", "subscription " + id + ", its account had one before or the trial of its plan is off: " + paddle::problem(answer));
     }
 
     std::string percent_encode(std::string_view text)
@@ -2010,7 +2004,7 @@ namespace
         // Only a first subscription keeps the trial of its price
         if (owner && type.starts_with("subscription."))
         {
-            look_at_trial(database, event["data"]);
+            look_at_trial(event["data"]);
         }
 
         for (const auto &[user_id, cents] : paid_topups)
@@ -2848,15 +2842,27 @@ namespace
     }
 
     // A subscription whose period ended a day ago without word from Paddle, or whose cancel passed: this server asks Paddle itself
-    // A lost webhook can't leave an account on a plan nobody pays for, or a renewal unseen. One from before 1.25.0 is asked about once, for the price it runs on
+    // A lost webhook can't leave an account on a plan nobody pays for, or a renewal unseen. One from before 1.25.0 is asked about once, for the price it runs on;
+    // one in its trial brings the price with the event that ends it
     void check_overdue(Database &database)
     {
         for (const auto &row : database.query("SELECT id, price_id IS NOT NULL FROM billing_subscriptions WHERE environment = $1 AND status IN " ANSEKAI_RUNNING " "
-                                              "AND (period_ends_at < now() - interval '1 day' OR cancel_at < now() - interval '1 hour' OR price_id IS NULL) "
+                                              "AND (period_ends_at < now() - interval '1 day' OR cancel_at < now() - interval '1 hour' OR (price_id IS NULL AND status <> 'trialing')) "
                                               "AND (checked_at IS NULL OR checked_at < now() - interval '6 hours') LIMIT 100",
                                               {account().environment}))
         {
+            // Each call that waits for a Paddle that is away holds everything else this thread does, so one is enough
+            if (paddle::silent())
+            {
+                return;
+            }
+
             auto answer = paddle::call("GET", "/subscriptions/" + *row[0]);
+
+            if (answer.status == 0)
+            {
+                continue;
+            }
 
             database.query("UPDATE billing_subscriptions SET checked_at = now() WHERE id = $1", {*row[0]});
 
@@ -2872,11 +2878,11 @@ namespace
         }
     }
 
-    // Second trials that couldn't be ended when they came, Paddle or this server may have been away
+    // Trials nobody may have that couldn't be ended when they came, Paddle or this server may have been away
     void end_second_trials(Database &database)
     {
         for (const auto &row : database.query("SELECT s.id FROM billing_subscriptions s WHERE s.environment = $1 AND s.status = 'trialing' AND s.cancel_at IS NULL AND "
-                                              "EXISTS (" ANSEKAI_BEGAN_BEFORE ") LIMIT 100",
+                                              "(s.trial_refused OR EXISTS (" ANSEKAI_BEGAN_BEFORE ")) LIMIT 100",
                                               {account().environment}))
         {
             auto answer = paddle::call("GET", "/subscriptions/" + *row[0]);
