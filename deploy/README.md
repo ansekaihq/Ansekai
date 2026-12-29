@@ -234,6 +234,19 @@ The main tells the admins when something goes wrong, on the Setup page of the ad
 
 A node tells the main, also that its own PostgreSQL is away, and the main tells the admins. A message no channel took goes again a minute later. A server that is down can't say so itself: [ansekai-watch](watch/README.md), a Worker on Cloudflare, asks `https://your.domain/api/health` of every server each minute and tells you on its own channels; a service like UptimeRobot does it too. A server that hangs is restarted by systemd, which kills it when it stops answering its own `/api/health` for a minute. `/api/health` answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
 
+## Addresses for games
+
+A game can write to its players from an address of yours, like `moonfall@your-games.domain`, without a mail account of its own. The mails go over Amazon SES. Use a domain for nothing else than this: what players think of these mails must not fall back on the mails of your site.
+
+1. In the SES console of a region ask for production access. Until Amazon says yes, mails only go to addresses you proved.
+2. Open AWS CloudShell in the account and run the script with the domain and the region: `bash ses.sh your-games.domain eu-central-1`. It is [deploy/ses.sh](ses.sh), upload it or paste it there. It makes the domain in SES, a configuration set, a topic and a queue that tell what became of each mail, and a user whose key can send from this domain and read that queue, nothing else. It is safe to run again.
+3. Put the DNS records it prints at your domain. They are done once DKIM and the sender domain say `SUCCESS`.
+4. Put the six `ANSEKAI_SES_` lines into `/etc/ansekai/ansekai.env` of the **main** server and restart it. Nodes don't need them, their mails go over the main.
+5. Open **Mail** on the admin side and press **Check now**. Two mails go to addresses of Amazon that always come back, one as a bounce and one as a complaint. When both found their way back, turn the switch on. The check repeats every day.
+6. After some weeks without trouble, set DMARC of the domain to `p=reject`, so nobody else can write in its name.
+
+Studio sends up to 1,000 mails a day and Live up to 10,000, all games of an account together, and a quarter of that is kept for codes. Solo sends tests to people who said yes to them. Whoever needs more asks with a form, and you decide on the same page. Each mail counts as use, 1,000 cost $0.20. The page shows what came back and what was called spam. The server slows down by itself long before Amazon looks at the account, and stops single developers whose mails do harm.
+
 ## Operations
 
 The **Operations** page of the admin side keeps what runs outside the code in one place:
