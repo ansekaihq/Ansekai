@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { Notifications } from "@/components/notifications/notifications";
 import { getBilling, getCurrentUser } from "@/lib/auth";
 import { pausedNote } from "@/lib/billing";
+import { freePlan, ownPlan } from "@/lib/plans";
 
 import styles from "./balance.module.css";
 import { BalanceView } from "./balance-view";
@@ -32,13 +33,13 @@ async function Balance() {
   return (
     <>
       <div className={styles.corner}>
-        <Notifications solo={user.plan === "solo"} email={user.email} />
+        <Notifications solo={user.plan === freePlan} email={user.email} />
       </div>
       <BalanceView
       balance={billing.balance}
       overage={billing.overage}
       charges={billing.charges.filter((charge) => charge.fromBalance)}
-      plan={user.plan}
+      plan={ownPlan(user)}
       environment={billing.environment}
       clientToken={billing.clientToken}
       />

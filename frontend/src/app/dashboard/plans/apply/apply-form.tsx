@@ -7,15 +7,14 @@ import { Arrow } from "@/components/ui/arrow";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import type { PlanRequest, User } from "@/lib/auth";
-import type { PlanId } from "@/lib/site-data";
 
 import checkout from "../checkout/checkout.module.css";
 import styles from "./apply.module.css";
 
 type ApplyFormProps = {
   user: User;
-  plan: PlanId;
-  choices: { id: PlanId; name: string }[];
+  plan: string;
+  choices: { id: string; name: string }[]; // Plans that are sold, a request can still name one that isn't anymore
   request: PlanRequest | null;
 };
 
@@ -33,7 +32,7 @@ export function ApplyForm({ user, plan, choices, request }: ApplyFormProps) {
   const [kind, setKind] = useState<"individual" | "company">(waiting?.kind ?? "individual");
   const [name, setName] = useState(waiting?.name ?? user.displayName);
   const [company, setCompany] = useState(waiting?.company ?? "");
-  const [wanted, setWanted] = useState<PlanId>(waiting?.plan ?? plan);
+  const [wanted, setWanted] = useState(choices.some((choice) => choice.id === waiting?.plan) ? (waiting?.plan ?? plan) : plan);
   const [purpose, setPurpose] = useState(waiting?.purpose ?? "");
   const [message, setMessage] = useState(waiting?.message ?? "");
   const [pending, setPending] = useState(false);
@@ -65,7 +64,7 @@ export function ApplyForm({ user, plan, choices, request }: ApplyFormProps) {
     setPending(false);
   }
 
-  const planName = (id: PlanId) => choices.find((choice) => choice.id === id)?.name ?? id;
+  const nameOf = (id: string) => choices.find((choice) => choice.id === id)?.name;
 
   return (
     <div className={checkout.page}>
@@ -80,7 +79,7 @@ export function ApplyForm({ user, plan, choices, request }: ApplyFormProps) {
 
         {sent && (
           <p className={`${checkout.notice} ${checkout.spaced}`} role="status">
-            Your request for {planName(sent.plan)} is in. We&apos;ll email {user.email} once it&apos;s decided; you can still change it below.
+            Your request{nameOf(sent.plan) ? ` for ${nameOf(sent.plan)}` : ""} is in. We&apos;ll email {user.email} once it&apos;s decided; you can still change it below.
           </p>
         )}
 
@@ -117,12 +116,12 @@ export function ApplyForm({ user, plan, choices, request }: ApplyFormProps) {
 
             <div className={styles.field}>
               <span>Plan</span>
-              <Select label="Plan" value={wanted} options={choices.map((choice) => ({ value: choice.id, label: choice.name }))} onChange={(value) => setWanted(value as PlanId)} />
+              <Select label="Plan" value={wanted} options={choices.map((choice) => ({ value: choice.id, label: choice.name }))} onChange={setWanted} />
             </div>
           </div>
 
           <label className={styles.field}>
-            <span>What do you need {planName(wanted)} for?</span>
+            <span>What do you need {nameOf(wanted)} for?</span>
             <input value={purpose} maxLength={500} required placeholder="A multiplayer game in early access, a game jam, a school project..." onChange={(event) => setPurpose(event.target.value)} />
           </label>
 

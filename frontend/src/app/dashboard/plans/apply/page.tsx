@@ -3,8 +3,8 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { getCurrentUser, getPlanRequest } from "@/lib/auth";
-import { dollarsOf } from "@/lib/billing";
-import { plans, type PlanId } from "@/lib/site-data";
+import { byPrice, freePlan, ownPlan } from "@/lib/plans";
+import { getSite } from "@/lib/site";
 
 import { ApplyForm } from "./apply-form";
 
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 async function Apply({ searchParams }: { searchParams: Promise<{ plan?: string }> }) {
-  const [user, asking, { plan: chosen }] = await Promise.all([getCurrentUser(), getPlanRequest(), searchParams]);
+  const [user, asking, site, { plan: chosen }] = await Promise.all([getCurrentUser(), getPlanRequest(), getSite(), searchParams]);
 
   if (!user) {
     redirect("/login");
@@ -25,7 +25,8 @@ async function Apply({ searchParams }: { searchParams: Promise<{ plan?: string }
   }
 
   // Only plans above the one the account has, the top plan has nothing to ask for
-  const choices = plans.filter((plan) => plan.id !== "solo" && dollarsOf(plan.id) > dollarsOf(user.plan as PlanId));
+  const own = ownPlan(user, site.plans);
+  const choices = byPrice(site.plans ?? []).filter((plan) => plan.id !== freePlan && plan.cents > own.cents);
 
   if (choices.length === 0) {
     redirect("/dashboard/plans");

@@ -1,0 +1,209 @@
+/* The dialog that asks for the password and the two codes, and the unlock form inside a dialog */
+.dialog {
+  width: min(calc(100% - 2rem), 30rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: clamp(1.2rem, 4vw, 1.7rem);
+  overflow-y: auto;
+  border: 0;
+  border-radius: 1.9rem;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 30px 80px rgba(23, 21, 31, 0.3);
+}
+
+.dialog[open] {
+  animation: rise 260ms var(--ease-out);
+}
+
+.dialog::backdrop {
+  background: rgba(23, 21, 31, 0.45);
+}
+
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.form h2 {
+  font-size: 1.5rem;
+}
+
+.soft {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.form h2 + .soft {
+  margin-top: -0.6rem;
+}
+
+/* What will happen, a dot for each line. A new plan has a lot to say: the list scrolls, so the fields and the buttons stay on the screen */
+.what {
+  display: grid;
+  gap: 0.4rem;
+  max-height: min(21rem, 34dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem 1.1rem;
+  border-radius: 1.2rem;
+  background: var(--page);
+  font-size: 0.95rem;
+  list-style: none;
+}
+
+.what li {
+  display: flex;
+  gap: 0.6rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.what li::before {
+  flex: none;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-top: 0.55rem;
+  border-radius: 50%;
+  background: var(--brand);
+  content: "";
+}
+
+.notice {
+  padding: 0.75rem 1rem;
+  border-radius: 1.1rem;
+  background: #ffefd2;
+  color: #7a4b00;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.field span {
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.field input {
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0 0.95rem;
+  border: 0;
+  border-radius: 0.95rem;
+  background: var(--page);
+  font-size: 1rem;
+}
+
+.field input:focus {
+  outline: none;
+  background: #fff;
+  box-shadow: 0 0 0 3px var(--brand);
+}
+
+.field input[aria-invalid="true"]:not(:focus) {
+  box-shadow: 0 0 0 2px #c2334d;
+}
+
+.field input::placeholder {
+  color: #a39d93;
+}
+
+.field .cells {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.2rem;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-align: center;
+}
+
+.problem {
+  margin-top: -0.55rem;
+  color: #c2334d;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brand);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+.quiet,
+.dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.6rem;
+  padding: 0 1.15rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dark {
+  background: var(--ink);
+  color: #fff;
+}
+
+.dark:hover {
+  background: var(--brand);
+}
+
+.quiet:disabled,
+.dark:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+@media (max-width: 420px) {
+  .end > * {
+    flex: 1;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 1rem, 0) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dialog[open] {
+    animation: none;
+  }
+}

@@ -28,6 +28,8 @@ const icons: Record<string, ReactNode> = {
   landing: <path d="M4.5 5h15v14h-15zM4.5 9h15M8 13h8M8 16h5" />,
   network: <path d="M12 6.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM5 22.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM19 22.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM12 6.5v5M12 11.5l-6 6M12 11.5l6 6" />,
   users: <path d="M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 4.3a3.5 3.5 0 010 6.4M17.5 14.7c2.1.6 3.5 2.6 3.5 5.3" />,
+  plans: <path d="M4 7.5l8-4 8 4-8 4zM4 12l8 4 8-4M4 16.5l8 4 8-4" />,
+  lock: <path d="M7 11V8a5 5 0 0110 0v3M5.5 11h13v9h-13zM12 15v2" />,
   waitlist: <path d="M8.5 4.5h7M9 3h6v3H9zM6 5h-.5a1.5 1.5 0 00-1.5 1.5v13A1.5 1.5 0 005.5 21h13a1.5 1.5 0 001.5-1.5v-13A1.5 1.5 0 0018.5 5H18M8 11l1.5 1.5L12 10M8 16.5l1.5 1.5L12 15.5M14 11.5h3M14 17h3" />,
   requests: <path d="M3.5 6.5h17v11h-17zM3.5 10h17M7 14h4M15 14.5l1.2 1.2 2.3-2.4" />,
   jams: <path d="M7.5 8h9a4.5 4.5 0 014.4 5.4l-.6 3a2.4 2.4 0 01-4.3.9L14.5 15h-5L8 17.3a2.4 2.4 0 01-4.3-.9l-.6-3A4.5 4.5 0 017.5 8zM8.5 10.3v2.6M7.2 11.6h2.6M14.8 11.6h.01M16.8 11.6h.01M12 8V5.5" />,
@@ -40,8 +42,8 @@ const icons: Record<string, ReactNode> = {
 export type SideMenuItem = { href: string; icon: string; label: string; exact?: boolean };
 export type SideMenuGroup = { label?: string; items: SideMenuItem[] };
 
-// The menu on the left of a game and of the admin side, a page is open when the address starts with its link
-export function SideMenu({ label, back, groups }: { label: string; back: { href: string; label: string }; groups: SideMenuGroup[] }) {
+// The menu on the left of a game and of the admin side, a page is open when the address starts with its link. The action is a button below the pages
+export function SideMenu({ label, back, groups, action }: { label: string; back: { href: string; label: string }; groups: SideMenuGroup[]; action?: { icon: string; label: string; onClick: () => void } }) {
   const pathname = usePathname();
 
   return (
@@ -63,6 +65,14 @@ export function SideMenu({ label, back, groups }: { label: string; back: { href:
           ) : (
             group.items.map((item) => <MenuLink key={`${index}-${item.href}`} item={item} pathname={pathname} />)
           ),
+        )}
+        {action && (
+          <button type="button" onClick={action.onClick}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              {icons[action.icon]}
+            </svg>
+            {action.label}
+          </button>
         )}
       </nav>
     </aside>

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Segmented } from "@/components/ui/segmented";
 import type { Dictionary, Language } from "@/lib/i18n";
 
+import { useAdmin } from "./admin-calls";
 import styles from "./incidents.module.css";
 
 type Words = Dictionary["admin"]["incidentWords"];
@@ -57,7 +58,8 @@ export function causeText(words: { regionDown: string; stopped: string }, incide
 }
 
 // Outages, maintenance and notices of the status of the landing, the ones the server opened itself only take words
-export function Incidents({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
+export function Incidents({ words, language }: { words: Words; language: Language }) {
+  const admin = useAdmin();
   const [incidents, setIncidents] = useState<Incident[] | null>(null);
   const [unexplained, setUnexplained] = useState<Unexplained[]>([]);
   const [draft, setDraft] = useState<Draft>(empty);
@@ -65,17 +67,15 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
   const [problem, setProblem] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const response = await fetch("/api/admin/incidents", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" });
+    const { ok, status, body } = await admin.get<{ incidents: Incident[]; unexplained?: Unexplained[] }>("/api/admin/incidents");
 
-    if (!response.ok) {
-      throw new Error(`Loading failed with ${response.status}`);
+    if (!ok || !body) {
+      throw new Error(`Loading failed with ${status}`);
     }
 
-    const answer = (await response.json()) as { incidents: Incident[]; unexplained?: Unexplained[] };
-
-    setIncidents(answer.incidents);
-    setUnexplained(answer.unexplained ?? []);
-  }, [adminPath]);
+    setIncidents(body.incidents);
+    setUnexplained(body.unexplained ?? []);
+  }, [admin]);
 
   useEffect(() => {
     const first = window.setTimeout(() => void load().catch(() => setProblem(words.errors.load ?? "")), 0);
@@ -87,28 +87,16 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
     setBusy(true);
     setProblem(null);
 
-    try {
-      const response = await fetch(`/api/admin/incidents/${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify(body),
-      });
+    const answer = await admin.post(`/api/admin/incidents/${path}`, body);
 
-      if (!response.ok) {
-        const answer = (await response.json().catch(() => null)) as { error?: string } | null;
-
-        setProblem(words.errors[answer?.error ?? ""] ?? words.errors.failed ?? "");
-        return false;
-      }
-
-      await load();
-      return true;
-    } catch {
-      setProblem(words.errors.failed ?? "");
-      return false;
-    } finally {
-      setBusy(false);
+    if (answer.ok) {
+      await load().catch(() => setProblem(words.errors.load ?? ""));
+    } else if (!answer.cancelled) {
+      setProblem(words.errors[answer.body?.error ?? ""] ?? words.errors.failed ?? "");
     }
+
+    setBusy(false);
+    return answer.ok;
   }
 
   function body(of: Draft) {

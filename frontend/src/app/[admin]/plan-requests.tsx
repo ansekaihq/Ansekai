@@ -7,9 +7,11 @@ import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { toneOf } from "@/lib/format";
 import type { Dictionary, Language } from "@/lib/i18n";
-import { plans, type PlanId } from "@/lib/site-data";
+import { planName } from "@/lib/plans";
 
 import game from "../dashboard/games/[gameId]/game.module.css";
+import { useAdmin } from "./admin-calls";
+import { useGivable, usePlans } from "./plans-context";
 import pre from "./pre-registrations.module.css";
 import styles from "./plan-requests.module.css";
 
@@ -24,7 +26,7 @@ type Request = {
   kind: "individual" | "company";
   name: string;
   company: string;
-  plan: PlanId;
+  plan: string;
   purpose: string;
   message: string;
   status: Status;
@@ -34,16 +36,17 @@ type Request = {
 
 type Answer = { requests: Request[]; counts: Record<Status, number>; more: boolean };
 
-const choices = plans.filter((plan) => plan.id !== "solo").map((plan) => ({ value: plan.id, label: plan.name }));
-
 // Accounts that asked for a plan with the form, the admin gives it as a gift for some months or turns it away
-export function PlanRequests({ adminPath, words, language, open }: { adminPath: string; words: Words; language: Language; open: boolean }) {
+export function PlanRequests({ words, language, open }: { words: Words; language: Language; open: boolean }) {
+  const admin = useAdmin();
+  const plans = usePlans();
+  const givable = useGivable();
   const [status, setStatus] = useState<Status>("pending");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [gift, setGift] = useState<{ id: string; plan: PlanId; months: number } | null>(null);
+  const [gift, setGift] = useState<{ id: string; plan: string; months: number } | null>(null);
 
   const load = useCallback(
     async (wanted: Status, upTo: number) => {
@@ -52,24 +55,21 @@ export function PlanRequests({ adminPath, words, language, open }: { adminPath: 
 
       // A page that grew keeps what was shown, every page up to it comes again after a decision
       for (let index = 0; index <= upTo; index++) {
-        const response = await fetch(`/api/admin/plan-requests?${new URLSearchParams({ status: wanted, page: String(index) })}`, {
-          headers: { "X-Ansekai-Admin": adminPath },
-          cache: "no-store",
-        });
+        const { ok, status, body } = await admin.get<Answer>(`/api/admin/plan-requests?${new URLSearchParams({ status: wanted, page: String(index) })}`);
 
-        if (!response.ok) {
-          throw new Error(`Loading failed with ${response.status}`);
+        if (!ok || !body) {
+          throw new Error(`Loading failed with ${status}`);
         }
 
-        last = (await response.json()) as Answer;
-        pages.push(...last.requests);
+        last = body;
+        pages.push(...body.requests);
       }
 
       if (last) {
         setAnswer({ ...last, requests: pages });
       }
     },
-    [adminPath],
+    [admin],
   );
 
   useEffect(() => {
@@ -82,31 +82,33 @@ export function PlanRequests({ adminPath, words, language, open }: { adminPath: 
     setBusy(request.id);
     setProblem(null);
 
-    try {
-      const response = await fetch("/api/admin/plan-requests/decide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify(decision === "approve" && gift ? { id: request.id, decision, plan: gift.plan, months: gift.months } : { id: request.id, decision }),
-      });
+    const answer = await admin.post(
+      "/api/admin/plan-requests/decide",
+      decision === "approve" && gift ? { id: request.id, decision, plan: gift.plan, months: gift.months } : { id: request.id, decision },
+    );
 
-      if (response.ok) {
-        setGift(null);
-      } else {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    if (answer.ok) {
+      setGift(null);
+    } else if (!answer.cancelled) {
+      setProblem(words.errors[answer.body?.error ?? ""] ?? words.failed);
+    }
 
-        setProblem(words.errors[body?.error ?? ""] ?? words.failed);
-      }
-
-      await load(status, page);
-    } catch {
-      setProblem(words.failed);
+    if (!answer.cancelled) {
+      await load(status, page).catch(() => setProblem(words.failed));
     }
 
     setBusy(null);
   }
 
+  // The plan that was asked for. One that is gone meanwhile makes room for the next dearer one than the account has
+  function startGift(request: Request) {
+    const now = plans.find((plan) => plan.id === request.currentPlan)?.cents ?? 0;
+    const plan = givable.find((one) => one.id === request.plan) ?? givable.find((one) => one.cents > now) ?? givable.at(-1);
+
+    setGift({ id: request.id, plan: plan?.id ?? request.plan, months: 1 });
+  }
+
   const when = (date: string) => new Date(date).toLocaleDateString(language === "tr" ? "tr-TR" : "en-US", { day: "numeric", month: "short", year: "numeric" });
-  const planName = (id: string) => plans.find((plan) => plan.id === id)?.name ?? id;
   const counts = answer?.counts;
 
   return (
@@ -166,7 +168,7 @@ export function PlanRequests({ adminPath, words, language, open }: { adminPath: 
 
                     <span className={pre.method}>{request.kind === "company" ? words.company : words.individual}</span>
                     <span className={pre.method}>
-                      {planName(request.currentPlan)} <Arrow to="right" /> {planName(request.plan)}
+                      {planName(plans, request.currentPlan)} <Arrow to="right" /> {planName(plans, request.plan)}
                     </span>
                   </div>
 
@@ -175,7 +177,7 @@ export function PlanRequests({ adminPath, words, language, open }: { adminPath: 
 
                   {request.status === "pending" && gift?.id !== request.id && (
                     <div className={pre.actions}>
-                      <button className={pre.approve} type="button" disabled={busy === request.id} onClick={() => setGift({ id: request.id, plan: request.plan, months: 1 })}>
+                      <button className={pre.approve} type="button" disabled={busy === request.id} onClick={() => startGift(request)}>
                         {words.approve}
                       </button>
                       <button className={pre.reject} type="button" disabled={busy === request.id} onClick={() => void decide(request, "reject")}>
@@ -186,7 +188,7 @@ export function PlanRequests({ adminPath, words, language, open }: { adminPath: 
 
                   {gift?.id === request.id && (
                     <div className={styles.gift}>
-                      <Select small label={words.plan} value={gift.plan} options={choices} onChange={(plan) => setGift({ ...gift, plan: plan as PlanId })} />
+                      <Select small label={words.plan} value={gift.plan} options={givable.map((plan) => ({ value: plan.id, label: plan.name }))} onChange={(plan) => setGift({ ...gift, plan })} />
                       <label className={styles.months}>
                         <input type="number" min={1} max={120} value={gift.months} onChange={(event) => setGift({ ...gift, months: Math.max(1, Math.min(120, Number(event.target.value) || 1)) })} />
                         <span>{words.months}</span>

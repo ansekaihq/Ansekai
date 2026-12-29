@@ -8,23 +8,26 @@ import styles from "./account.module.css";
 const problems: Record<string, string> = {
   invalid_email: "That doesn't look like an email address.",
   email_taken: "Another account already uses that email.",
-  wrong_code: "That code isn't right, check the mail and try again.",
+  wrong_code: "That code isn't right. Try again.",
   code_expired: "That code ran out, ask for a new one.",
   rate_limited: "Too many tries from here, wait a few minutes.",
   password_required: "Type the password of your account.",
   wrong_password: "That password isn't right.",
   too_many_logins: "Too many tries, wait a while and try again.",
+  too_many_tries: "Too many tries, wait a while and try again.",
   current_code_required: "Type the code sent to your current email too.",
 };
 
 // A new email counts once the code sent to it comes back, so nobody moves an account to an address that isn't theirs.
-// The password says the owner asks for it, an account of Google alone shows a code sent to its current email instead
-export function EmailCard({ email, hasPassword }: { email: string; hasPassword: boolean }) {
+// The password says the owner asks for it, an account of Google alone shows a code sent to its current email instead.
+// The codes of the admin side go to the email of an admin, so an admin with an authenticator app shows its code as well
+export function EmailCard({ email, hasPassword, admin }: { email: string; hasPassword: boolean; admin: boolean }) {
   const router = useRouter();
   const [current, setCurrent] = useState(email);
   const [editing, setEditing] = useState(false);
   const [typed, setTyped] = useState("");
   const [password, setPassword] = useState("");
+  const [second, setSecond] = useState("");
   const [ticket, setTicket] = useState<{ ticket: string; email: string } | null>(null);
   const [oldTicket, setOldTicket] = useState<{ ticket: string; email: string } | null>(null);
   const [code, setCode] = useState("");
@@ -64,6 +67,7 @@ export function EmailCard({ email, hasPassword }: { email: string; hasPassword: 
     setOldTicket(null);
     setTyped("");
     setPassword("");
+    setSecond("");
     setCode("");
     setCurrentCode("");
   }
@@ -89,15 +93,26 @@ export function EmailCard({ email, hasPassword }: { email: string; hasPassword: 
           className={styles.inline}
           onSubmit={(event) => {
             event.preventDefault();
-            void post("/api/account/email", hasPassword ? { email: typed, password } : { email: typed }).then((answer) => {
+            void post("/api/account/email", { email: typed, ...(hasPassword ? { password } : {}), ...(second ? { second } : {}) }).then((answer) => {
               if (answer?.code) {
                 setTicket(answer.code);
                 setOldTicket(answer.current ?? null);
                 setPassword("");
               }
+
+              // Each code of the app works once, right or wrong the next try needs the next one
+              setSecond("");
             });
           }}
         >
+          {admin && (
+            <>
+              <label htmlFor="email-second">Code of your authenticator app, if you have one</label>
+              <div className={styles.field}>
+                <input id="email-second" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={second} onChange={(event) => setSecond(event.target.value.replace(/\D/g, ""))} />
+              </div>
+            </>
+          )}
           <label htmlFor="new-email">New email</label>
           <div className={styles.field}>
             <input id="new-email" type="email" value={typed} autoComplete="email" required onChange={(event) => setTyped(event.target.value)} />

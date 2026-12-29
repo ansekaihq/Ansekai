@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 
 import { getCurrentUser, getGame } from "@/lib/auth";
-import { planName } from "@/lib/billing";
+import { ownPlan } from "@/lib/plans";
 import { dictionaries } from "@/lib/i18n";
 import { getSite } from "@/lib/site";
 
@@ -55,7 +55,7 @@ async function Content({ params, children }: { params: Promise<{ gameId: string 
         </div>
         {/* The place of a jam opens it as well, and its own tab lies among what is off */}
         {user && user.plan !== "unlimited" && (
-          <GameJam gameId={gameId} name={game.name} plan={planName(user.plan)} jam={game.jam} jams={game.jams} planLimits={game.planLimits} planFull={game.planFull} />
+          <GameJam gameId={gameId} name={game.name} plan={ownPlan(user).name} jam={game.jam} jams={game.jams} planLimits={game.planLimits} planFull={game.planFull} />
         )}
         <DeleteGame gameId={gameId} name={game.name} />
       </div>

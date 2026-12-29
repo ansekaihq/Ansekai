@@ -112,28 +112,3 @@ export async function readVideo(file: File, tall: boolean): Promise<ReadVideo> {
     URL.revokeObjectURL(address);
   }
 }
-
-/** Sends a file and tells how far it is. Throws an Error whose message is the word of the server. */
-export function sendFile(body: Blob, kind: "video" | "picture", adminPath: string, onProgress: (sent: number) => void): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest();
-
-    request.open("POST", `/api/admin/hero/upload?kind=${kind}`);
-    request.setRequestHeader("X-Ansekai-Admin", adminPath);
-    request.setRequestHeader("Content-Type", "application/octet-stream");
-    request.responseType = "json";
-    request.upload.onprogress = (event) => onProgress(event.loaded);
-    request.onerror = () => reject(new Error("failed"));
-    request.onload = () => {
-      const answer = request.response as { id?: string; error?: string } | null;
-
-      if (request.status === 201 && answer?.id) {
-        onProgress(body.size);
-        resolve(answer.id);
-      } else {
-        reject(new Error(answer?.error ?? "failed"));
-      }
-    };
-    request.send(body);
-  });
-}

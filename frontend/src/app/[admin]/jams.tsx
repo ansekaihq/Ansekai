@@ -6,6 +6,7 @@ import { Empty } from "@/components/ui/empty";
 import type { Language } from "@/lib/i18n";
 import type { AdminJam, AdminJams } from "@/lib/jams";
 
+import { useAdmin } from "./admin-calls";
 import { JamDetails } from "./jam-details";
 import { JamEditor } from "./jam-editor";
 import { JamGives, JamPlaces, JamState } from "./jam-parts";
@@ -37,14 +38,15 @@ function JamRows({ jams, label, words, language, onOpen }: RowsProps) {
 }
 
 // The game jams this server helps: a list, one of them opened, and the drawer that adds or changes one
-export function Jams({ adminPath, words, language }: { adminPath: string; words: JamWords; language: Language }) {
+export function Jams({ words, language }: { words: JamWords; language: Language }) {
+  const admin = useAdmin();
   const [known, setKnown] = useState<AdminJams | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const [editing, setEditing] = useState<AdminJam | "new" | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const left = useRef<string | null>(null); // The jam that was open last, its row has the focus after the way back
-  const ask = useMemo(() => jamServer(adminPath, words, language), [adminPath, words, language]);
+  const ask = useMemo(() => jamServer(admin, words, language), [admin, words, language]);
 
   const load = useCallback(async () => {
     const answer = await ask<AdminJams>("");

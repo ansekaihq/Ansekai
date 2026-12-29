@@ -2,6 +2,7 @@ import type { SavedHero } from "@/lib/hero";
 import { isLanguage, type Language } from "@/lib/i18n";
 import type { PublicJam, ShownJams } from "@/lib/jams";
 import type { Legal } from "@/lib/legal";
+import type { Plan } from "@/lib/plans";
 
 // Kept apart from the helpers of pages, the proxy runs it before any page and can't read their headers
 
@@ -23,6 +24,7 @@ export type Site = {
   readyMail?: boolean; // Games can write to their players from an address of ours
   docsUrl?: string; // The docs of this site, empty hides the link of the landing
   legal?: Legal; // Who sells through this site, the legal pages name it
+  plans?: Plan[]; // Those that are sold. A server from before them says nothing
 };
 
 export const backendUrl = process.env.ANSEKAI_BACKEND_URL ?? "http://127.0.0.1:4000";
@@ -84,20 +86,26 @@ export async function fetchJam(slug: string, client: string | null): Promise<Pub
 }
 
 // The admin side answers only the admin that knows its path, anything else is a missing page
-export async function adminState(path: string, cookie: string, client: string | null): Promise<AdminState | null> {
+// One whose session didn't give the password, the app and the mail yet only hears that the admin side is locked
+export async function adminState(path: string, cookie: string, client: string | null): Promise<AdminState | LockedState | null> {
   try {
     const response = await fetch(`${backendUrl}/api/admin/state`, {
       headers: { cookie, "x-ansekai-admin": path, ...backendHeaders(client) },
       cache: "no-store",
     });
 
-    return response.ok ? ((await response.json()) as AdminState) : null;
+    return response.ok ? ((await response.json()) as AdminState | LockedState) : null;
   } catch {
     return null;
   }
 }
 
-export type AdminState = Site & { adminPath: string; region: string; nodeName: string; nameLocked: boolean; heartbeatUrl?: string; secondStep?: boolean };
+// Its plans are all of them, also those nobody can buy anymore
+// The gate is whether this server asks for the password and both codes, without one there is nothing to lock
+export type AdminState = Site & { locked?: false; gate?: boolean; adminPath: string; region: string; nodeName: string; nameLocked: boolean; heartbeatUrl?: string; secondStep?: boolean };
+
+// What still has to be shown before the admin side opens. The email is only the start and the end of it
+export type LockedState = { locked: true; needs: ("password" | "second" | "mail")[]; email: string | null; language: Language; adminPath: string };
 
 // What gossip heard of a member, lastSeen is in milliseconds and 0 means never
 // Software is the build a member runs and protocol the formats it reads, both empty until it said so

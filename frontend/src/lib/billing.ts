@@ -1,5 +1,4 @@
-import type { PlanId } from "@/lib/site-data";
-import { plans } from "@/lib/site-data";
+import { freePlan, type Plan } from "./plans.ts";
 
 export type Interval = "month" | "year";
 
@@ -7,18 +6,25 @@ export type Interval = "month" | "year";
 export type Subscription = {
   id: string;
   status: "active" | "trialing" | "past_due";
-  plan: PlanId;
+  plan: string;
+  planName?: string;
   interval: Interval;
+  cents?: number | null; // What it really costs, which can be another price than the one the plan is sold for now. Missing until Paddle was asked
+  currency?: string | null;
   periodEndsAt: string | null;
   cancelAt: string | null; // A cancel that waits for the end of the period
-  paidPlan: PlanId | null; // A dearer plan paid for until paidUntil, after a move to a cheaper one
+  paidPlanName?: string | null;
+  paidPlan: string | null; // A dearer plan paid for until paidUntil, after a move to a cheaper one
   paidUntil: string | null;
 };
 
 // What Paddle sells a plan for now, read from Paddle by the backend: the site never tells another price than the checkout
 export type Offer = { cents: number; currency: string; trial: { interval: "day" | "week" | "month" | "year"; frequency: number } | null };
 
-export type Offers = Partial<Record<PlanId, Partial<Record<Interval, Offer>>>>;
+export type Offers = Partial<Record<string, Partial<Record<Interval, Offer>>>>;
+
+// The intervals a plan can be bought for now, a plan without a code of Paddle has none
+export type Intervals = Partial<Record<string, Interval[]>>;
 
 // Use above the credit of a plan, charged every week and before a cancel; months says how much of it belongs to each month
 export type UsageCharge = {
@@ -67,7 +73,7 @@ export type Billing =
       enabled: true;
       environment: "sandbox" | "production";
       clientToken: string;
-      intervals: Partial<Record<PlanId, Interval[]>>;
+      intervals: Intervals;
       offers: Offers | null; // Null while Paddle couldn't be reached, the prices of the site show then
       subscription: Subscription | null;
       otherSubscriptions: Subscription[]; // Next to the first one, like from two checkouts that were open at once
@@ -88,31 +94,41 @@ export type Balance = {
   gifts?: { at: string; cents: number }[]; // Given by the admin, nobody paid for it
 };
 
-// A year costs ten months, two months come free
-export const monthsInYear = 10;
+type Priced = Pick<Plan, "id" | "cents">;
 
-export function dollarsOf(plan: PlanId, interval: Interval = "month") {
-  const monthly = Number(plans.find((item) => item.id === plan)?.price.replace(/[^0-9.]/g, "")) || 0;
+// A year costs ten months, two months come free. Only a guess for the time without a price of Paddle
+const monthsInYear = 10;
 
-  return interval === "year" ? monthly * monthsInYear : monthly;
+function listed(plan: Priced, interval: Interval) {
+  return money((plan.cents * (interval === "year" ? monthsInYear : 1)) / 100);
+}
+
+// Whether a plan can be bought for this interval, null for the intervals says that payments are off and the list prices are all there is
+export function buyable(plan: Pick<Plan, "id">, interval: Interval, intervals: Intervals | null) {
+  return plan.id === freePlan || intervals === null || Boolean(intervals[plan.id]?.includes(interval));
+}
+
+// The interval a card shows: a plan that isn't sold for a year keeps its month. One that isn't sold at all, like a stopped plan somebody still has, has the price a month
+export function shownInterval(plan: Pick<Plan, "id">, wanted: Interval, intervals: Intervals | null): Interval {
+  return buyable(plan, wanted, intervals) ? wanted : wanted === "month" && buyable(plan, "year", intervals) ? "year" : "month";
 }
 
 export function money(amount: number, currency = "USD") {
   return new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: amount % 1 === 0 ? 0 : 2 }).format(amount);
 }
 
-// The price of Paddle when it is known, the one of the site before that
-export function priceText(plan: PlanId, interval: Interval, offers?: Offers | null) {
-  const offer = offers?.[plan]?.[interval];
+// The price of Paddle when it is known, the one of the plan before that
+export function priceText(plan: Priced, interval: Interval, offers?: Offers | null) {
+  const offer = offers?.[plan.id]?.[interval];
 
-  return offer ? money(offer.cents / 100, offer.currency) : `$${dollarsOf(plan, interval).toLocaleString("en-US")}`;
+  return offer ? money(offer.cents / 100, offer.currency) : listed(plan, interval);
 }
 
 // What a year would cost month by month, struck through beside the price of the year
-export function twelveMonthsText(plan: PlanId, offers?: Offers | null) {
-  const monthly = offers?.[plan]?.month;
+export function twelveMonthsText(plan: Priced, offers?: Offers | null) {
+  const monthly = offers?.[plan.id]?.month;
 
-  return monthly ? money((monthly.cents * 12) / 100, monthly.currency) : money(dollarsOf(plan, "month") * 12);
+  return monthly ? money((monthly.cents * 12) / 100, monthly.currency) : money((plan.cents * 12) / 100);
 }
 
 // How long a trial lasts: for 14 days, for 1 month
@@ -131,8 +147,4 @@ export function everyText(interval: Interval) {
 // A date of Paddle as people read it: 12 December 2026
 export function dayText(iso: string | null) {
   return iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "";
-}
-
-export function planName(plan: PlanId | null | undefined) {
-  return plans.find((item) => item.id === plan)?.name ?? "";
 }

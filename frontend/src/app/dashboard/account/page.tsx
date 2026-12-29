@@ -7,8 +7,8 @@ import { SpendLimit } from "@/components/billing/spend-limit";
 import { Notifications } from "@/components/notifications/notifications";
 import { getBilling, getCurrentUser, getGames } from "@/lib/auth";
 import { jamNames } from "@/lib/jams";
+import { freePlan, ownPlan } from "@/lib/plans";
 import { siteOrigin } from "@/lib/site";
-import { plans } from "@/lib/site-data";
 
 import styles from "./account.module.css";
 import { ConnectedApps } from "./connected-apps";
@@ -30,19 +30,19 @@ async function Account() {
   // Only once somebody is signed in: without an account the list of games is an error and not an empty one
   const [billing, games, origin] = await Promise.all([getBilling(), getGames(), siteOrigin()]);
 
-  const named = plans.find((item) => item.id === user.plan)?.name ?? user.plan;
-  const plan = user.plan === "unlimited" ? "Unlimited" : user.custom ? `${named}, with ${jamNames(user.custom.jams)}` : named;
+  const { name } = ownPlan(user);
+  const plan = user.plan === "unlimited" ? "Unlimited" : user.custom ? `${name}, with ${jamNames(user.custom.jams)}` : name;
 
   return (
     <>
       <ProfileCard email={user.email} displayName={user.displayName} avatar={user.avatar} />
-      <EmailCard email={user.email} hasPassword={user.hasPassword !== false} />
+      <EmailCard email={user.email} hasPassword={user.hasPassword !== false} admin={user.isAdmin} />
       <TelegramCard />
 
       <section className={styles.card} aria-label="Notifications">
         <h2>Notifications</h2>
         <p className={styles.note}>What your account tells you, by email or Telegram.</p>
-        <Notifications solo={user.plan === "solo"} email={user.email} row />
+        <Notifications solo={user.plan === freePlan} email={user.email} row />
       </section>
       <ConnectedApps docsAddress={`${origin}/mcp/docs`} />
 

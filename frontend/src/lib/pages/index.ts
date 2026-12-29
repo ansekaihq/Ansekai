@@ -7,6 +7,12 @@ import type { Language } from "@/lib/i18n";
 export const siteAddress = "https://ansekai.dev";
 export const docsAddress = "https://docs.ansekai.dev";
 
+// The plans these pages name with their price, as fixed text like everything on them. The page Plans of the admin side says so once the server sells them for another price
+export const namedPlans = [
+  { name: "Studio", cents: 4900 },
+  { name: "Live", cents: 29900 },
+];
+
 export type PageGroup = "engines" | "compare" | "guides";
 
 // Label is the short text of a link, title the whole <title> with 60 letters at most, description has 120 to 155

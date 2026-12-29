@@ -8,6 +8,8 @@ import { SwitchRow } from "@/components/ui/switch";
 import type { Dictionary, Language } from "@/lib/i18n";
 import { renderMarkdown } from "@/lib/markdown";
 
+import { useAdmin } from "./admin-calls";
+import type { AdminAnswer } from "./change";
 import styles from "./docs-editor.module.css";
 
 type Words = Dictionary["admin"]["docsWords"];
@@ -54,9 +56,14 @@ function ArrowIcon({ down }: { down?: boolean }) {
   );
 }
 
+// Why a change didn't happen, nothing when the admin closed the question for the codes
+function refusalOf(answer: AdminAnswer, words: Words, otherwise: string) {
+  return answer.cancelled ? null : answer.status === 0 ? "Can't reach the server. Check your connection." : (words.errors[answer.body?.error ?? ""] ?? otherwise);
+}
+
 // The pages of the docs, a page opens in an editor that takes the whole screen like the editor of a plugin
 // docsUrl is the address of the docs site from the settings of the site, the link of a page opens it there
-export function DocsEditor({ adminPath, docsUrl: given, words, language }: { adminPath: string; docsUrl: string; words: Words; language: Language }) {
+export function DocsEditor({ docsUrl: given, words, language }: { docsUrl: string; words: Words; language: Language }) {
   const docsUrl = (given || "http://localhost:3001").replace(/\/+$/, "");
 
   const [docs, setDocs] = useState<DocSummary[] | null>(null);
@@ -69,42 +76,31 @@ export function DocsEditor({ adminPath, docsUrl: given, words, language }: { adm
   const [asking, setAsking] = useState<"delete" | "leave" | null>(null);
   const [draft, setDraft] = useState({ title: "", slug: "", section: "", typed: false });
   const modal = useRef<HTMLDialogElement>(null);
-  const headers = useMemo(() => ({ "X-Ansekai-Admin": adminPath }), [adminPath]);
+  const admin = useAdmin();
 
   const loadList = useCallback(async () => {
-    const response = await fetch("/api/admin/docs", { headers, cache: "no-store" });
+    const { ok, body } = await admin.get<{ docs: DocSummary[] }>("/api/admin/docs");
 
-    if (response.ok) {
-      setDocs(((await response.json()) as { docs: DocSummary[] }).docs);
+    if (ok && body) {
+      setDocs(body.docs);
     }
-  }, [headers]);
+  }, [admin]);
 
   const open = useCallback(
     async (id: string) => {
-      const response = await fetch(`/api/admin/doc?${new URLSearchParams({ id })}`, { headers, cache: "no-store" });
+      const { ok, body } = await admin.get<{ doc: Doc }>(`/api/admin/doc?${new URLSearchParams({ id })}`);
 
-      if (response.ok) {
-        setDoc(((await response.json()) as { doc: Doc }).doc);
+      if (ok && body) {
+        setDoc(body.doc);
         setChanged(false);
         setNotice(null);
         setProblem(null);
       }
     },
-    [headers],
+    [admin],
   );
 
-  const post = useCallback(
-    async (path: string, body: object) => {
-      const response = await fetch(`/api/admin/docs/${path}`, {
-        method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      return { response, answer: (await response.json().catch(() => null)) as { id?: string; error?: string } | null };
-    },
-    [headers],
-  );
+  const post = useCallback((path: string, body: object) => admin.post<{ id?: string }>(`/api/admin/docs/${path}`, body), [admin]);
 
   useEffect(() => {
     const first = window.setTimeout(() => void loadList(), 0);
@@ -144,19 +140,15 @@ export function DocsEditor({ adminPath, docsUrl: given, words, language }: { adm
       setPending(true);
       setProblem(null);
 
-      try {
-        const { response, answer } = await post("save", { id: next.id, slug: next.slug, title: next.title, section: next.section, body: next.body, published: next.published });
+      const answer = await post("save", { id: next.id, slug: next.slug, title: next.title, section: next.section, body: next.body, published: next.published });
 
-        if (response.ok) {
-          setDoc(next);
-          setChanged(false);
-          setNotice(words.saved);
-          await loadList();
-        } else {
-          setProblem(words.errors[answer?.error ?? ""] ?? "Couldn't save. Try again.");
-        }
-      } catch {
-        setProblem("Can't reach the server. Check your connection.");
+      if (answer.ok) {
+        setDoc(next);
+        setChanged(false);
+        setNotice(words.saved);
+        await loadList();
+      } else {
+        setProblem(refusalOf(answer, words, "Couldn't save. Try again."));
       }
 
       setPending(false);
@@ -177,6 +169,11 @@ export function DocsEditor({ adminPath, docsUrl: given, words, language }: { adm
     }
 
     const keydown = (event: KeyboardEvent) => {
+      // A question over the editor has the keys for itself
+      if (event.target instanceof Element && event.target.closest("dialog")) {
+        return;
+      }
+
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
         void save();
@@ -201,14 +198,14 @@ export function DocsEditor({ adminPath, docsUrl: given, words, language }: { adm
     setPending(true);
     setProblem(null);
 
-    const { response, answer } = await post("create", { title: draft.title.trim(), slug: draft.slug, section: draft.section.trim() });
+    const answer = await post("create", { title: draft.title.trim(), slug: draft.slug, section: draft.section.trim() });
 
-    if (response.ok && answer?.id) {
+    if (answer.ok && answer.body?.id) {
       modal.current?.close();
       await loadList();
-      await open(answer.id);
+      await open(answer.body.id);
     } else {
-      setProblem(words.errors[answer?.error ?? ""] ?? "Couldn't create it. Try again.");
+      setProblem(refusalOf(answer, words, "Couldn't create it. Try again."));
     }
 
     setPending(false);
@@ -224,9 +221,15 @@ export function DocsEditor({ adminPath, docsUrl: given, words, language }: { adm
       return;
     }
 
-    await post("delete", { id: doc.id });
-    close();
-    await loadList();
+    const answer = await post("delete", { id: doc.id });
+
+    if (answer.ok) {
+      close();
+      await loadList();
+    } else {
+      setAsking(null);
+      setProblem(refusalOf(answer, words, "Couldn't delete it. Try again."));
+    }
   }
 
   const updatedOn = (date: string) => words.updated.replace("{date}", new Date(date).toLocaleDateString(language === "tr" ? "tr-TR" : "en-US", { dateStyle: "medium" }));

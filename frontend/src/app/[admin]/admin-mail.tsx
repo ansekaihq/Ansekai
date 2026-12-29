@@ -6,10 +6,12 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SwitchRow } from "@/components/ui/switch";
 import { toneOf } from "@/lib/format";
 import type { Dictionary, Language } from "@/lib/i18n";
-import { plans } from "@/lib/site-data";
+import { planName } from "@/lib/plans";
 
 import game from "../dashboard/games/[gameId]/game.module.css";
+import { useAdmin } from "./admin-calls";
 import styles from "./admin-mail.module.css";
+import { usePlans } from "./plans-context";
 import pre from "./pre-registrations.module.css";
 
 type Words = Dictionary["admin"]["mailWords"];
@@ -61,7 +63,8 @@ const liftCommand = (region: string, tenant: string) =>
   `aws sesv2 update-reputation-entity-customer-managed-status --region ${region} --reputation-entity-type RESOURCE --sending-status REINSTATED --reputation-entity-reference "$(aws sesv2 get-tenant --region ${region} --tenant-name ${tenant} --query Tenant.TenantArn --output text)"`;
 
 // Addresses of ours for the mails of games: whether they go out, how much Amazon takes, who sends, and who asked for more
-export function AdminMail({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
+export function AdminMail({ words, language }: { words: Words; language: Language }) {
+  const admin = useAdmin();
   const [view, setView] = useState<View | null>(null);
   const [senders, setSenders] = useState<Sender[]>([]);
   const [page, setPage] = useState(0);
@@ -77,18 +80,16 @@ export function AdminMail({ adminPath, words, language }: { adminPath: string; w
 
   const load = useCallback(
     async (upTo: number) => {
-      const response = await fetch(`/api/admin/mail?page=${upTo}`, { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" });
+      const { ok, status, body: answer } = await admin.get<View>(`/api/admin/mail?page=${upTo}`);
 
-      if (!response.ok) {
-        throw new Error(`Loading failed with ${response.status}`);
+      if (!ok || !answer) {
+        throw new Error(`Loading failed with ${status}`);
       }
-
-      const answer = (await response.json()) as View;
 
       setView(answer);
       setSenders((known) => (upTo === 0 ? answer.senders : [...known.filter((one) => !answer.senders.some((other) => other.userId === one.userId)), ...answer.senders]));
     },
-    [adminPath],
+    [admin],
   );
 
   useEffect(() => {
@@ -113,26 +114,20 @@ export function AdminMail({ adminPath, words, language }: { adminPath: string; w
     setProblem("");
     setSaid("");
 
-    try {
-      const response = await fetch(`/api/admin/mail/${route}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath }, body: JSON.stringify(body) });
-      const answer = await response.json().catch(() => null);
+    const answer = await admin.post<View>(`/api/admin/mail/${route}`, body);
 
-      if (!response.ok) {
-        setProblem(words.errors[answer?.error ?? ""] ?? words.failed);
-        return false;
-      }
+    setBusy(false);
 
-      setView(answer as View);
-      setSenders((answer as View).senders);
-      setPage(0);
-      setSaid(done);
-      return true;
-    } catch {
-      setProblem(words.failed);
+    if (!answer.ok || !answer.body) {
+      setProblem(answer.cancelled ? "" : (words.errors[answer.body?.error ?? ""] ?? words.failed));
       return false;
-    } finally {
-      setBusy(false);
     }
+
+    setView(answer.body);
+    setSenders(answer.body.senders);
+    setPage(0);
+    setSaid(done);
+    return true;
   }
 
   if (!view) {
@@ -341,11 +336,10 @@ export function AdminMail({ adminPath, words, language }: { adminPath: string; w
   );
 }
 
-const planName = (id: string) => plans.find((plan) => plan.id === id)?.name ?? id;
-
 type RequestRowProps = { request: MailRequest; words: Words; busy: boolean; number: (value: number) => string; when: (date: string) => string; onDecide: (body: object) => Promise<boolean> };
 
 function RequestRow({ request, words, busy, number, when, onDecide }: RequestRowProps) {
+  const plans = usePlans();
   const [granted, setGranted] = useState(String(request.wanted));
 
   return (
@@ -357,7 +351,7 @@ function RequestRow({ request, words, busy, number, when, onDecide }: RequestRow
         <span className={game.userMain}>
           <b>{words.wants.replace("{wanted}", number(request.wanted))}</b>
           <small>
-            {request.email} · {planName(request.plan)} · {when(request.createdAt)}
+            {request.email} · {planName(plans, request.plan)} · {when(request.createdAt)}
           </small>
         </span>
       </div>
@@ -370,7 +364,7 @@ function RequestRow({ request, words, busy, number, when, onDecide }: RequestRow
         }}
       >
         <label>
-          <input type="number" min={(plans.find((plan) => plan.id === request.plan)?.mailsADay ?? 0) + 1} max={10000000} required value={granted} onChange={(event) => setGranted(event.target.value)} />
+          <input type="number" min={(plans.find((plan) => plan.id === request.plan)?.limits.mailsADay ?? 0) + 1} max={10000000} required value={granted} onChange={(event) => setGranted(event.target.value)} />
           <span>{words.aDay}</span>
         </label>
         <button className={pre.approve} type="submit" disabled={busy}>
@@ -397,6 +391,7 @@ type SenderRowProps = {
 };
 
 function SenderRow({ sender, view, words, busy, number, percent, onAsk, onGo, onLimit }: SenderRowProps) {
+  const plans = usePlans();
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(String(sender.limit ?? sender.day));
   const [copied, setCopied] = useState(false);
@@ -411,7 +406,7 @@ function SenderRow({ sender, view, words, busy, number, percent, onAsk, onGo, on
         <span className={game.userMain}>
           <b>{sender.email}</b>
           <small>
-            {planName(sender.plan)} · {words.ofDay.replace("{sent}", number(sender.today)).replace("{day}", number(sender.day))}
+            {planName(plans, sender.plan)} · {words.ofDay.replace("{sent}", number(sender.today)).replace("{day}", number(sender.day))}
           </small>
         </span>
         {sender.stopped && <span className={styles.stopped}>{sender.stopped === "all" ? words.stoppedAll : words.stoppedTexts}</span>}
@@ -462,7 +457,7 @@ function SenderRow({ sender, view, words, busy, number, percent, onAsk, onGo, on
             }}
           >
             <label>
-              <input type="number" min={(plans.find((plan) => plan.id === sender.plan)?.mailsADay ?? 0) + 1} max={10000000} required value={limit} onChange={(event) => setLimit(event.target.value)} />
+              <input type="number" min={(plans.find((plan) => plan.id === sender.plan)?.limits.mailsADay ?? 0) + 1} max={10000000} required value={limit} onChange={(event) => setLimit(event.target.value)} />
               <span>{words.aDay}</span>
             </label>
             <button className={pre.approve} type="submit" disabled={busy}>

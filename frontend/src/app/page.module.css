@@ -942,11 +942,22 @@
   text-align: center;
 }
 
+/* Two to eight plans: the page says how many stand in a row, a last row that isn't full stands in the middle */
 .plans {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
+  justify-content: center;
   margin-top: 2.5rem;
+}
+
+.plans > li {
+  flex: 0 1 calc((100% - (var(--columns) - 1) * 1rem) / var(--columns));
+  min-width: 0;
+}
+
+.plans > li:only-child {
+  max-width: 28rem;
 }
 
 .planWrap {
@@ -954,6 +965,7 @@
 }
 
 .plan {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -974,7 +986,7 @@
 .price {
   margin-top: 0.5rem;
   font-family: var(--display);
-  font-size: 3.5rem;
+  font-size: clamp(2.6rem, 22cqi, 3.5rem);
   font-weight: 700;
   line-height: 1;
 }
@@ -1153,10 +1165,21 @@
   }
 }
 
+/* Four in a row get too narrow before three do */
+@media (max-width: 1100px) {
+  .plans[data-columns="4"] > li {
+    flex-basis: calc((100% - 1rem) / 2);
+  }
+}
+
 @media (max-width: 720px) {
-  .gauges,
-  .plans {
+  .gauges {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plans > li,
+  .plans[data-columns="4"] > li {
+    flex-basis: 100%;
   }
 
   .panel {

@@ -25,7 +25,7 @@ export const readyErrors: Record<string, string> = {
   sender_name_closed: "This name could be mistaken for somebody else. Put the name of your game into it.",
   invalid_reply_to: "Answers can only go to a mail address.",
   reply_to_unknown: "Answers can only go to you or to a tester who said yes.",
-  only_tests: "Your plan only sends tests from here. Players get mails from Studio on.",
+  only_tests: "Your plan only sends tests from here. Players get mails on a paid plan that has them.",
   ready_off: "Addresses from Ansekai are turned off right now.",
   main_away: "Our main server didn't answer. Try again in a minute.",
   own_address: "You get tests already.",

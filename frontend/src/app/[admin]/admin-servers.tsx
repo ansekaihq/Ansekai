@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { Dictionary, Language } from "@/lib/i18n";
 import type { NetworkInvite } from "@/lib/site-fetch";
 
+import { useAdmin } from "./admin-calls";
 import styles from "./admin.module.css";
 
 type Words = Dictionary["admin"];
@@ -16,34 +17,32 @@ export type Rest = { game: string; account: string; name: string; until: number 
 export type Databases = { members: Record<string, DatabaseState>; scylla: { configured: boolean; user: string; passwordSet: boolean } };
 
 // Which databases every server reaches, asked again now and then: the main asks each node for it
-export function useDatabases(adminPath: string) {
+export function useDatabases() {
+  const admin = useAdmin();
   const [databases, setDatabases] = useState<Databases | null>(null);
   const [asked, setAsked] = useState(0);
 
   useEffect(() => {
     let gone = false;
 
-    async function ask() {
-      try {
-        const response = await fetch("/api/admin/network/databases", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" });
+    // The last answer stays until the next one
+    async function ask(read = admin.get) {
+      const { ok, body } = await read<Databases>("/api/admin/network/databases");
 
-        if (response.ok && !gone) {
-          setDatabases((await response.json()) as Databases);
-        }
-      } catch {
-        // The last answer stays until the next one
+      if (ok && body && !gone) {
+        setDatabases(body);
       }
     }
 
     void ask();
 
-    const timer = window.setInterval(() => void ask(), 15000);
+    const timer = window.setInterval(() => void ask(admin.poll), 15000);
 
     return () => {
       gone = true;
       window.clearInterval(timer);
     };
-  }, [adminPath, asked]);
+  }, [admin, asked]);
 
   return { databases, again: () => setAsked((count) => count + 1) };
 }
@@ -78,7 +77,8 @@ export function DatabasePills({ state, words }: { state: DatabaseState | undefin
 }
 
 // Whose code rests on this server because it ended with it, and the way to let it run again when it isn't to blame
-export function Rests({ member, state, adminPath, words, language, onLifted }: { member: string; state: DatabaseState | undefined; adminPath: string; words: Words; language: Language; onLifted: () => void }) {
+export function Rests({ member, state, words, language, onLifted }: { member: string; state: DatabaseState | undefined; words: Words; language: Language; onLifted: () => void }) {
+  const admin = useAdmin();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -86,21 +86,15 @@ export function Rests({ member, state, adminPath, words, language, onLifted }: {
     setPending(true);
     setFailed(false);
 
-    try {
-      const response = await fetch("/api/admin/network/lift", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ member, game: rest.game, account: rest.account }),
-      });
-
-      // One that ended by itself meanwhile is gone from the next answer too
-      setFailed(!response.ok && response.status !== 404);
-      onLifted();
-    } catch {
-      setFailed(true);
-    }
+    const answer = await admin.post("/api/admin/network/lift", { member, game: rest.game, account: rest.account });
 
     setPending(false);
+
+    // One that ended by itself meanwhile is gone from the next answer too
+    if (!answer.cancelled) {
+      setFailed(!answer.ok && answer.status !== 404);
+      onLifted();
+    }
   }
 
   return (
@@ -123,7 +117,8 @@ export function Rests({ member, state, adminPath, words, language, onLifted }: {
 }
 
 // A code for one new server, shown once. Until it is used or its hour is over the list says that it is out there
-export function AddServer({ invites, adminPath, words, language }: { invites: NetworkInvite[]; adminPath: string; words: Words; language: Language }) {
+export function AddServer({ invites, words, language }: { invites: NetworkInvite[]; words: Words; language: Language }) {
+  const admin = useAdmin();
   const [name, setName] = useState("");
   const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -141,43 +136,26 @@ export function AddServer({ invites, adminPath, words, language }: { invites: Ne
     setPending(true);
     setProblem(null);
 
-    try {
-      const response = await fetch("/api/admin/network/invite", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ name: name.trim() }),
-      });
-      const body = (await response.json().catch(() => null)) as { code?: string; expiresAt?: string; error?: string } | null;
+    const { ok, cancelled, body } = await admin.post<{ code?: string; expiresAt?: string }>("/api/admin/network/invite", { name: name.trim() });
 
-      if (response.ok && body?.code && body.expiresAt) {
-        setCode({ code: body.code, expiresAt: body.expiresAt });
-        setCopied(false);
-        setName("");
-      } else {
-        setProblem((body?.error && words.codeErrors[body.error]) || words.failed);
-      }
-    } catch {
-      setProblem(words.failed);
+    if (ok && body?.code && body.expiresAt) {
+      setCode({ code: body.code, expiresAt: body.expiresAt });
+      setCopied(false);
+      setName("");
+    } else if (!cancelled) {
+      setProblem((body?.error && words.codeErrors[body.error]) || words.failed);
     }
 
     setPending(false);
   }
 
   async function takeBack(id: string) {
-    try {
-      const response = await fetch("/api/admin/network/uninvite", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ id }),
-      });
+    const answer = await admin.post("/api/admin/network/uninvite", { id });
 
-      if (response.ok) {
-        setGone((current) => [...current, id]);
-        setCode(null);
-      } else {
-        setProblem(words.failed);
-      }
-    } catch {
+    if (answer.ok) {
+      setGone((current) => [...current, id]);
+      setCode(null);
+    } else if (!answer.cancelled) {
       setProblem(words.failed);
     }
   }
@@ -237,7 +215,8 @@ export function AddServer({ invites, adminPath, words, language }: { invites: Ne
 }
 
 // The login of ScyllaDB: kept locked on the main and handed to every node, nobody types it on each server
-export function ScyllaLogin({ databases, adminPath, words, onSaved }: { databases: Databases | null; adminPath: string; words: Words; onSaved: () => void }) {
+export function ScyllaLogin({ databases, words, onSaved }: { databases: Databases | null; words: Words; onSaved: () => void }) {
+  const admin = useAdmin();
   const [user, setUser] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<"saving" | "saved" | "failed" | null>(null);
@@ -253,22 +232,14 @@ export function ScyllaLogin({ databases, adminPath, words, onSaved }: { database
     event.preventDefault();
     setStatus("saving");
 
-    try {
-      const response = await fetch("/api/admin/network/scylla", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ user: name.trim(), password }),
-      });
+    const answer = await admin.post("/api/admin/network/scylla", { user: name.trim(), password });
 
-      setStatus(response.ok ? "saved" : "failed");
+    setStatus(answer.cancelled ? null : answer.ok ? "saved" : "failed");
 
-      if (response.ok) {
-        setPassword("");
-        // The servers log in again now, a moment later they can say how it went
-        window.setTimeout(onSaved, 2500);
-      }
-    } catch {
-      setStatus("failed");
+    if (answer.ok) {
+      setPassword("");
+      // The servers log in again now, a moment later they can say how it went
+      window.setTimeout(onSaved, 2500);
     }
   }
 

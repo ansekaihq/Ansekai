@@ -184,7 +184,7 @@ function MailNote({ accounts, settings }: { accounts: Account[]; settings: strin
             action: "Open the settings",
           }
         : !main
-          ? { title: "No address sends the codes yet", text: "The one you have only sends tests on your plan. Connect one of your own, or get Studio.", action: "Open the settings" }
+          ? { title: "No address sends the codes yet", text: "The one you have only sends tests on your plan. Connect one of your own, or get a plan with mails.", action: "Open the settings" }
           : !main.tested
           ? { title: `${main.address} isn't tested yet`, text: "Nothing goes out through it before one test arrived.", action: "Send a test" }
           : null;

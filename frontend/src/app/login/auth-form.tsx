@@ -8,6 +8,7 @@ import { LegalLinks } from "@/components/legal/legal-links";
 
 
 import { irisNavigate } from "@/components/motion/iris-navigate";
+import { spendCode } from "@/lib/app-code";
 import type { Dictionary } from "@/lib/i18n";
 import { invitation, keptReturn, returnKey, safeReturn, takeReturn } from "@/lib/return-to";
 
@@ -131,6 +132,10 @@ function Form({ words, mascot, signUpOpen, preRegistration }: AuthFormProps) {
       }
 
       if (response.ok) {
+        if (step === "second" && "code" in body) {
+          spendCode(String(body.code));
+        }
+
         irisNavigate(takeReturn() ?? "/dashboard");
         return true;
       }

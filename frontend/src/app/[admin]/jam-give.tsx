@@ -4,10 +4,11 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { Segmented } from "@/components/ui/segmented";
 import type { AdminJam, JamMember } from "@/lib/jams";
-import { plans } from "@/lib/site-data";
 
 import type { Ask, JamWords } from "./jam-tools";
 import styles from "./jams.module.css";
+import { PlanChoice } from "./plan-choice";
+import { useGivable } from "./plans-context";
 
 type JamGiveProps = {
   jam: AdminJam;
@@ -20,12 +21,11 @@ type JamGiveProps = {
   onClose: () => void;
 };
 
-const paid = plans.filter((plan) => plan.id !== "solo");
-
 // The dialog that gives a plan for some months or balance, to everybody in a jam or to one of them
 export function JamGive({ jam, person, balance, ask, words, onGiven, onFailed, onClose }: JamGiveProps) {
-  const [kind, setKind] = useState<"plan" | "balance">("plan");
-  const [plan, setPlan] = useState<string>(paid[0].id);
+  const paid = useGivable();
+  const [picked, setKind] = useState<"plan" | "balance">("plan");
+  const [plan, setPlan] = useState(paid[0]?.id ?? "");
   const [months, setMonths] = useState("1");
   const [dollars, setDollars] = useState("10");
   const [audience, setAudience] = useState<"all" | "game">("all");
@@ -37,6 +37,7 @@ export function JamGive({ jam, person, balance, ask, words, onGiven, onFailed, o
   const titleId = useId();
   const fieldId = useId();
   const text = words.gift;
+  const kind = paid.length === 0 ? "balance" : picked; // Without a paid plan there is only balance to give
 
   useEffect(() => {
     modal.current?.showModal();
@@ -67,7 +68,7 @@ export function JamGive({ jam, person, balance, ask, words, onGiven, onFailed, o
 
     if (answer.ok) {
       onGiven();
-    } else {
+    } else if (answer.text) {
       setProblem(answer.text);
       onFailed();
     }
@@ -94,7 +95,7 @@ export function JamGive({ jam, person, balance, ask, words, onGiven, onFailed, o
             <Segmented
               label={text.what}
               value={kind}
-              options={(["plan", "balance"] as const).map((id) => ({ id, label: text.kinds[id] }))}
+              options={(["plan", "balance"] as const).filter((id) => id === "balance" || paid.length > 0).map((id) => ({ id, label: text.kinds[id] }))}
               onChange={(value) => {
                 setKind(value);
                 setProblem(null);
@@ -108,7 +109,7 @@ export function JamGive({ jam, person, balance, ask, words, onGiven, onFailed, o
         {kind === "plan" && (
           <div className={styles.field}>
             <span>{text.plan}</span>
-            <Segmented label={text.plan} value={plan} options={paid.map(({ id, name }) => ({ id: id as string, label: name }))} onChange={setPlan} />
+            <PlanChoice label={text.plan} plans={paid} value={plan} onChange={setPlan} />
           </div>
         )}
 

@@ -6,6 +6,9 @@ import { siteDescription } from "@/lib/site-data";
 
 type Item<Fields extends string> = Record<Fields, string>;
 
+// Words of the admin for the card of one plan, found by its name. An empty one is written from the plan
+export type PlanWords = Item<"name" | "note" | "action"> & { perks: string[] };
+
 export type LandingContent = {
   // What search engines and shared links show, visible lets search engines list the site
   seo: { visible: boolean; title: string; description: string };
@@ -91,7 +94,7 @@ export type LandingContent = {
   // The jams come from the admin page Game Jams, the section only shows while one of them is meant for the landing
   jams: { visible: boolean; title: string; text: string; until: string; game: string; rooms: string; roomTicks: string; loops: string; loopTicks: string; more: string };
   stories: { visible: boolean; title: string; items: Item<"quote" | "name" | "role" | "studio">[] };
-  // Prices and trials come from Paddle when payments are on, the words of the plans stay those of the admin
+  // The cards come from the plans of the server and Paddle has the prices, plans only holds what the admin wrote in their place
   pricing: {
     visible: boolean;
     title: string;
@@ -107,7 +110,9 @@ export type LandingContent = {
     weeks: string;
     month: string;
     months: string;
-    plans: (Item<"name" | "price" | "note" | "action"> & { perks: string[] })[];
+    free: string; // The button of the free plan
+    choose: string; // The button of every other one, {plan} is its name
+    plans: PlanWords[];
   };
   faq: { visible: boolean; title: string; items: Item<"question" | "answer">[] };
   closing: { visible: boolean; title: string; button: string };
@@ -398,11 +403,9 @@ const english: LandingContent = {
     weeks: "weeks",
     month: "month",
     months: "months",
-    plans: [
-      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "5 rooms at 8 ticks a second", "Rooms in 1 region", "1 million plugin runs a month", "$2 of use included a month", "Files up to 50 MB", "Mails from 1 address of your own", "Every module, any connection"] },
-      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "100 rooms at 32 ticks a second", "Rooms in 3 regions", "10 million plugin runs a month", "$20 of use included a month", "Files up to 1 GB", "Mails from 5 addresses a game", "Every module, any connection"] },
-      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "1000 rooms at 128 ticks a second", "Rooms in 10 regions", "100 million plugin runs a month", "$75 of use included a month", "Files up to 5 GB", "Mails from 100 addresses a game", "Every module, any connection"] },
-    ],
+    free: "Start for free",
+    choose: "Choose {plan}",
+    plans: [],
   },
   faq: {
     visible: true,
@@ -700,11 +703,9 @@ const turkish: LandingContent = {
     weeks: "hafta",
     month: "ay",
     months: "ay",
-    plans: [
-      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "1 GB bulut kaydı", "Bellekte 1 MB önbellek", "Saniyede 5 tick ile 1 döngü", "Saniyede 8 tick ile 5 oda", "1 bölgede oda", "Ayda 1 milyon plugin çalıştırma", "Ayda 2 $ kullanım dahil", "50 MB'a kadar dosya", "Sana ait 1 adresten mail", "Tüm modüller, her bağlantı"] },
-      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "50 GB bulut kaydı", "Bellekte 32 MB önbellek", "Saniyede 20 tick ile 5 döngü", "Saniyede 32 tick ile 100 oda", "3 bölgede oda", "Ayda 10 milyon plugin çalıştırma", "Ayda 20 $ kullanım dahil", "1 GB'a kadar dosya", "Oyun başına 5 adresten mail", "Tüm modüller, her bağlantı"] },
-      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "500 GB bulut kaydı", "Bellekte 256 MB önbellek", "Saniyede 60 tick ile 20 döngü", "Saniyede 128 tick ile 1000 oda", "10 bölgede oda", "Ayda 100 milyon plugin çalıştırma", "Ayda 75 $ kullanım dahil", "5 GB'a kadar dosya", "Oyun başına 100 adresten mail", "Tüm modüller, her bağlantı"] },
-    ],
+    free: "Ücretsiz başla",
+    choose: "{plan} planını seç",
+    plans: [],
   },
   faq: {
     visible: true,

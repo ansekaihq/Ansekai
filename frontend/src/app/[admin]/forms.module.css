@@ -1,0 +1,436 @@
+/* The cards of the setup page and of the plans: a heading with its state on the right, rows, fields and buttons that all stand on one line */
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  padding: clamp(1.2rem, 3vw, 1.7rem);
+  border-radius: 1.75rem;
+  background: var(--card);
+}
+
+.card h2 {
+  font-size: 1.4rem;
+  line-height: 1.15;
+}
+
+.card h3 {
+  margin-top: 0.4rem;
+  font-size: 1.08rem;
+}
+
+/* A card that waits for its answer has the height it will have about then, so the cards below don't jump */
+.waits {
+  min-height: 11rem;
+  align-content: start;
+}
+
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.head > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.soft {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.soft a {
+  color: var(--brand);
+}
+
+/* A word on a color, the word alone says it already */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.tag {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.18rem 0.65rem;
+  border-radius: 0.6rem;
+  background: var(--page);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tag svg,
+.look svg {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.5;
+}
+
+.tag[data-tone="good"] {
+  background: #dff3e6;
+  color: #14603a;
+}
+
+.tag[data-tone="wait"] {
+  background: #ffefd2;
+  color: #7a4b00;
+}
+
+.tag[data-tone="bad"] {
+  background: #ffe9e4;
+  color: #8a2a14;
+}
+
+/* Fields */
+.two,
+.three {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  align-content: start;
+  min-width: 0;
+}
+
+.field > span:first-child {
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.field small {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.field input,
+.field textarea,
+.box {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 0.95rem;
+  border: 0;
+  border-radius: 0.95rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.96rem;
+}
+
+.field textarea {
+  display: block;
+  padding-block: 0.65rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.field input::placeholder,
+.field textarea::placeholder {
+  color: #8f8a98;
+}
+
+.field input:focus,
+.field textarea:focus,
+.box:focus-within {
+  outline: none;
+  background: #fff;
+  box-shadow: 0 0 0 2px var(--brand);
+}
+
+.field input:disabled {
+  color: var(--ink-soft);
+  cursor: not-allowed;
+}
+
+/* A field with its unit at the end */
+.box {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.field .box input {
+  flex: 1;
+  min-height: 2.75rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.box i,
+.unit {
+  flex: none;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+/* The unit that can be another one */
+.unit {
+  margin-right: -0.45rem;
+  padding: 0.2rem 0.5rem;
+  border: 0;
+  border-radius: 0.55rem;
+  background: #ece7de;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.field[data-wrong="true"] > input:not(:focus),
+.field[data-wrong="true"] > .box:not(:focus-within) {
+  box-shadow: 0 0 0 2px #c2334d;
+}
+
+.field .code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86rem;
+}
+
+/* What Paddle says of a code */
+.look {
+  display: flex;
+  gap: 0.4rem;
+  align-items: flex-start;
+  color: var(--ink-soft);
+  font-size: 0.87rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.look > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.look[data-tone="good"] {
+  color: #14603a;
+}
+
+.look[data-tone="bad"],
+.field small.wrong {
+  color: #a3341a;
+  font-weight: 600;
+}
+
+.look[data-tone="wait"] {
+  color: #7a4b00;
+}
+
+.look button {
+  margin-left: 0.35rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brand);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Fields and their button: the button stands on the line of the inputs, on a phone below them */
+.pair,
+.one {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  gap: 0.8rem;
+  align-items: end;
+}
+
+.pair[data-fields="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+}
+
+.one {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.pair > button,
+.one > button {
+  min-height: 2.75rem;
+}
+
+/* A row that says something and has its button at the end, the same box as a switch */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.85rem 1rem;
+  border-radius: 1.2rem;
+  background: var(--page);
+}
+
+.line > span:first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.line b {
+  display: block;
+  font-size: 0.97rem;
+}
+
+.line small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+/* Two or three choices take the room of their words, not of the card */
+.choice {
+  justify-self: start;
+  max-width: 100%;
+}
+
+/* Buttons */
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.dark,
+.quiet,
+.white,
+.danger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.6rem;
+  padding: 0 1.15rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.quiet:hover:not(:disabled) {
+  background: #ece7de;
+}
+
+.white {
+  background: var(--card);
+}
+
+.white:hover:not(:disabled) {
+  background: #fbf9f5;
+}
+
+.dark {
+  background: var(--ink);
+  color: #fff;
+}
+
+.dark:hover:not(:disabled) {
+  background: var(--brand);
+}
+
+.danger {
+  background: none;
+  color: #a3341a;
+}
+
+.danger:hover:not(:disabled) {
+  background: #ffe9e4;
+}
+
+.dark:disabled,
+.quiet:disabled,
+.white:disabled,
+.danger:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.said {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.problem {
+  color: #c2334d;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (max-width: 760px) {
+  .two,
+  .three,
+  .pair,
+  .pair[data-fields="3"],
+  .one {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pair > button,
+  .one > button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dark,
+  .quiet,
+  .white,
+  .danger {
+    transition: none;
+  }
+}

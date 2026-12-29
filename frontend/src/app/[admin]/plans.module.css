@@ -1,0 +1,149 @@
+.list {
+  display: grid;
+  gap: 1rem;
+  list-style: none;
+}
+
+/* The name with its price on the same line */
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.8rem;
+  align-items: baseline;
+}
+
+div.who h2 {
+  font-size: 1.6rem;
+}
+
+.who p {
+  font-weight: 600;
+}
+
+.who small {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  font-weight: 400;
+}
+
+.numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.2rem, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.numbers div {
+  min-width: 0;
+  padding: 0.6rem 0.85rem;
+  border-radius: 1rem;
+  background: var(--page);
+}
+
+.numbers dt {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.numbers dd {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.waiting {
+  height: 14rem;
+  border-radius: 1.75rem;
+  background: var(--card);
+  opacity: 0.6;
+}
+
+/* The editor */
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.editor h1:focus-visible {
+  outline: none;
+}
+
+.back {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.back:hover {
+  color: var(--ink);
+}
+
+.four {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+  align-items: start;
+}
+
+/* Saving is always in reach, however long the page is */
+.bar {
+  position: sticky;
+  bottom: 1rem;
+  z-index: 2;
+  display: flex;
+  gap: 0.7rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.8rem 0.8rem 0.8rem 1.4rem;
+  border-radius: 1.5rem;
+  background: var(--card);
+  box-shadow: 0 12px 40px rgba(23, 21, 31, 0.14);
+}
+
+.bar > :first-child {
+  min-width: 0;
+}
+
+.bar > :last-child {
+  flex: none;
+}
+
+@media (max-width: 1080px) {
+  .four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  /* The two usual buttons keep one line */
+  .ends > :first-child:nth-last-child(3) {
+    order: 1;
+  }
+
+  .bar {
+    bottom: 0.5rem;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0.9rem;
+  }
+
+  .bar > :last-child > * {
+    flex: 1;
+  }
+}
+
+@media (max-width: 520px) {
+  .four {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

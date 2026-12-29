@@ -6,9 +6,10 @@ import { useState } from "react";
 import styles from "@/app/page.module.css";
 import { Reveal } from "@/components/motion/reveal";
 import { Arrow } from "@/components/ui/arrow";
-import { money, type Interval, type Offer, type Offers } from "@/lib/billing";
+import { money, priceText, shownInterval, twelveMonthsText, type Interval, type Intervals, type Offer, type Offers } from "@/lib/billing";
 import type { LandingContent } from "@/lib/landing";
-import type { PlanId } from "@/lib/site-data";
+import type { PlanCard } from "@/lib/plan-cards";
+import { columnsFor, freePlan } from "@/lib/plans";
 
 import own from "./pricing-plans.module.css";
 
@@ -16,10 +17,9 @@ type Words = LandingContent["pricing"];
 
 type Props = {
   words: Words;
-  ids: (PlanId | undefined)[]; // The plan of each card, the admin writes the words of the cards in this order
-  featured: boolean[];
-  offers: Offers | null; // What Paddle sells for, null keeps the prices the admin wrote
-  yearly: boolean; // Paddle sells years too
+  cards: PlanCard[]; // The cheapest first
+  offers: Offers | null; // What Paddle sells for, null shows the prices of the plans
+  intervals: Intervals | null; // What can be bought, null while payments are off
 };
 
 function trialTime(trial: NonNullable<Offer["trial"]>, words: Words) {
@@ -31,62 +31,63 @@ function trialTime(trial: NonNullable<Offer["trial"]>, words: Words) {
 }
 
 // The plans of the landing: the prices of Paddle with a trial or the savings of a year struck through, the words of the admin around them
-export function PricingPlans({ words, ids, featured, offers, yearly }: Props) {
-  const [interval, setInterval] = useState<Interval>("month");
+export function PricingPlans({ words, cards, offers, intervals }: Props) {
+  const [wanted, setWanted] = useState<Interval>("month");
+  const yearly = Boolean(intervals && cards.some((card) => intervals[card.id]?.includes("year")));
+  const columns = columnsFor(cards.length);
 
   return (
     <>
       {yearly && (
         <div className={own.intervals} role="radiogroup" aria-label={`${words.monthly} / ${words.yearly}`}>
           {(["month", "year"] as const).map((option) => (
-            <button key={option} type="button" role="radio" aria-checked={interval === option} className={interval === option ? own.picked : ""} onClick={() => setInterval(option)}>
+            <button key={option} type="button" role="radio" aria-checked={wanted === option} className={wanted === option ? own.picked : ""} onClick={() => setWanted(option)}>
               {option === "month" ? words.monthly : words.yearly}
             </button>
           ))}
         </div>
       )}
 
-      <ul className={styles.plans}>
-        {words.plans.map((plan, index) => {
-          const id = ids[index];
-          const offer = id ? offers?.[id]?.[interval] : undefined;
-          const monthly = id ? offers?.[id]?.month : undefined;
+      <ul className={styles.plans} data-columns={columns} style={{ "--columns": columns } as React.CSSProperties}>
+        {cards.map((card, index) => {
+          const free = card.id === freePlan;
+          const interval = shownInterval(card, wanted, intervals);
+          const offer = free ? undefined : offers?.[card.id]?.[interval];
           const every = interval === "year" ? words.perYear : words.perMonth;
           let struck = "";
-          let price = plan.price;
-          let note = plan.note;
+          let price = free ? money(card.cents / 100) : priceText(card, interval, offers);
+          let time = free ? "" : every;
 
           // A trial costs nothing for its time, a year shows what twelve months would cost
           if (offer?.trial) {
-            struck = money(offer.cents / 100, offer.currency);
+            struck = price;
             price = money(0, offer.currency);
-            note = words.trial.replace("{time}", trialTime(offer.trial, words)).replace("{price}", struck).replace("{every}", every);
-          } else if (offer) {
-            struck = interval === "year" && monthly ? money((monthly.cents * 12) / 100, monthly.currency) : "";
-            price = money(offer.cents / 100, offer.currency);
-            note = every;
+            time = words.trial.replace("{time}", trialTime(offer.trial, words)).replace("{price}", () => struck).replace("{every}", every);
+          } else if (!free && interval === "year") {
+            struck = twelveMonthsText(card, offers);
           }
 
           return (
-            <li key={index}>
+            <li key={card.id}>
               <Reveal delay={index * 90} className={styles.planWrap}>
-                <div className={`${styles.plan} ${featured[index] ? styles.featured : ""}`}>
+                <div className={`${styles.plan} ${card.featured ? styles.featured : ""}`}>
                   <h3>
-                    {plan.name}
-                    {featured[index] && <span className={styles.popular}>{words.popular}</span>}
+                    {card.name}
+                    {card.featured && <span className={styles.popular}>{words.popular}</span>}
                   </h3>
                   <p className={styles.price}>
                     {struck && <s className={own.struck}>{struck}</s>}
                     {price}
                   </p>
-                  <p className={styles.note}>{note}</p>
+                  {time && <p className={styles.note}>{time}</p>}
+                  {card.note && <p className={styles.note}>{card.note}</p>}
                   <ul>
-                    {plan.perks.map((perk, perkIndex) => (
+                    {card.perks.map((perk, perkIndex) => (
                       <li key={perkIndex}>{perk}</li>
                     ))}
                   </ul>
                   <Link className={styles.choose} href="/login">
-                    {plan.action}
+                    {card.action}
                     <Arrow to="right" />
                   </Link>
                 </div>

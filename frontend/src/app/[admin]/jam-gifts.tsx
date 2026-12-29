@@ -5,10 +5,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { Language } from "@/lib/i18n";
 import type { AdminJam, AdminJamGifts, JamGift } from "@/lib/jams";
-import { plans } from "@/lib/site-data";
+import { planName, type Plan } from "@/lib/plans";
 
 import { localeOf, useFocusBack, whenOf, type Ask, type JamWords } from "./jam-tools";
 import styles from "./jams.module.css";
+import { usePlans } from "./plans-context";
 
 const waits = (gift: JamGift) => !gift.doneAt && !gift.cancelledAt && !gift.begunAt;
 
@@ -49,12 +50,12 @@ export function useJamGifts(jam: AdminJam, ask: Ask) {
   return { known, problem, load };
 }
 
-// What a gift is in a few words, like "Studio, 3 months"
-function whatOf(gift: JamGift, words: JamWords["gift"], language: Language) {
+// What a gift is in a few words, like the name of a plan and "3 months"
+function whatOf(gift: JamGift, plans: Plan[], words: JamWords["gift"], language: Language) {
   if (gift.plan) {
-    const name = plans.find((plan) => plan.id === gift.plan)?.name ?? gift.plan;
+    const name = planName(plans, gift.plan);
 
-    return (gift.months === 1 ? words.plans[0] : words.plans[1]).replace("{plan}", name).replace("{months}", String(gift.months));
+    return (gift.months === 1 ? words.plans[0] : words.plans[1]).replace("{plan}", () => name).replace("{months}", String(gift.months));
   }
 
   const amount = new Intl.NumberFormat(localeOf(language), { style: "currency", currency: "USD", minimumFractionDigits: gift.cents % 100 === 0 ? 0 : 2 }).format(gift.cents / 100);
@@ -97,6 +98,7 @@ type JamGiftsProps = {
 
 // What the people of a jam got and will get. It isn't there while there is none
 export function JamGifts({ jam, gifts: { known, problem, load }, ask, words, language }: JamGiftsProps) {
+  const plans = usePlans();
   const [asked, setAsked] = useState<JamGift | null>(null); // The one that would be cancelled
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -132,7 +134,7 @@ export function JamGifts({ jam, gifts: { known, problem, load }, ask, words, lan
       {known && known.gifts.length > 0 && (
         <ul className={styles.list} aria-label={text.list}>
           {known.gifts.map((gift) => {
-            const what = whatOf(gift, text, language);
+            const what = whatOf(gift, plans, text, language);
             const who = gift.person ? gift.person.name || gift.person.email : text.audiences[gift.audience === "game" ? "game" : "all"];
 
             return (

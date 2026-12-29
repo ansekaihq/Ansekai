@@ -8,9 +8,10 @@ import { savedScenes, sceneToShow, type HeroOrder, type SavedHero, type SavedSce
 import type { Dictionary, Language } from "@/lib/i18n";
 import type { LandingContent } from "@/lib/landing";
 
+import { useAdmin } from "./admin-calls";
 import styles from "./admin-hero.module.css";
 import admin from "./admin.module.css";
-import { readVideo, sendFile, type ReadVideo } from "./video-file";
+import { readVideo, type ReadVideo } from "./video-file";
 
 type Words = Dictionary["admin"];
 type Draft = { wide: ReadVideo | null; tall: ReadVideo | null; words: "light" | "dark"; focus: number; alt: Record<Language, string> };
@@ -118,7 +119,8 @@ function PickVideo({ label, video, tall, words, onPick, onProblem }: { label: st
 }
 
 /** The scenes behind the headline of the landing: which ones are shown, in which order, and new ones. */
-export function AdminHero({ adminPath, words, language, content }: { adminPath: string; words: Words; language: Language; content: LandingContent["hero"] }) {
+export function AdminHero({ words, language, content }: { words: Words; language: Language; content: LandingContent["hero"] }) {
+  const calls = useAdmin();
   const [order, setOrder] = useState<HeroOrder>("turn");
   const [scenes, setScenes] = useState<SavedScene[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -135,20 +137,23 @@ export function AdminHero({ adminPath, words, language, content }: { adminPath: 
   useEffect(() => {
     let gone = false;
 
-    fetch("/api/admin/hero", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" })
-      .then(async (response) => (response.ok ? ((await response.json()) as { hero: SavedHero }) : Promise.reject(new Error())))
-      .then(({ hero }) => {
-        if (!gone) {
-          setOrder(hero.order === "random" ? "random" : "turn");
-          setScenes(savedScenes(hero));
-        }
-      })
-      .catch(() => !gone && setProblem("not_loaded"));
+    void calls.get<{ hero: SavedHero }>("/api/admin/hero").then(({ ok, body }) => {
+      if (gone) {
+        return;
+      }
+
+      if (ok && body) {
+        setOrder(body.hero.order === "random" ? "random" : "turn");
+        setScenes(savedScenes(body.hero));
+      } else {
+        setProblem("not_loaded");
+      }
+    });
 
     return () => {
       gone = true;
     };
-  }, [adminPath]);
+  }, [calls]);
 
   function change(next: SavedScene[]) {
     setScenes(next);
@@ -193,7 +198,16 @@ export function AdminHero({ adminPath, words, language, content }: { adminPath: 
 
     try {
       for (const { body, kind } of files) {
-        ids.push(await sendFile(body, kind, adminPath, (now) => setSent(Math.min(99, Math.round(((before + now) / total) * 100)))));
+        const answer = await calls.upload<{ id?: string }>(`/api/admin/hero/upload?kind=${kind}`, body, {
+          type: "application/octet-stream",
+          onProgress: (now) => setSent(Math.min(99, Math.round(((before + now) / total) * 100))),
+        });
+
+        if (!answer.ok || !answer.body?.id) {
+          throw new Error(answer.cancelled ? "" : (answer.body?.error ?? "failed"));
+        }
+
+        ids.push(answer.body.id);
         before += body.size;
       }
 
@@ -213,7 +227,7 @@ export function AdminHero({ adminPath, words, language, content }: { adminPath: 
       change([...scenes, scene]);
       setDraft(null);
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : "failed");
+      setProblem(error instanceof Error ? error.message || null : "failed");
     }
 
     setSent(null);
@@ -223,23 +237,14 @@ export function AdminHero({ adminPath, words, language, content }: { adminPath: 
     setSaving(true);
     setProblem(null);
 
-    try {
-      const response = await fetch("/api/admin/hero", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ order, scenes }),
-      });
-      const body = (await response.json().catch(() => null)) as { hero?: SavedHero; error?: string } | null;
+    const { ok, cancelled, body } = await calls.post<{ hero?: SavedHero }>("/api/admin/hero", { order, scenes });
 
-      if (response.ok && body?.hero) {
-        setScenes(savedScenes(body.hero));
-        setChanged(false);
-        setSaved(true);
-      } else {
-        setProblem(body?.error ?? "failed");
-      }
-    } catch {
-      setProblem("failed");
+    if (ok && body?.hero) {
+      setScenes(savedScenes(body.hero));
+      setChanged(false);
+      setSaved(true);
+    } else if (!cancelled) {
+      setProblem(body?.error ?? "failed");
     }
 
     setSaving(false);

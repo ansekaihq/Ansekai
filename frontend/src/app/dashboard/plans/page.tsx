@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { getBilling, getCurrentUser, getJams } from "@/lib/auth";
+import { ownPlan } from "@/lib/plans";
 import { getSite } from "@/lib/site";
 
 import { PlanPicker } from "./plan-picker";
@@ -26,13 +27,23 @@ async function Plans() {
     redirect("/dashboard");
   }
 
+  const sold = site.plans ?? [];
+  const own = ownPlan(user, sold);
   const subscription = billing.enabled ? billing.subscription : null;
-  const yearly = billing.enabled && Object.values(billing.intervals).some((intervals) => intervals?.includes("year"));
 
   return (
     <>
-      {billing.enabled && <SubscriptionCard subscription={subscription} others={billing.otherSubscriptions} charges={billing.charges} offers={billing.offers} />}
-      <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} offers={billing.enabled ? billing.offers : null} mails={site.readyMail === true} custom={user.custom ?? null} />
+      {billing.enabled && <SubscriptionCard subscription={subscription} others={billing.otherSubscriptions} charges={billing.charges} plans={[own, ...sold]} />}
+      <PlanPicker
+        plans={sold}
+        own={own}
+        credit={billing.enabled ? billing.overage.credit : null}
+        subscription={subscription}
+        intervals={billing.enabled ? billing.intervals : null}
+        offers={billing.enabled ? billing.offers : null}
+        mails={site.readyMail === true}
+        custom={user.custom ?? null}
+      />
     </>
   );
 }

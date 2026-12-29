@@ -5,8 +5,8 @@ import { useEffect, useState } from "react";
 import styles from "./login.module.css";
 
 // Six boxes over one input: typing, a paste and the code the phone suggests all land in the input, the boxes only draw it.
-// The sixth digit sends the code on its own
-export function CodeBoxes({ value, label, disabled, onChange, onFull }: { value: string; label: string; disabled: boolean; onChange: (code: string) => void; onFull: (code: string) => void }) {
+// The sixth digit sends the code on its own. Under another field that comes first they don't take the focus
+export function CodeBoxes({ value, label, disabled, focus = true, onChange, onFull }: { value: string; label: string; disabled: boolean; focus?: boolean; onChange: (code: string) => void; onFull: (code: string) => void }) {
   const [focused, setFocused] = useState(false);
   const digits = value.replace(/\D/g, "").slice(0, 6);
 
@@ -26,7 +26,7 @@ export function CodeBoxes({ value, label, disabled, onChange, onFull }: { value:
         aria-label={label}
         maxLength={6}
         required
-        autoFocus
+        autoFocus={focus}
         disabled={disabled}
         value={digits}
         onFocus={() => setFocused(true)}

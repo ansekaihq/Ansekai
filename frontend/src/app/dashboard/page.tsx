@@ -5,7 +5,10 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { getCurrentUser, getGames, getRegions } from "@/lib/auth";
-import { pictureAlt, plans } from "@/lib/site-data";
+import { everyText, money } from "@/lib/billing";
+import { freePlan, ownPlan } from "@/lib/plans";
+import { getSite } from "@/lib/site";
+import { pictureAlt } from "@/lib/site-data";
 
 import styles from "./dashboard.module.css";
 import { GamesPanel } from "./games-panel";
@@ -21,9 +24,11 @@ async function Overview() {
     redirect("/login");
   }
 
-  const [games, regions] = await Promise.all([getGames(), getRegions()]);
+  const [games, regions, site] = await Promise.all([getGames(), getRegions(), getSite()]);
   const unlimited = user.plan === "unlimited";
-  const plan = plans.find((item) => item.id === user.plan) ?? plans[0];
+  const plan = ownPlan(user, site.plans);
+  const free = plan.id === freePlan;
+  const about = free ? (site.plans?.find((item) => item.id === plan.id)?.note?.en ?? "") : everyText("month"); // What stands beside the price
   const jams = user.custom ? (user.custom.jams.length > 1 ? `${user.custom.jams.length} game jams` : user.custom.jams[0]?.name) : null; // Who is in jams has them beside the plan
   const used = user.gameLimit === null ? 0 : Math.min(games.length / user.gameLimit, 1);
 
@@ -56,7 +61,7 @@ async function Overview() {
               </>
             ) : (
               <>
-                {plan.price} <span>{jams ? `${user.plan === "solo" ? "" : `${plan.note}, `}beside ${plan.name}` : plan.note}</span>
+                {money(plan.cents / 100)} <span>{jams ? `${free ? "" : `${about}, `}beside ${plan.name}` : about}</span>
               </>
             )}
           </p>
@@ -76,7 +81,7 @@ async function Overview() {
 
           {!unlimited && (
             <Link className={`button ${styles.planLink}`} href="/dashboard/plans">
-              {user.plan === "live" ? "Change plan" : "Upgrade plan"}
+              {plan.dearer ? "Upgrade plan" : "Change plan"}
             </Link>
           )}
         </aside>

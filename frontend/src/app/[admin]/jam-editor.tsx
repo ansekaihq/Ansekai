@@ -331,7 +331,7 @@ export function JamEditor({ jam, free, ask, words, onKept, onSaved, onClose }: {
     }
 
     setBusy(null);
-    setProblem({ field: fieldOf[answer.code] ?? null, text: answer.text });
+    setProblem(answer.text ? { field: fieldOf[answer.code] ?? null, text: answer.text } : null);
   }
 
   // A limit that isn't above Solo changes nothing for most people, the line under it says so

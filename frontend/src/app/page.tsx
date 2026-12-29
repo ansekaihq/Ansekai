@@ -33,8 +33,10 @@ import { ScrollWorld } from "@/components/world/scroll-world";
 import { heroPick, heroScenes, heroStyle, type SavedHero } from "@/lib/hero";
 import type { Language } from "@/lib/i18n";
 import { landingContent, type LandingContent } from "@/lib/landing";
-import { crew, panelChart, panelGames, pictureAlt, plans, type PlanId } from "@/lib/site-data";
-import { listed, monthlyPrice, publicOffers, type PublicOffers } from "@/lib/listing";
+import { crew, panelChart, panelGames, pictureAlt } from "@/lib/site-data";
+import { listed, monthlyPrice, plansOnShow, publicOffers, type PublicOffers } from "@/lib/listing";
+import { cardsOf, type PlanCard } from "@/lib/plan-cards";
+import { freePlan } from "@/lib/plans";
 import type { ShownJams } from "@/lib/jams";
 import { getSite, siteOrigin } from "@/lib/site";
 import { fetchShownJams } from "@/lib/site-fetch";
@@ -42,8 +44,9 @@ import { fetchShownJams } from "@/lib/site-fetch";
 import styles from "./page.module.css";
 
 // Every word comes from the content of the site, the admin can change it and hide whole sections
-function Landing({ content: c, docsUrl, language, offers, hero, jams }: { content: LandingContent; docsUrl: string; language: Language; offers: PublicOffers | null; hero?: SavedHero; jams: ShownJams | null }) {
+function Landing({ content: c, docsUrl, language, cards, offers, hero, jams }: { content: LandingContent; docsUrl: string; language: Language; cards: PlanCard[]; offers: PublicOffers | null; hero?: SavedHero; jams: ShownJams | null }) {
   const scenes = heroScenes(hero, language);
+  const pricing = c.pricing.visible && cards.length > 0; // A headline over no plans would say nothing
   // A row left empty in the admin isn't a story
   const stories = c.stories.items.filter((story) => story.quote.trim() && story.name.trim());
 
@@ -61,7 +64,7 @@ function Landing({ content: c, docsUrl, language, offers, hero, jams }: { conten
             {c.engine.visible && <a href="#engine">{c.nav.engine}</a>}
             {c.developers.visible && <a href="#developers">{c.nav.developers}</a>}
             {docsUrl && <a href={docsUrl}>{c.nav.docs}</a>}
-            {c.pricing.visible && <a href="#pricing">{c.nav.pricing}</a>}
+            {pricing && <a href="#pricing">{c.nav.pricing}</a>}
             {c.faq.visible && <a href="#faq">{c.nav.faq}</a>}
           </nav>
           <StartLink label={c.nav.start} open={c.nav.open} />
@@ -557,7 +560,7 @@ function Landing({ content: c, docsUrl, language, offers, hero, jams }: { conten
           </section>
         )}
 
-        {c.pricing.visible && (
+        {pricing && (
           <section id="pricing" className={styles.section}>
             <Reveal>
               <h2 className={styles.title}>{c.pricing.title}</h2>
@@ -565,10 +568,9 @@ function Landing({ content: c, docsUrl, language, offers, hero, jams }: { conten
 
             <PricingPlans
               words={c.pricing}
-              ids={c.pricing.plans.map((_, index) => plans[index]?.id)}
-              featured={c.pricing.plans.map((_, index) => Boolean(plans[index]?.featured))}
+              cards={cards}
               offers={offers?.enabled ? offers.offers : null}
-              yearly={Boolean(offers?.enabled && Object.values(offers.intervals).some((intervals) => intervals?.includes("year")))}
+              intervals={offers?.enabled ? offers.intervals : null}
             />
           </section>
         )}
@@ -594,7 +596,7 @@ function Landing({ content: c, docsUrl, language, offers, hero, jams }: { conten
       </main>
 
       {c.footer.visible && (
-        <PageLinks language={language} docs={docsUrl} pricing={c.pricing.visible}>
+        <PageLinks language={language} docs={docsUrl} pricing={pricing}>
           {c.footer.note && <p>{c.footer.note}</p>}
           <p>{c.footer.credit}</p>
         </PageLinks>
@@ -627,9 +629,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
 // What a search engine reads as facts about the site, the less it guesses the better it shows it
 // The plans with their prices, and the questions of the landing, a search result can show them as they are
-async function StructuredData({ content, offers, docsUrl }: { content: LandingContent; offers: PublicOffers | null; docsUrl: string }) {
+async function StructuredData({ content, cards, offers, docsUrl }: { content: LandingContent; cards: PlanCard[]; offers: PublicOffers | null; docsUrl: string }) {
   const origin = await siteOrigin();
-  const sellable: PlanId[] = ["solo", "studio", "live"];
   const data = {
     "@context": "https://schema.org",
     "@graph": [
@@ -652,18 +653,22 @@ async function StructuredData({ content, offers, docsUrl }: { content: LandingCo
         image: `${origin}/share-image`,
         publisher: { "@id": `${origin}/#organization` },
         ...(docsUrl ? { softwareHelp: { "@type": "CreativeWork", url: docsUrl } } : {}),
-        offers: sellable.map((plan) => {
-          const price = monthlyPrice(plan, offers);
+        ...(cards.length > 0
+          ? {
+              offers: cards.map((card) => {
+                const price = monthlyPrice(card, offers);
 
-          return {
-            "@type": "Offer",
-            name: plans.find((item) => item.id === plan)?.name ?? plan,
-            price: price.amount.toFixed(2),
-            priceCurrency: price.currency,
-            url: `${origin}/#pricing`,
-            category: price.amount === 0 ? "free" : "subscription",
-          };
-        }),
+                return {
+                  "@type": "Offer",
+                  name: card.name,
+                  price: price.amount.toFixed(2),
+                  priceCurrency: price.currency,
+                  url: `${origin}/#pricing`,
+                  category: card.id === freePlan ? "free" : "subscription",
+                };
+              }),
+            }
+          : {}),
       },
       ...(content.faq.visible && content.faq.items.length > 0
         ? [
@@ -684,11 +689,12 @@ async function SiteLanding() {
   const client = (await headers()).get("x-ansekai-client");
   const [site, offers, jams] = await Promise.all([getSite(), publicOffers(client), fetchShownJams(client)]);
   const content = landingContent(site.language, site.content);
+  const cards = cardsOf(content.pricing, plansOnShow(site, offers), site.language);
 
   return (
     <>
-      {listed(site) && <StructuredData content={content} offers={offers} docsUrl={site.docsUrl ?? ""} />}
-      <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} offers={offers} hero={site.hero} jams={jams} />
+      {listed(site) && <StructuredData content={content} cards={cards} offers={offers} docsUrl={site.docsUrl ?? ""} />}
+      <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} cards={cards} offers={offers} hero={site.hero} jams={jams} />
     </>
   );
 }

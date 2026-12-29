@@ -4,8 +4,8 @@ import { Suspense } from "react";
 
 import { JamsView } from "@/components/jams/jams-view";
 import { getCurrentUser, getJam, getJams } from "@/lib/auth";
-import { planName } from "@/lib/billing";
 import { isJamCode, isSlug, jamScreen } from "@/lib/jams";
+import { ownPlan } from "@/lib/plans";
 
 import styles from "./jams-page.module.css";
 
@@ -39,7 +39,7 @@ async function GameJams({ searchParams }: { searchParams: Promise<Record<string,
   const asked = listed ?? (other ? { ...other, joined: null } : null);
   const jams = asked ? [asked, ...answer.jams.filter((item) => item !== asked)] : answer.jams;
 
-  return <JamsView answer={{ ...answer, jams }} plan={planName(user.plan)} arrival={{ jam, code }} lost={other === null} />;
+  return <JamsView answer={{ ...answer, jams }} plan={ownPlan(user).name} arrival={{ jam, code }} lost={other === null} />;
 }
 
 export default function JamsPage({ searchParams }: PageProps<"/dashboard/jams">) {

@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { dayText, everyText, planName, priceText, type Offers, type Subscription, type UsageCharge } from "@/lib/billing";
+import { dayText, everyText, money, type Subscription, type UsageCharge } from "@/lib/billing";
+import { planName, type Plan } from "@/lib/plans";
 
 import styles from "./plans.module.css";
 
@@ -30,12 +31,12 @@ export function SubscriptionCard({
   subscription,
   others,
   charges,
-  offers,
+  plans,
 }: {
   subscription: Subscription | null;
   others: Subscription[];
   charges: UsageCharge[];
-  offers: Offers | null;
+  plans: Pick<Plan, "id" | "name">[]; // The names, for a server that doesn't say them with the subscription yet
 }) {
   // Those that already end cost nothing more
   const paidTwice = others.filter((other) => !other.cancelAt);
@@ -71,6 +72,12 @@ export function SubscriptionCard({
     return null;
   }
 
+  const nameOf = (one: Subscription) => one.planName ?? planName(plans, one.plan);
+  const name = subscription ? nameOf(subscription) : "";
+  const paidName = subscription?.paidPlan ? (subscription.paidPlanName ?? planName(plans, subscription.paidPlan)) : "";
+  // What it really costs, never what the plan is sold for now. Before Paddle was asked about it nobody knows, then the line goes without
+  const price = subscription && typeof subscription.cents === "number" ? `${money(subscription.cents / 100, subscription.currency ?? undefined)} ${everyText(subscription.interval)}` : "";
+
   return (
     <section className={styles.subscription} aria-label="Subscription">
       {subscription && (
@@ -78,16 +85,16 @@ export function SubscriptionCard({
           <div className={styles.subscriptionHead}>
             <div>
               <h2>
-                {planName(subscription.paidPlan ?? subscription.plan)}, {subscription.interval === "year" ? "yearly" : "monthly"}
+                {paidName || name}, {subscription.interval === "year" ? "yearly" : "monthly"}
               </h2>
               <p>
                 {subscription.cancelAt
                   ? `Ends on ${dayText(subscription.cancelAt)}, then your account moves to Solo.`
                   : subscription.paidPlan
-                    ? `${planName(subscription.paidPlan)} until ${dayText(subscription.paidUntil)}, then ${planName(subscription.plan)} at ${priceText(subscription.plan, subscription.interval, offers)} ${everyText(subscription.interval)}.`
+                    ? `${paidName} until ${dayText(subscription.paidUntil)}, then ${name}${price && ` at ${price}`}.`
                     : subscription.status === "trialing"
-                      ? `Free trial until ${dayText(subscription.periodEndsAt)}, then ${priceText(subscription.plan, subscription.interval, offers)} ${everyText(subscription.interval)}.`
-                      : `${priceText(subscription.plan, subscription.interval, offers)} ${everyText(subscription.interval)}, renews on ${dayText(subscription.periodEndsAt)}.`}
+                      ? `Free trial until ${dayText(subscription.periodEndsAt)}${price && `, then ${price}`}.`
+                      : `${price ? `${price}, renews` : "Renews"} on ${dayText(subscription.periodEndsAt)}.`}
               </p>
             </div>
 
@@ -98,7 +105,7 @@ export function SubscriptionCard({
 
               {subscription.cancelAt ? (
                 <button type="button" className={styles.quiet} disabled={pending !== ""} onClick={() => void post("resume")}>
-                  {pending === "resume" ? "One moment..." : `Keep ${planName(subscription.plan)}`}
+                  {pending === "resume" ? "One moment..." : `Keep ${name}`}
                 </button>
               ) : confirming ? (
                 <button type="button" className={styles.danger} disabled={pending !== ""} onClick={() => void post("cancel")}>
@@ -114,19 +121,19 @@ export function SubscriptionCard({
 
           {confirming && !subscription.cancelAt && (
             <p className={styles.fine}>
-              You keep {planName(subscription.plan)} until {dayText(subscription.periodEndsAt)}, nothing is charged after that.{paidTwice.length > 0 && " Every subscription of your account ends with it."} Use above the plan that wasn&apos;t charged yet is charged now, when it is more than $1. You can change your mind until then.
+              You keep {name} until {dayText(subscription.periodEndsAt)}, nothing is charged after that.{paidTwice.length > 0 && " Every subscription of your account ends with it."} Use above the plan that wasn&apos;t charged yet is charged now, when it is more than $1. You can change your mind until then.
             </p>
           )}
 
           {!subscription.cancelAt && paidTwice.length > 0 && (
             <p className={styles.warning} role="alert">
-              You also pay for {paidTwice.map((other) => `${planName(other.plan)} (${other.interval === "year" ? "yearly" : "monthly"})`).join(" and ")}, two checkouts may have been open at once. One is enough: cancel, that ends both, then press Keep to go on with one. Write to us about the payment of the other.
+              You also pay for {paidTwice.map((other) => `${nameOf(other)} (${other.interval === "year" ? "yearly" : "monthly"})`).join(" and ")}, two checkouts may have been open at once. One is enough: cancel, that ends both, then press Keep to go on with one. Write to us about the payment of the other.
             </p>
           )}
 
           {subscription.status === "past_due" && (
             <p className={styles.warning} role="alert">
-              Your last payment didn&apos;t go through. Paddle tries again over the next days, update your card to keep {planName(subscription.plan)}.
+              Your last payment didn&apos;t go through. Paddle tries again over the next days, update your card to keep {name}.
             </p>
           )}
         </>

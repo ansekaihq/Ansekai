@@ -3,43 +3,31 @@ import { useEffect, useRef, type RefObject } from "react";
 import { dictionaries, type Dictionary, type Language } from "@/lib/i18n";
 import { endText, type AdminJam, type JamLimits, type JamState } from "@/lib/jams";
 
+import type { useAdmin } from "./admin-calls";
+import { waitText } from "./gate-parts";
+
 export type JamWords = Dictionary["admin"]["jamWords"];
 
-// What the server says, or why it says nothing: the code tells which field is wrong, the text is for the admin
+// What the server says, or why it says nothing: the code tells which field is wrong, the text is for the admin. It is empty when the admin closed the question for the codes
 export type Answer<Body> = { ok: true; body: Body } | { ok: false; code: string; text: string };
 export type Ask = <Body>(path: string, send?: object) => Promise<Answer<Body>>;
 
 export const localeOf = (language: Language) => (language === "tr" ? "tr-TR" : "en-US");
 
 // Every call of the jams goes through here, so each problem has its words in one place
-export function jamServer(adminPath: string, words: JamWords, language: Language): Ask {
+export function jamServer(admin: ReturnType<typeof useAdmin>, words: JamWords, language: Language): Ask {
   return async <Body>(path: string, send?: object): Promise<Answer<Body>> => {
-    try {
-      const response = await fetch(`/api/admin/jams${path}`, {
-        method: send ? "POST" : "GET",
-        headers: { "X-Ansekai-Admin": adminPath, ...(send ? { "Content-Type": send instanceof Blob ? send.type : "application/json" } : {}) },
-        body: send instanceof Blob ? send : send && JSON.stringify(send),
-        cache: "no-store",
-      });
-      const body = (await response.json().catch(() => null)) as (Body & { error?: string; retryAfter?: number }) | null;
+    const whole = `/api/admin/jams${path}`;
+    const answer = await (send instanceof Blob ? admin.upload<Body>(whole, send) : send ? admin.post<Body>(whole, send) : admin.get<Body>(whole));
+    const { ok, cancelled, status, body } = answer;
 
-      if (response.ok && body) {
-        return { ok: true, body };
-      }
-
-      const code = body?.error ?? "";
-
-      if (response.status === 429) {
-        const seconds = Math.max(1, Math.ceil(body?.retryAfter ?? 60));
-        const format = new Intl.RelativeTimeFormat(localeOf(language));
-
-        return { ok: false, code, text: words.wait.replace("{time}", seconds < 90 ? format.format(seconds, "second") : format.format(Math.ceil(seconds / 60), "minute")) };
-      }
-
-      return { ok: false, code, text: words.errors[code] ?? words.failed };
-    } catch {
-      return { ok: false, code: "", text: words.offline };
+    if (ok && body) {
+      return { ok: true, body };
     }
+
+    const code = body?.error ?? "";
+
+    return { ok: false, code, text: cancelled ? "" : status === 0 ? words.offline : status === 429 ? words.wait.replace("{time}", waitText(body?.retryAfter ?? 60, language)) : (words.errors[code] ?? words.failed) };
   };
 }
 

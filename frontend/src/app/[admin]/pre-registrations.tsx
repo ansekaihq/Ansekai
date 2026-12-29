@@ -7,6 +7,7 @@ import { toneOf } from "@/lib/format";
 import type { Dictionary, Language } from "@/lib/i18n";
 
 import game from "../dashboard/games/[gameId]/game.module.css";
+import { useAdmin } from "./admin-calls";
 import styles from "./pre-registrations.module.css";
 
 type Words = Dictionary["admin"]["preWords"];
@@ -25,7 +26,8 @@ type Request = {
 type Answer = { requests: Request[]; counts: Record<Status, number>; more: boolean };
 
 // Everyone who asked for an account while pre-registration is on, the admin lets them in or turns them away
-export function PreRegistrations({ adminPath, words, language, open }: { adminPath: string; words: Words; language: Language; open: boolean }) {
+export function PreRegistrations({ words, language, open }: { words: Words; language: Language; open: boolean }) {
+  const admin = useAdmin();
   const [status, setStatus] = useState<Status>("pending");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [page, setPage] = useState(0);
@@ -39,24 +41,21 @@ export function PreRegistrations({ adminPath, words, language, open }: { adminPa
 
       // A page that grew keeps what was shown, every page up to it comes again after a decision
       for (let index = 0; index <= upTo; index++) {
-        const response = await fetch(`/api/admin/pre-registrations?${new URLSearchParams({ status: wanted, page: String(index) })}`, {
-          headers: { "X-Ansekai-Admin": adminPath },
-          cache: "no-store",
-        });
+        const { ok, status, body } = await admin.get<Answer>(`/api/admin/pre-registrations?${new URLSearchParams({ status: wanted, page: String(index) })}`);
 
-        if (!response.ok) {
-          throw new Error(`Loading failed with ${response.status}`);
+        if (!ok || !body) {
+          throw new Error(`Loading failed with ${status}`);
         }
 
-        last = (await response.json()) as Answer;
-        pages.push(...last.requests);
+        last = body;
+        pages.push(...body.requests);
       }
 
       if (last) {
         setAnswer({ ...last, requests: pages });
       }
     },
-    [adminPath],
+    [admin],
   );
 
   useEffect(() => {
@@ -69,24 +68,13 @@ export function PreRegistrations({ adminPath, words, language, open }: { adminPa
     setBusy(request.id);
     setProblem(null);
 
-    try {
-      const response = await fetch("/api/admin/pre-registrations/decide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ id: request.id, decision }),
-      });
+    const answer = await admin.post("/api/admin/pre-registrations/decide", { id: request.id, decision });
 
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null;
-
-        setProblem(words.errors[body?.error ?? ""] ?? "Couldn't do that. Try again.");
-      }
-
-      await load(status, page);
-    } catch {
-      setProblem("Can't reach the server. Check your connection.");
+    if (!answer.ok && !answer.cancelled) {
+      setProblem(answer.status === 0 ? "Can't reach the server. Check your connection." : (words.errors[answer.body?.error ?? ""] ?? "Couldn't do that. Try again."));
     }
 
+    await load(status, page).catch(() => {});
     setBusy(null);
   }
 

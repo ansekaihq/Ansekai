@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Segmented } from "@/components/ui/segmented";
 import type { Dictionary, Language } from "@/lib/i18n";
 
+import { useAdmin } from "./admin-calls";
 import adminStyles from "./admin.module.css";
 import styles from "./incidents.module.css";
 
@@ -40,19 +41,18 @@ const kinds: Kind[] = ["npm", "godot_assetlib", "godot_store", "unity"];
 const emptyListing = (): ListingDraft => ({ id: null, name: "", kind: "npm", url: "", github: "", version: "" });
 const emptyServer = (): ServerDraft => ({ id: null, name: "", provider: "", region: "", address: "", monthlyCost: "0", currency: "USD", renewsOn: "", panelUrl: "", notes: "", awsRegion: "" });
 
-function load(adminPath: string) {
-  return fetch("/api/admin/operations", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" }).then((response) => (response.ok ? (response.json() as Promise<Overview>) : null));
+function load(admin: ReturnType<typeof useAdmin>) {
+  return admin.get<Overview>("/api/admin/operations").then(({ ok, body }) => (ok ? body : null));
 }
 
 // On every page of the admin side: a store that shows an older SDK than GitHub
-export function StoresBehind({ words, adminPath }: { words: Words; adminPath: string }) {
+export function StoresBehind({ words }: { words: Words }) {
+  const admin = useAdmin();
   const [behind, setBehind] = useState(0);
 
   useEffect(() => {
-    void load(adminPath)
-      .then((body) => setBehind(body?.behind ?? 0))
-      .catch(() => setBehind(0));
-  }, [adminPath]);
+    void load(admin).then((body) => setBehind(body?.behind ?? 0));
+  }, [admin]);
 
   if (!behind) {
     return null;
@@ -60,13 +60,14 @@ export function StoresBehind({ words, adminPath }: { words: Words; adminPath: st
 
   return (
     <p className={adminStyles.note} role="status">
-      <Link href={`/${adminPath}/operations`}>{words.behindBanner.replace("{count}", String(behind))}</Link>
+      <Link href={`/${admin.path}/operations`}>{words.behindBanner.replace("{count}", String(behind))}</Link>
     </p>
   );
 }
 
 // The stores the SDKs are on against GitHub, what AWS costs and every server the admin pays for
-export function Operations({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
+export function Operations({ words, language }: { words: Words; language: Language }) {
+  const admin = useAdmin();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [listing, setListing] = useState<ListingDraft>(emptyListing);
   const [server, setServer] = useState<ServerDraft>(emptyServer);
@@ -74,14 +75,14 @@ export function Operations({ adminPath, words, language }: { adminPath: string; 
   const [problem, setProblem] = useState<{ part: "stores" | "servers"; text: string } | null>(null);
 
   const refresh = useCallback(async () => {
-    const body = await load(adminPath);
+    const body = await load(admin);
 
     if (!body) {
       throw new Error("Loading failed");
     }
 
     setOverview(body);
-  }, [adminPath]);
+  }, [admin]);
 
   useEffect(() => {
     const first = window.setTimeout(() => void refresh().catch(() => setProblem({ part: "stores", text: words.errors.load ?? "" })), 0);
@@ -93,27 +94,20 @@ export function Operations({ adminPath, words, language }: { adminPath: string; 
     setBusy(true);
     setProblem(null);
 
-    try {
-      const response = await fetch(`/api/admin/operations/${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify(body),
-      });
-      const answer = (await response.json().catch(() => null)) as (Overview & { error?: string }) | null;
+    const answer = await admin.post<Overview>(`/api/admin/operations/${path}`, body);
 
-      if (!response.ok || !answer) {
-        setProblem({ part, text: words.errors[answer?.error ?? ""] ?? words.errors.failed ?? "" });
-        return false;
-      }
+    setBusy(false);
 
-      setOverview(answer);
+    if (answer.ok && answer.body) {
+      setOverview(answer.body);
       return true;
-    } catch {
-      setProblem({ part, text: words.errors.failed ?? "" });
-      return false;
-    } finally {
-      setBusy(false);
     }
+
+    if (!answer.cancelled) {
+      setProblem({ part, text: words.errors[answer.body?.error ?? ""] ?? words.errors.failed ?? "" });
+    }
+
+    return false;
   }
 
   async function saveListing() {

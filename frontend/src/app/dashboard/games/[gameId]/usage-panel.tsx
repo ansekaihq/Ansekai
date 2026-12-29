@@ -64,7 +64,8 @@ function count(value: number) {
 }
 
 // The home of a game: what runs now, what is kept and what it costs
-export function UsagePanel({ gameId }: { gameId: string }) {
+// Plan is the name of the plan of the account
+export function UsagePanel({ gameId, plan }: { gameId: string; plan: string }) {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -108,7 +109,6 @@ export function UsagePanel({ gameId }: { gameId: string }) {
   const others = Math.max(storage.accountUsed - game, 0);
   const full = (storage.accountUsed / storage.accountLimit) * 100;
   const left = Math.max(storage.accountLimit - storage.accountUsed, 0);
-  const plan = `${storage.plan[0]?.toUpperCase()}${storage.plan.slice(1)}`;
 
   // A server that lifted every limit has no bill and no wall, the meter only shows what is kept
   const unlimited = storage.plan === "unlimited";
@@ -173,7 +173,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
           <dl className={styles.traffic}>
             <div>
               <dt>Current plan</dt>
-              <dd>{plan}</dd>
+              <dd>{plan || storage.plan}</dd>
               <small className={styles.oneLine}>{dollars(bill.planDollars)} a month</small>
             </div>
             <div>

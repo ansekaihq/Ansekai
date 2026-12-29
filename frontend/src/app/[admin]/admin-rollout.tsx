@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import type { dictionaries, Language } from "@/lib/i18n";
 
+import { useAdmin } from "./admin-calls";
 import styles from "./admin.module.css";
 
 type Words = (typeof dictionaries)["en"]["admin"];
@@ -32,7 +33,8 @@ type Rollout = {
 };
 
 // Every release the main signs goes to the nodes by itself, the admin pauses it, tries a failed node again or skips one
-export function AdminRollout({ words, adminPath, language }: { words: Words; adminPath: string; language: Language }) {
+export function AdminRollout({ words, language }: { words: Words; language: Language }) {
+  const admin = useAdmin();
   const [rollout, setRollout] = useState<Rollout | null | undefined>(undefined);
   const [wave, setWave] = useState("");
   const [canary, setCanary] = useState("");
@@ -41,53 +43,43 @@ export function AdminRollout({ words, adminPath, language }: { words: Words; adm
 
   // A rollout goes on for hours or days, the page asks every few seconds like the members do
   useEffect(() => {
-    async function load() {
-      try {
-        const response = await fetch("/api/admin/network/rollout", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" });
+    async function load(read = admin.get) {
+      const { ok, body } = await read<{ rollout: Rollout | null }>("/api/admin/network/rollout");
 
-        if (response.ok) {
-          const found = ((await response.json()) as { rollout: Rollout | null }).rollout;
+      // The last answer stays until the next one
+      if (!ok || !body) {
+        return;
+      }
 
-          setRollout(found);
-          setNow(Date.now());
+      const found = body.rollout;
 
-          // The fields start from what the rollout has, the admin's typing isn't overwritten by the next answer
-          if (found) {
-            setWave((current) => current || String(found.wave));
-            setCanary((current) => current || String(found.canaryMinutes));
-          }
-        }
-      } catch {
-        // The last answer stays until the next one
+      setRollout(found);
+      setNow(Date.now());
+
+      // The fields start from what the rollout has, the admin's typing isn't overwritten by the next answer
+      if (found) {
+        setWave((current) => current || String(found.wave));
+        setCanary((current) => current || String(found.canaryMinutes));
       }
     }
 
     void load();
-    const timer = window.setInterval(() => void load(), 3000);
+    const timer = window.setInterval(() => void load(admin.poll), 3000);
 
     return () => window.clearInterval(timer);
-  }, [adminPath]);
+  }, [admin]);
 
   async function change(body: object) {
     setStatus("");
 
-    try {
-      const response = await fetch("/api/admin/network/rollout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify(body),
-      });
-      const answer = (await response.json().catch(() => null)) as { rollout?: Rollout } | null;
+    const answer = await admin.post<{ rollout?: Rollout }>("/api/admin/network/rollout", body);
 
-      if (response.ok && answer?.rollout) {
-        setRollout(answer.rollout);
-        return true;
-      }
-    } catch {
-      // Told below
+    if (answer.ok && answer.body?.rollout) {
+      setRollout(answer.body.rollout);
+      return true;
     }
 
-    setStatus(words.failed);
+    setStatus(answer.cancelled ? "" : words.failed);
     return false;
   }
 

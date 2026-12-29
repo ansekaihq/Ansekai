@@ -8,22 +8,22 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } f
 import { LegalLinks } from "@/components/legal/legal-links";
 import { Arrow } from "@/components/ui/arrow";
 import type { PlanRequest } from "@/lib/auth";
-import { dollarsOf, everyText, pausedNote, money, priceText, trialText, twelveMonthsText, type Billing, type Interval } from "@/lib/billing";
+import { everyText, pausedNote, money, priceText, trialText, twelveMonthsText, type Billing, type Interval } from "@/lib/billing";
 import { guessCountry } from "@/lib/countries";
 import { loadPaddle, onPaddleEvent, type CheckoutTotals } from "@/lib/paddle";
-import { pictureAlt, plans, planStats } from "@/lib/site-data";
+import { freePlan, statsOf, type OwnPlan, type Plan } from "@/lib/plans";
+import { pictureAlt } from "@/lib/site-data";
 
 import styles from "./checkout.module.css";
-
-type Plan = (typeof plans)[number];
 
 type CheckoutFormProps = {
   plan: Plan;
   interval: Interval;
-  current: Plan;
+  current: OwnPlan;
   gameCount: number;
   billing: Billing;
   asking: { open: boolean; request: PlanRequest | null }; // The form that asks the admin for the plan instead of paying
+  askedFor: string; // The name of the plan in that request
 };
 
 const frame = "paddle-checkout";
@@ -34,10 +34,10 @@ const subscribeNever = () => () => {};
 const legalNames = { terms: "Terms of Service", privacy: "Privacy Policy", refunds: "Refund Policy" };
 
 // The payment page of an account without a subscription: a paid plan opens the checkout of Paddle in the page, a cheaper one is taken at once
-export function CheckoutForm({ plan, interval, current, gameCount, billing, asking }: CheckoutFormProps) {
+export function CheckoutForm({ plan, interval, current, gameCount, billing, asking, askedFor }: CheckoutFormProps) {
   const router = useRouter();
-  const free = plan.id === "solo";
-  const up = dollarsOf(plan.id) > dollarsOf(current.id);
+  const free = plan.id === freePlan;
+  const up = plan.cents > current.cents;
   const offers = billing.enabled ? billing.offers : null;
   const offer = offers?.[plan.id]?.[interval] ?? null;
   const [pending, setPending] = useState(false);
@@ -186,9 +186,10 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
     }
   }
 
-  const price = free ? 0 : dollarsOf(plan.id, interval);
-  const before = planStats[current.id];
-  const after = planStats[plan.id];
+  const price = free ? money(plan.cents / 100) : priceText(plan, interval, offers);
+  const about = plan.note?.en ?? "";
+  const before = current.limits ? statsOf({ limits: current.limits }) : [];
+  const after = statsOf(plan);
   const needsCheckout = !free;
 
   const trial = needsCheckout ? trialText(offer?.trial ?? null) : "";
@@ -196,9 +197,9 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
   let lead = "Nothing to pay, your games stay as they are.";
 
   if (needsCheckout && trial) {
-    lead = `Free ${trial}, then ${priceText(plan.id, interval, offers)} ${everyText(interval)}. Cancel any time before and nothing is charged.`;
+    lead = `Free ${trial}, then ${price} ${everyText(interval)}. Cancel any time before and nothing is charged.`;
   } else if (needsCheckout) {
-    lead = `${priceText(plan.id, interval, offers)} today, then ${everyText(interval)} on the same day. Cancel any time.`;
+    lead = `${price} today, then ${everyText(interval)} on the same day. Cancel any time.`;
   }
 
   return (
@@ -215,7 +216,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
 
           {needsCheckout && asking.request?.status === "pending" ? (
             <p className={`${styles.notice} ${styles.spaced}`} role="status">
-              Your request for {plans.find((item) => item.id === asking.request?.plan)?.name ?? plan.name} is being reviewed. We&apos;ll email you once it&apos;s decided.
+              Your request for {askedFor} is being reviewed. We&apos;ll email you once it&apos;s decided.
             </p>
           ) : needsCheckout && !billing.enabled ? (
             <>
@@ -285,9 +286,9 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
 
           <h2>{plan.name}</h2>
           <p className={styles.price}>
-            {!free && (trial || interval === "year") && <s className={styles.struck}>{trial ? priceText(plan.id, interval, offers) : twelveMonthsText(plan.id, offers)}</s>}
-            {free ? plan.price : trial ? money(0, offer?.currency) : priceText(plan.id, interval, offers)}
-            <span>{free ? plan.note : trial ? `${trial}, then ${everyText(interval)}` : everyText(interval)}</span>
+            {!free && (trial || interval === "year") && <s className={styles.struck}>{trial ? price : twelveMonthsText(plan, offers)}</s>}
+            {trial ? money(0, offer?.currency) : price}
+            <span>{free ? about : trial ? `${trial}, then ${price} ${everyText(interval)}` : everyText(interval)}</span>
           </p>
 
           <ul className={styles.stats}>
@@ -295,8 +296,12 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
               <li key={stat.label}>
                 <span>{stat.label}</span>
                 <b>
-                  <s>{before[index]?.value}</s>
-                  <Arrow to="right" />
+                  {before[index] && (
+                    <>
+                      <s>{before[index].value}</s>
+                      <Arrow to="right" />
+                    </>
+                  )}
                   {stat.value}
                 </b>
               </li>
@@ -319,13 +324,13 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
                     ? money(totals.today.total, totals.currency)
                     : trial
                       ? money(0, offer?.currency)
-                      : priceText(plan.id, interval, offers)
+                      : price
                   : "$0"}
               </dd>
             </div>
             <div>
               <dt>{trial ? `After the trial, every ${interval}` : interval === "year" ? "Every year" : "Every month"}</dt>
-              <dd>{needsCheckout && totals?.recurring ? money(totals.recurring.total, totals.currency) : free ? money(price) : priceText(plan.id, interval, offers)}</dd>
+              <dd>{needsCheckout && totals?.recurring ? money(totals.recurring.total, totals.currency) : price}</dd>
             </div>
           </dl>
         </aside>

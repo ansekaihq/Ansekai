@@ -6,15 +6,16 @@ import { redirect } from "next/navigation";
 import type { Billing } from "@/lib/billing";
 import type { Costs } from "@/lib/costs";
 import type { CustomPlan, GameJams, JamPlace, Jams, PublicJam } from "@/lib/jams";
+import type { OwnPlan } from "@/lib/plans";
 import { backendHeaders, backendUrl, fetchJam } from "@/lib/site-fetch";
-import type { PlanId } from "@/lib/site-data";
 
 export type User = {
   id: string;
   email: string;
   displayName: string;
   avatar: string | null; // The address of the picture of the account, it changes with the picture
-  plan: PlanId | "unlimited"; // Unlimited when the admin lifted every limit for everyone
+  plan: string; // "unlimited" when the admin lifted every limit for everyone
+  planInfo?: OwnPlan | null; // Its name and price, see ownPlan in lib/plans
   custom?: CustomPlan | null; // Game jams give it more than its plan
   gameLimit: number | null; // With the places of its game jams, null means no limit
   jamPlaces?: JamPlace[]; // Those of its jams that hold no game yet
@@ -186,7 +187,7 @@ export type PlanRequest = {
   kind: "individual" | "company";
   name: string;
   company: string;
-  plan: PlanId;
+  plan: string;
   purpose: string;
   message: string;
   status: "pending" | "approved" | "rejected";

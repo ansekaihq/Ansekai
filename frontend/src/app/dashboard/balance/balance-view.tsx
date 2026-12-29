@@ -4,8 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { LegalLinks } from "@/components/legal/legal-links";
-import { dayText, planName, type Balance, type Overage, type UsageCharge } from "@/lib/billing";
-import type { PlanId } from "@/lib/site-data";
+import { dayText, type Balance, type Overage, type UsageCharge } from "@/lib/billing";
+import { freePlan, type OwnPlan } from "@/lib/plans";
 import { loadPaddle, onPaddleEvent } from "@/lib/paddle";
 
 import styles from "./balance.module.css";
@@ -27,7 +27,7 @@ type Props = {
   balance: Balance;
   overage: Overage;
   charges: UsageCharge[];
-  plan: PlanId;
+  plan: OwnPlan;
   environment: "sandbox" | "production";
   clientToken: string;
 };
@@ -36,7 +36,7 @@ type Props = {
 // the stops of Solo and what the balance paid for
 export function BalanceView({ balance, overage, charges, plan, environment, clientToken }: Props) {
   const router = useRouter();
-  const solo = plan === "solo";
+  const solo = plan.id === freePlan;
   const byBalance = solo || overage.byBalance === true; // No card behind the plan, like one that was given
   const creditLeft = Math.max(overage.credit - overage.used, 0);
   const creditShare = overage.credit > 0 ? (creditLeft / overage.credit) * 100 : 0;
@@ -145,7 +145,7 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
   const history = [
     ...balance.topups.map((topup) => ({ at: topup.at, text: "Added", cents: topup.cents, note: topup.refundedCents > 0 ? `${dollars(topup.refundedCents)} refunded` : "" })),
     ...(balance.gifts ?? []).map((gift) => ({ at: gift.at, text: "Gift", cents: gift.cents, note: "" })),
-    ...charges.map((charge) => ({ at: charge.at, text: solo ? "Use above the credit" : `Use above ${planName(plan)}`, cents: -charge.cents, note: "" })),
+    ...charges.map((charge) => ({ at: charge.at, text: solo ? "Use above the credit" : `Use above ${plan.name}`, cents: -charge.cents, note: "" })),
   ].sort((a, b) => b.at.localeCompare(a.at));
 
   return (
@@ -154,7 +154,7 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
         <div className={`${styles.stat} ${styles.total}`}>
           <span>Available</span>
           <strong>{dollars(creditLeft + balance.cents)}</strong>
-          <small>{solo ? "Rooms in more regions and use above the credit spend it." : byBalance ? `Use above ${planName(plan)} spends it.` : `Use above ${planName(plan)} spends it before your card.`}</small>
+          <small>{solo ? "Rooms in more regions and use above the credit spend it." : byBalance ? `Use above ${plan.name} spends it.` : `Use above ${plan.name} spends it before your card.`}</small>
         </div>
 
         <div className={styles.stat}>
@@ -263,7 +263,7 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
           <section className={styles.card} aria-labelledby="order-title">
             <h2 id="order-title">What pays first</h2>
             <ol className={styles.order}>
-              <li>The credit of {planName(plan)}, every month.</li>
+              <li>The credit of {plan.name}, every month.</li>
               <li>The balance you added.</li>
               <li>Your card, every week, up to the limits on the Plan page.</li>
             </ol>

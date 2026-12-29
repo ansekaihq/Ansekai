@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 
 import { Logo } from "@/components/logo";
@@ -12,13 +13,15 @@ import { SwitchRow } from "@/components/ui/switch";
 import { toneOf } from "@/lib/format";
 import { dictionaries, languages, type Dictionary, type Language } from "@/lib/i18n";
 import { changedFrom, defaultContent, landingContent, sectionOrder, type LandingContent, type SectionId, type StoredContent } from "@/lib/landing";
-import { plans } from "@/lib/site-data";
+import { editableWords } from "@/lib/plan-cards";
+import { freePlan, planName, type Plan } from "@/lib/plans";
 import type { AdminState, NetworkState, PeerTransport } from "@/lib/site-fetch";
 
 import panel from "../dashboard/dashboard.module.css";
 import game from "../dashboard/games/[gameId]/game.module.css";
 import { DashboardNav } from "../dashboard/dashboard-nav";
 import { SignOutButton } from "../dashboard/sign-out-button";
+import { AdminCalls, useAdmin } from "./admin-calls";
 import { AdminEmail, AdminEmailMissing } from "./admin-email";
 import { AdminHero } from "./admin-hero";
 import { AdminLegal } from "./admin-legal";
@@ -32,14 +35,20 @@ import { AdminRollout } from "./admin-rollout";
 import { AddServer, DatabasePills, Rests, ScyllaLogin, useDatabases } from "./admin-servers";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
-import { AdminPathContext, GamePicker } from "./game-picker";
+import forms from "./forms.module.css";
+import { Said } from "./forms";
+import { GamePicker } from "./game-picker";
 import { Incidents } from "./incidents";
 import { Jams } from "./jams";
 import { Operations, StoresBehind } from "./operations";
+import { PlanCards } from "./plan-cards";
+import { PlanChoice } from "./plan-choice";
 import { PlanRequests } from "./plan-requests";
+import { Plans } from "./plans";
+import { PlansContext, useGivable, usePlans } from "./plans-context";
 import { PreRegistrations } from "./pre-registrations";
 
-type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "plan-requests" | "mail" | "jams" | "incidents" | "operations" | "observe" | "stats";
+export type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "plans" | "pre-registrations" | "plan-requests" | "mail" | "jams" | "incidents" | "operations" | "observe" | "stats";
 
 type Observed = {
   server: { name: string; role: string; region: string; software: string; format: number; uptime: number };
@@ -132,7 +141,7 @@ function AccountActions({ menu, words, onClose, onGift, onCancelPlan, onHold, on
       <button type="button" role="menuitem" onClick={() => (onClose(), onGift(account))}>
         {words.giftPlan}
       </button>
-      {account.plan !== "solo" && (
+      {account.plan !== freePlan && (
         <button className={game.danger} type="button" role="menuitem" onClick={() => (onClose(), onCancelPlan(account))}>
           {words.cancelPlan}
         </button>
@@ -221,7 +230,8 @@ function blank(sample: Json): Json {
 
 // Draws an input for every word of a value, lists can grow and shrink
 function Field({ name, value, words, onChange }: { name: string; value: Json; words: Words; onChange: (value: Json) => void }) {
-  if (typeof value === "boolean") {
+  // The cards of the plans have a part of their own, their words belong to a plan and not to a place in a list
+  if (typeof value === "boolean" || name === "plans") {
     return null;
   }
 
@@ -282,28 +292,26 @@ function Field({ name, value, words, onChange }: { name: string; value: Json; wo
 }
 
 // Codes for new servers, and every member this server heard of with its databases
-function Network({ network: first, adminPath, words, language }: { network: NetworkState; adminPath: string; words: Words; language: Language }) {
+function Network({ network: first, words, language }: { network: NetworkState; words: Words; language: Language }) {
+  const admin = useAdmin();
   const [network, setNetwork] = useState(first);
   const [now, setNow] = useState(() => Date.now());
-  const { databases, again } = useDatabases(adminPath);
+  const { databases, again } = useDatabases();
 
   // Gossip changes every second, the page asks again every few
   useEffect(() => {
     const timer = window.setInterval(async () => {
-      try {
-        const response = await fetch("/api/admin/network", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" });
+      const { ok, body } = await admin.poll<NetworkState>("/api/admin/network");
 
-        if (response.ok) {
-          setNetwork((await response.json()) as NetworkState);
-          setNow(Date.now());
-        }
-      } catch {
-        // The last answer stays until the next one
+      // The last answer stays until the next one
+      if (ok && body) {
+        setNetwork(body);
+        setNow(Date.now());
       }
     }, 3000);
 
     return () => window.clearInterval(timer);
-  }, [adminPath]);
+  }, [admin]);
 
   function ago(time: number) {
     const seconds = Math.max(0, Math.round((now - time) / 1000));
@@ -318,17 +326,9 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   async function endUpdate(name: string, deadline: number) {
     setAsking(null);
 
-    try {
-      const response = await fetch("/api/admin/network/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ name, deadline }),
-      });
+    const answer = await admin.post("/api/admin/network/update", { name, deadline });
 
-      if (!response.ok) {
-        setNote(words.failed);
-      }
-    } catch {
+    if (!answer.ok && !answer.cancelled) {
       setNote(words.failed);
     }
   }
@@ -337,12 +337,10 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   async function renew() {
     setAsking(null);
 
-    try {
-      const response = await fetch("/api/admin/network/renew", { method: "POST", headers: { "X-Ansekai-Admin": adminPath } });
+    const answer = await admin.post("/api/admin/network/renew");
 
-      setNote(response.ok ? words.renewed : words.failed);
-    } catch {
-      setNote(words.failed);
+    if (!answer.cancelled) {
+      setNote(answer.ok ? words.renewed : words.failed);
     }
   }
 
@@ -351,24 +349,13 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   async function remove(name: string, forget: boolean) {
     setAsking(null);
 
-    try {
-      const response = await fetch("/api/admin/network/remove", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ name, forget }),
-      });
-      const body = (await response.json().catch(() => null)) as { error?: string; games?: number } | null;
+    const { ok, cancelled, body } = await admin.post<{ games?: number }>("/api/admin/network/remove", { name, forget });
 
-      if (response.ok) {
-        setNetwork({ ...network, members: network.members.filter((member) => member.name !== name) });
-        setNote(forget ? words.forgotten : body?.games ? words.removedGames.replace("{count}", String(body.games)) : words.removed);
-      } else if (body?.error === "member_has_games") {
-        setNote(words.forgetHasGames.replace("{count}", String(body.games ?? 0)));
-      } else {
-        setNote(words.failed);
-      }
-    } catch {
-      setNote(words.failed);
+    if (ok) {
+      setNetwork((current) => ({ ...current, members: current.members.filter((member) => member.name !== name) }));
+      setNote(forget ? words.forgotten : body?.games ? words.removedGames.replace("{count}", String(body.games)) : words.removed);
+    } else if (!cancelled) {
+      setNote(body?.error === "member_has_games" ? words.forgetHasGames.replace("{count}", String(body.games ?? 0)) : words.failed);
     }
   }
 
@@ -378,18 +365,13 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
 
     setNetwork({ ...network, transport });
 
-    try {
-      const response = await fetch("/api/admin/network/transport", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ transport }),
-      });
+    const answer = await admin.post("/api/admin/network/transport", { transport });
 
-      if (!response.ok) {
-        throw new Error(`Saving failed with ${response.status}`);
-      }
-    } catch {
+    if (!answer.ok) {
       setNetwork((current) => ({ ...current, transport: before }));
+    }
+
+    if (!answer.ok && !answer.cancelled) {
       setNote(words.failed);
     }
   }
@@ -400,7 +382,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
 
   return (
     <>
-      <AddServer invites={network.invites} adminPath={adminPath} words={words} language={language} />
+      <AddServer invites={network.invites} words={words} language={language} />
 
       <section className={styles.card}>
         <h2>{words.transport}</h2>
@@ -463,7 +445,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
                   {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}
                 </small>
                 <DatabasePills state={databases ? (databases.members[member.name] ?? null) : undefined} words={words} />
-                <Rests member={member.name} state={databases?.members[member.name]} adminPath={adminPath} words={words} language={language} onLifted={again} />
+                <Rests member={member.name} state={databases?.members[member.name]} words={words} language={language} onLifted={again} />
                 {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}
                 {!member.signs && <small className={styles.updating}>{words.unsigned}</small>}
                 {member.update && (
@@ -517,9 +499,9 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
         </section>
       )}
 
-      <ScyllaLogin databases={databases} adminPath={adminPath} words={words} onSaved={again} />
+      <ScyllaLogin databases={databases} words={words} onSaved={again} />
 
-      <AdminRollout words={words} adminPath={adminPath} language={language} />
+      <AdminRollout words={words} language={language} />
 
       {asking && (
         <ConfirmDialog
@@ -537,7 +519,10 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
 }
 
 // Every account with its games, the admin suspends or bans one for a while or for good
-function Users({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
+function Users({ words, language }: { words: Words; language: Language }) {
+  const admin = useAdmin();
+  const plans = usePlans();
+  const givable = useGivable();
   const modal = useRef<HTMLDialogElement>(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -549,7 +534,7 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
   const [failed, setFailed] = useState(false);
   const [cancelFailed, setCancelFailed] = useState(false);
   const [gifting, setGifting] = useState<Account | null>(null);
-  const [giftPlanId, setGiftPlanId] = useState("studio");
+  const [giftPlanId, setGiftPlanId] = useState("");
   const [giftAmount, setGiftAmount] = useState(1);
   const [giftUnit, setGiftUnit] = useState<"month" | "year">("month");
   const [giftProblem, setGiftProblem] = useState("");
@@ -565,37 +550,25 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      fetch(`/api/admin/users?${new URLSearchParams({ search, page: String(page) })}`, { headers: { "X-Ansekai-Admin": adminPath }, signal: controller.signal })
-        .then((response) => (response.ok ? (response.json() as Promise<UserPage>) : null))
-        .then((body) => body && setList(body))
-        .catch(() => {});
+      void admin.get<UserPage>(`/api/admin/users?${new URLSearchParams({ search, page: String(page) })}`, controller.signal).then(({ ok, body }) => ok && body && setList(body));
     }, 200);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [adminPath, search, page, version]);
+  }, [admin, search, page, version]);
 
   async function change(account: Account, status: Account["status"], holdFor: number | null, why: string) {
     setFailed(false);
 
-    try {
-      const response = await fetch("/api/admin/users/hold", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ userId: account.id, status, days: holdFor, reason: why }),
-      });
+    const answer = await admin.post("/api/admin/users/hold", { userId: account.id, status, days: holdFor, reason: why });
 
-      if (!response.ok) {
-        setFailed(true);
-        return;
-      }
-
+    if (answer.ok) {
       modal.current?.close();
       setVersion((known) => known + 1);
-    } catch {
-      setFailed(true);
+    } else {
+      setFailed(!answer.cancelled);
     }
   }
 
@@ -603,24 +576,13 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
   async function giftPlan(account: Account) {
     setGiftProblem("");
 
-    try {
-      const response = await fetch("/api/admin/users/gift", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ userId: account.id, plan: giftPlanId, months: giftAmount * (giftUnit === "year" ? 12 : 1) }),
-      });
+    const answer = await admin.post("/api/admin/users/gift", { userId: account.id, plan: giftPlanId, months: giftAmount * (giftUnit === "year" ? 12 : 1) });
 
-      if (!response.ok) {
-        const code = ((await response.json().catch(() => ({}))) as { error?: string }).error;
-
-        setGiftProblem(code === "not_above" ? words.giftNotAbove : words.giftFailed);
-        return;
-      }
-
+    if (answer.ok) {
       giftModal.current?.close();
       setVersion((known) => known + 1);
-    } catch {
-      setGiftProblem(words.giftFailed);
+    } else if (!answer.cancelled) {
+      setGiftProblem(answer.body?.error === "not_above" ? words.giftNotAbove : words.giftFailed);
     }
   }
 
@@ -632,23 +594,18 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
 
     setCancelFailed(false);
 
-    try {
-      const response = await fetch("/api/admin/users/cancel-plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ userId: account.id }),
-      });
+    const answer = await admin.post("/api/admin/users/cancel-plan", { userId: account.id });
 
-      setCancelFailed(!response.ok);
+    if (!answer.cancelled) {
+      setCancelFailed(!answer.ok);
       setVersion((known) => known + 1);
-    } catch {
-      setCancelFailed(true);
     }
   }
 
   function startGift(account: Account) {
     setGifting(account);
-    setGiftPlanId("studio");
+    // The next one above the plan of the account, or the cheapest when there is none
+    setGiftPlanId((givable.find((plan) => plan.cents > (plans.find((one) => one.id === account.plan)?.cents ?? 0)) ?? givable[0])?.id ?? "");
     setGiftAmount(1);
     setGiftUnit("month");
     setGiftProblem("");
@@ -761,7 +718,7 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
                     </span>
 
                     <span className={styles.planTag}>
-                      {plans.find((plan) => plan.id === account.plan)?.name ?? account.plan}
+                      {planName(plans, account.plan)}
                     </span>
 
                     <span className={`${game.status} ${held ? (account.status === "banned" ? styles.statusBanned : styles.statusHeld) : game.statusOn}`}>
@@ -817,12 +774,7 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
             <p className={styles.hint}>{words.giftText}</p>
 
             <b>{words.planLabel}</b>
-            <Segmented
-              label={words.planLabel}
-              value={giftPlanId}
-              options={plans.filter((plan) => plan.id !== "solo").map((plan) => ({ id: plan.id, label: plan.name }))}
-              onChange={setGiftPlanId}
-            />
+            <PlanChoice label={words.planLabel} plans={givable} value={giftPlanId} onChange={setGiftPlanId} />
 
             <b>{words.giftLength}</b>
             <Segmented
@@ -905,33 +857,32 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
 }
 
 // Numbers of this server and of every member, asked again every few seconds
-function Observe({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
+function Observe({ words, language }: { words: Words; language: Language }) {
+  const admin = useAdmin();
   const [seen, setSeen] = useState<Observed | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     let active = true;
 
-    const load = () =>
-      fetch("/api/admin/observe", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" })
-        .then((response) => (response.ok ? (response.json() as Promise<Observed>) : null))
-        .then((body) => {
-          if (active && body) {
-            setSeen(body);
-            setNow(Date.now());
-          }
-        })
-        .catch(() => {});
+    async function load(read = admin.get) {
+      const { ok, body } = await read<Observed>("/api/admin/observe");
+
+      if (active && ok && body) {
+        setSeen(body);
+        setNow(Date.now());
+      }
+    }
 
     void load();
 
-    const timer = window.setInterval(() => void load(), 5000);
+    const timer = window.setInterval(() => void load(admin.poll), 5000);
 
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [adminPath]);
+  }, [admin]);
 
   if (!seen) {
     return null;
@@ -1042,39 +993,77 @@ function Observe({ adminPath, words, language }: { adminPath: string; words: Wor
   );
 }
 
-export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Tab; network?: NetworkState }) {
+// All words of the landing with those the admin wrote on the cards of the plans, in the shape the editor changes
+function editableContent(language: Language, stored: unknown, plans: Plan[]): LandingContent {
+  const content = landingContent(language, stored);
+
+  return { ...content, pricing: { ...content.pricing, plans: editableWords(content.pricing.plans, plans, language) } };
+}
+
+type PanelProps = { state: AdminState; tab: Tab; network?: NetworkState };
+
+/** One page of the admin side. Every part of it changes things through AdminCalls and knows the plans of the server. */
+export function AdminPanel(props: PanelProps) {
+  return (
+    <AdminCalls path={props.state.adminPath} gate={props.state.gate !== false} language={props.state.language}>
+      <PlansContext value={props.state.plans ?? []}>
+        <Panel {...props} />
+      </PlansContext>
+    </AdminCalls>
+  );
+}
+
+function Panel({ state, tab, network }: PanelProps) {
+  const admin = useAdmin();
+  const router = useRouter();
+  const plans = usePlans();
   const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, unlimited: state.unlimited ?? false, preRegistration: state.preRegistration ?? false, docsUrl: state.docsUrl ?? "", heartbeatUrl: state.heartbeatUrl ?? "", language: state.language });
   const [stored, setStored] = useState<StoredContent>((state.content ?? {}) as StoredContent);
   const [editing, setEditing] = useState<Language>(state.language);
-  const [content, setContent] = useState<LandingContent>(() => landingContent(state.language, state.content));
+  const [content, setContent] = useState<LandingContent>(() => editableContent(state.language, state.content, plans));
   const [open, setOpen] = useState<SectionId | null>(null);
   const [server, setServer] = useState({ region: state.region, name: state.nodeName });
   const [status, setStatus] = useState<"saving" | "saved" | "failed" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const words = dictionaries[settings.language].admin;
 
+  const [title, lead] = {
+    site: [words.site, words.text],
+    setup: [words.setup, words.setupText],
+    landing: [words.landing, words.text],
+    docs: [words.docs, words.docsText],
+    network: [words.network, words.networkText],
+    users: [words.users, words.usersText],
+    plans: [words.plans, words.plansText],
+    "pre-registrations": [words.preRegistrations, words.preRegistrationsText],
+    "plan-requests": [words.planRequests, words.planRequestsText],
+    mail: [words.mail, words.mailText],
+    jams: [words.jams, words.jamsText],
+    incidents: [words.incidents, words.incidentsText],
+    operations: [words.operations, words.operationsText],
+    observe: [words.observe, words.observeText],
+    stats: [words.stats, words.statsText],
+  }[tab];
+
   async function post(path: string, body: object) {
     setStatus("saving");
 
-    try {
-      const response = await fetch(`/api/admin/${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": state.adminPath },
-        body: JSON.stringify(body),
-      });
+    const answer = await admin.post(`/api/admin/${path}`, body);
 
-      setStatus(response.ok ? "saved" : "failed");
+    setStatus(answer.cancelled ? null : answer.ok ? "saved" : "failed");
 
-      return response.ok;
-    } catch {
-      setStatus("failed");
-      return false;
-    }
+    return answer.ok;
+  }
+
+  // The next look at any page of the admin side asks for the password, the app and the mail again. The whole page is loaded anew, so nothing of it stays in this browser
+  async function lock() {
+    await admin.post("/api/admin/lock");
+    window.location.reload();
   }
 
   function switchLanguage(language: Language) {
     setEditing(language);
-    setContent(landingContent(language, stored));
+    setContent(editableContent(language, stored, plans));
     setStatus(null);
   }
 
@@ -1088,19 +1077,10 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
     setStatus("saving");
     setProblem(null);
 
-    try {
-      const response = await fetch("/api/admin/setup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": state.adminPath },
-        body: JSON.stringify({ language: settings.language, public: settings.public, landing: settings.landing, region: server.region, name: server.name }),
-      });
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    const answer = await admin.post("/api/admin/setup", { language: settings.language, public: settings.public, landing: settings.landing, region: server.region, name: server.name });
 
-      setStatus(response.ok ? "saved" : "failed");
-      setProblem(response.ok ? null : ((body?.error && words.setupErrors[body.error]) ?? null));
-    } catch {
-      setStatus("failed");
-    }
+    setStatus(answer.cancelled ? null : answer.ok ? "saved" : "failed");
+    setProblem((answer.body?.error && words.setupErrors[answer.body.error]) || null);
   }
 
   async function saveContent() {
@@ -1138,6 +1118,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                 items: [
                   { href: `/${state.adminPath}/network`, icon: "network", label: words.network },
                   { href: `/${state.adminPath}/users`, icon: "users", label: words.users },
+                  { href: `/${state.adminPath}/plans`, icon: "plans", label: words.plans },
                   { href: `/${state.adminPath}/pre-registrations`, icon: "waitlist", label: words.preRegistrations },
                   { href: `/${state.adminPath}/plan-requests`, icon: "requests", label: words.planRequests },
                   { href: `/${state.adminPath}/mail`, icon: "mail", label: words.mail },
@@ -1149,79 +1130,91 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                 ],
               },
             ]}
+            action={admin.gate ? { icon: "lock", label: words.lock, onClick: () => void lock() } : undefined}
           />
 
           <div className={styles.content}>
-            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "stats" ? words.stats : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : tab === "plan-requests" ? words.planRequests : tab === "mail" ? words.mail : tab === "jams" ? words.jams : tab === "incidents" ? words.incidents : tab === "operations" ? words.operations : words.site}</h1>
-            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "stats" ? words.statsText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : tab === "plan-requests" ? words.planRequestsText : tab === "mail" ? words.mailText : tab === "jams" ? words.jamsText : tab === "incidents" ? words.incidentsText : tab === "operations" ? words.operationsText : words.text}</p>
+            {/* The page Plans turns into the editor of one plan, so it has a heading of its own */}
+            {tab !== "plans" && <h1 className={styles.title}>{title}</h1>}
+            {tab !== "plans" && <p className={styles.lead}>{lead}</p>}
 
-            {tab !== "setup" && <AdminEmailMissing words={words} adminPath={state.adminPath} />}
-            {tab !== "operations" && <StoresBehind words={words.operationWords} adminPath={state.adminPath} />}
+            {tab !== "setup" && <AdminEmailMissing words={words} language={settings.language} />}
+            {tab !== "operations" && <StoresBehind words={words.operationWords} />}
 
-            {tab === "docs" && <DocsEditor adminPath={state.adminPath} docsUrl={settings.docsUrl} words={words.docsWords} language={settings.language} />}
-            {tab === "pre-registrations" && <PreRegistrations adminPath={state.adminPath} words={words.preWords} language={settings.language} open={settings.preRegistration} />}
-            {tab === "plan-requests" && <PlanRequests adminPath={state.adminPath} words={words.planRequestWords} language={settings.language} open={state.planRequests ?? false} />}
-            {tab === "mail" && <AdminMail adminPath={state.adminPath} words={words.mailWords} language={settings.language} />}
-            {tab === "jams" && <Jams adminPath={state.adminPath} words={words.jamWords} language={settings.language} />}
-            {tab === "incidents" && <Incidents adminPath={state.adminPath} words={words.incidentWords} language={settings.language} />}
-            {tab === "operations" && <Revenue adminPath={state.adminPath} words={words.revenueWords} language={settings.language} />}
-            {tab === "operations" && <Operations adminPath={state.adminPath} words={words.operationWords} language={settings.language} />}
-            {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
-            {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
-            {tab === "stats" && <AdminMetrics adminPath={state.adminPath} words={words} language={settings.language} />}
+            {tab === "docs" && <DocsEditor docsUrl={settings.docsUrl} words={words.docsWords} language={settings.language} />}
+            {tab === "pre-registrations" && <PreRegistrations words={words.preWords} language={settings.language} open={settings.preRegistration} />}
+            {tab === "plan-requests" && <PlanRequests words={words.planRequestWords} language={settings.language} open={state.planRequests ?? false} />}
+            {tab === "mail" && <AdminMail words={words.mailWords} language={settings.language} />}
+            {tab === "jams" && <Jams words={words.jamWords} language={settings.language} />}
+            {tab === "incidents" && <Incidents words={words.incidentWords} language={settings.language} />}
+            {tab === "operations" && <Revenue words={words.revenueWords} language={settings.language} />}
+            {tab === "operations" && <Operations words={words.operationWords} language={settings.language} />}
+            {tab === "plans" && <Plans words={words.planWords} title={words.plans} text={words.plansText} language={settings.language} onChanged={() => router.refresh()} />}
+            {tab === "users" && <Users words={words} language={settings.language} />}
+            {tab === "observe" && <Observe words={words} language={settings.language} />}
+            {tab === "stats" && <AdminMetrics words={words} language={settings.language} />}
 
             {tab === "setup" && <AdminEmail words={words} language={settings.language} />}
-            {tab === "setup" && <AdminSecurity words={words} adminPath={state.adminPath} />}
-            {tab === "setup" && <AdminAlerts words={words} adminPath={state.adminPath} />}
-            {tab === "setup" && <AdminPayments words={words} adminPath={state.adminPath} />}
-            {tab === "setup" && <AdminLegal words={words} adminPath={state.adminPath} initial={state.legal ?? {}} />}
+            {tab === "setup" && <AdminSecurity words={words} />}
+            {tab === "setup" && <AdminAlerts words={words} />}
+            {tab === "setup" && <AdminPayments words={words} />}
+            {tab === "setup" && <AdminLegal words={words} initial={state.legal ?? {}} />}
 
             {tab === "setup" && (
-              <section className={styles.card}>
-                <div className={styles.inline}>
-                  <b>{words.language}</b>
-                  <Segmented label={words.language} value={settings.language} options={languages} onChange={(language) => setSettings({ ...settings, language })} />
+              <section className={forms.card}>
+                <h2>{words.siteAndServer}</h2>
+
+                <div className={forms.two}>
+                  <div className={forms.field}>
+                    <span>{words.language}</span>
+                    <div className={forms.choice}>
+                      <Segmented label={words.language} value={settings.language} options={languages} onChange={(language) => setSettings({ ...settings, language })} />
+                    </div>
+                  </div>
+                  <div className={forms.field}>
+                    <span>{words.access}</span>
+                    <div className={forms.choice}>
+                      <Segmented
+                        label={words.access}
+                        value={settings.public ? "public" : "local"}
+                        options={[
+                          { id: "local", label: words.local },
+                          { id: "public", label: words.public },
+                        ]}
+                        onChange={(value) => setSettings({ ...settings, public: value === "public" })}
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                <h2>{words.access}</h2>
-                <Segmented
-                  label={words.access}
-                  value={settings.public ? "public" : "local"}
-                  options={[
-                    { id: "local", label: words.local },
-                    { id: "public", label: words.public },
-                  ]}
-                  onChange={(value) => setSettings({ ...settings, public: value === "public" })}
-                />
-                <SwitchRow label={words.landingSwitch} checked={settings.landing} onChange={(checked) => setSettings({ ...settings, landing: checked })} />
+                <SwitchRow label={words.landingSwitch} text={words.landingSwitchText} checked={settings.landing} onChange={(checked) => setSettings({ ...settings, landing: checked })} />
 
-                <label className={styles.field}>
-                  <span>{words.region}</span>
-                  <input value={server.region} maxLength={40} onChange={(event) => setServer({ ...server, region: event.target.value })} />
-                  <small className={styles.hint}>{words.regionHint}</small>
-                </label>
+                <div className={forms.two}>
+                  <label className={forms.field}>
+                    <span>{words.region}</span>
+                    <input value={server.region} maxLength={40} onChange={(event) => setServer({ ...server, region: event.target.value })} />
+                    <small>{words.regionHint}</small>
+                  </label>
 
-                <label className={styles.field}>
-                  <span>{words.serverName}</span>
-                  <input value={server.name} disabled={state.nameLocked} spellCheck={false} onChange={(event) => setServer({ ...server, name: event.target.value })} />
-                  <small className={styles.hint}>{state.nameLocked ? words.nameLocked : words.serverNameHint}</small>
-                </label>
-
-                <div className={styles.address}>
-                  <b>{words.role}</b>
-                  <p className={styles.hint}>{words.roleMain}</p>
+                  <label className={forms.field}>
+                    <span>{words.serverName}</span>
+                    <input value={server.name} disabled={state.nameLocked} spellCheck={false} onChange={(event) => setServer({ ...server, name: event.target.value })} />
+                    <small>{state.nameLocked ? words.nameLocked : words.serverNameHint}</small>
+                  </label>
                 </div>
 
-                <div className={styles.saveRow}>
-                  <button className="button" type="button" disabled={status === "saving"} onClick={() => void saveSetup()}>
+                <p className={forms.soft}>{words.roleMain}</p>
+
+                <div className={forms.acts}>
+                  <button className={forms.dark} type="button" disabled={status === "saving"} onClick={() => void saveSetup()}>
                     {status === "saving" ? words.saving : words.save}
                   </button>
-                  <span role="status">{status === "saved" ? words.saved : status === "failed" ? (problem ?? words.failed) : ""}</span>
+                  <Said text={status === "saved" ? words.saved : status === "failed" ? (problem ?? words.failed) : ""} problem={status === "failed"} />
                 </div>
               </section>
             )}
 
-            {tab === "network" && network && <Network network={network} adminPath={state.adminPath} words={words} language={settings.language} />}
+            {tab === "network" && network && <Network network={network} words={words} language={settings.language} />}
 
             {tab === "site" && (
               <section className={styles.card}>
@@ -1253,13 +1246,11 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                   <code>/{state.adminPath}</code>
                 </div>
 
-                <div className={styles.saveRow}>
-                  <button className="button" type="button" disabled={status === "saving"} onClick={() => void post("settings", settings)}>
+                <div className={forms.acts}>
+                  <button className={forms.dark} type="button" disabled={status === "saving"} onClick={() => void post("settings", settings)}>
                     {status === "saving" ? words.saving : words.save}
                   </button>
-                  <span role="status">
-                    {status === "saved" ? words.saved : status === "failed" ? words.failed : ""}
-                  </span>
+                  <Said text={status === "saved" ? words.saved : status === "failed" ? words.failed : ""} problem={status === "failed"} />
                 </div>
               </section>
             )}
@@ -1268,7 +1259,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
 
             {tab === "landing" && settings.landing && (
               <>
-                <AdminHero adminPath={state.adminPath} words={words} language={settings.language} content={content.hero} />
+                <AdminHero words={words} language={settings.language} content={content.hero} />
 
                 <div className={styles.toolbar}>
                   <div className={styles.inline}>
@@ -1314,9 +1305,10 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
 
                         {expanded && (
                           <div className={styles.sectionBody}>
-                            <AdminPathContext value={state.adminPath}>
-                              <Field name="" value={section as unknown as Json} words={words} onChange={(value) => changeSection(id, value)} />
-                            </AdminPathContext>
+                            <Field name="" value={section as unknown as Json} words={words} onChange={(value) => changeSection(id, value)} />
+                            {id === "pricing" && (
+                              <PlanCards pricing={content.pricing} plans={plans} language={editing} words={words.cardWords} onChange={(cards) => changeSection("pricing", { ...content.pricing, plans: cards } as unknown as Json)} />
+                            )}
                             <button className={styles.reset} type="button" onClick={() => changeSection(id, { ...defaultContent[editing][id], visible: section.visible } as unknown as Json)}>
                               {words.reset}
                             </button>

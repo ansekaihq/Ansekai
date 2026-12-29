@@ -6,7 +6,7 @@ import { Suspense } from "react";
 import { SpendLimit } from "@/components/billing/spend-limit";
 import { CostsView } from "@/components/costs/costs-view";
 import { getBilling, getCosts, getCurrentUser, getGame } from "@/lib/auth";
-import { planName } from "@/lib/billing";
+import { ownPlan } from "@/lib/plans";
 
 import { DeleteGame } from "../delete-game";
 import styles from "../game.module.css";
@@ -95,7 +95,7 @@ async function Settings({ params, searchParams }: { params: Promise<{ gameId: st
           <DeleteGame gameId={game.id} name={game.name} />
         </>
       )}
-      {tab === "jam" && user && user.plan !== "unlimited" && <GameJam gameId={game.id} name={game.name} plan={planName(user.plan)} jam={game.jam} jams={game.jams} planLimits={game.planLimits} planFull={game.planFull} />}
+      {tab === "jam" && user && user.plan !== "unlimited" && <GameJam gameId={game.id} name={game.name} plan={ownPlan(user).name} jam={game.jam} jams={game.jams} planLimits={game.planLimits} planFull={game.planFull} />}
       {tab === "regions" && <RoomRegions gameId={game.id} />}
       {tab === "mail" && <MailAccounts gameId={game.id} />}
       {tab === "keys" && <DeployKeys gameId={game.id} />}

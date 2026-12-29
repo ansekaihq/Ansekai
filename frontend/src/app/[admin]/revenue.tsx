@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import type { Dictionary, Language } from "@/lib/i18n";
 
+import { useAdmin } from "./admin-calls";
 import styles from "./revenue.module.css";
 
 type Words = Dictionary["admin"]["revenueWords"];
@@ -21,14 +22,13 @@ type Revenue = {
 const kinds: Kind[] = ["plan", "overage", "balance", "other"];
 
 // What came in through Paddle and what the balance holds, next to what the servers cost
-export function Revenue({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
+export function Revenue({ words, language }: { words: Words; language: Language }) {
+  const admin = useAdmin();
   const [revenue, setRevenue] = useState<Revenue | null>(null);
 
   useEffect(() => {
-    void fetch("/api/admin/revenue", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body: Revenue | null) => setRevenue(body));
-  }, [adminPath]);
+    void admin.get<Revenue>("/api/admin/revenue").then(({ ok, body }) => setRevenue(ok ? body : null));
+  }, [admin]);
 
   if (!revenue) {
     return null;

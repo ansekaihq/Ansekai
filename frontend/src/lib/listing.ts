@@ -1,10 +1,10 @@
-import type { Interval, Offers } from "@/lib/billing";
+import type { Intervals, Offers } from "@/lib/billing";
 import { landingContent } from "@/lib/landing";
-import { plans, type PlanId } from "@/lib/site-data";
+import { byPrice, freePlan, type Plan } from "@/lib/plans";
 import { backendHeaders, backendUrl, type Site } from "@/lib/site-fetch";
 
 // What Paddle sells for, read from the backend; the landing keeps the prices of the admin while payments are off
-export type PublicOffers = { enabled: false } | { enabled: true; intervals: Partial<Record<PlanId, Interval[]>>; offers: Offers | null };
+export type PublicOffers = { enabled: false } | { enabled: true; intervals: Intervals; offers: Offers | null };
 
 // The visitor goes along: a site that isn't public answers only this machine
 export async function publicOffers(client: string | null): Promise<PublicOffers | null> {
@@ -23,12 +23,13 @@ export function listed(site: Site): boolean {
 }
 
 // The price of a plan a month in dollars, what Paddle sells it for when payments are on
-export function monthlyPrice(plan: PlanId, offers: PublicOffers | null): { amount: number; currency: string } {
-  const offer = offers?.enabled ? offers.offers?.[plan]?.month : undefined;
+export function monthlyPrice(plan: Pick<Plan, "id" | "cents">, offers: PublicOffers | null): { amount: number; currency: string } {
+  const offer = offers?.enabled ? offers.offers?.[plan.id]?.month : undefined;
 
-  if (offer) {
-    return { amount: offer.cents / 100, currency: offer.currency };
-  }
+  return offer ? { amount: offer.cents / 100, currency: offer.currency } : { amount: plan.cents / 100, currency: "USD" };
+}
 
-  return { amount: Number(plans.find((item) => item.id === plan)?.price.replace(/[^0-9.]/g, "")) || 0, currency: "USD" };
+// The plans a visitor can have, the cheapest first: while payments are on a paid one without a code of Paddle would lead nowhere. The landing, the data for search engines and llms.txt all show these
+export function plansOnShow(site: Site, offers: PublicOffers | null): Plan[] {
+  return byPrice(site.plans ?? []).filter((plan) => plan.id === freePlan || !offers?.enabled || Boolean(offers.intervals[plan.id]?.length));
 }

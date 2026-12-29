@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/select";
 import type { dictionaries } from "@/lib/i18n";
 import { bytes, count, milliseconds, percent, type MetricRange, type MetricSeries } from "@/lib/metrics";
 
+import { useAdmin } from "./admin-calls";
 import styles from "./admin.module.css";
 
 type Words = (typeof dictionaries)["en"]["admin"];
@@ -14,7 +15,8 @@ type Words = (typeof dictionaries)["en"]["admin"];
 const kRanges: MetricRange[] = ["1h", "24h", "7d", "30d", "90d"];
 
 // The graphs of a server of the network, a point a minute for two days and a point an hour for three months
-export function AdminMetrics({ adminPath, words, language }: { adminPath: string; words: Words; language: string }) {
+export function AdminMetrics({ words, language }: { words: Words; language: string }) {
+  const admin = useAdmin();
   const [range, setRange] = useState<MetricRange>("24h");
   const [node, setNode] = useState("");
   const [nodes, setNodes] = useState<string[]>([]);
@@ -24,26 +26,29 @@ export function AdminMetrics({ adminPath, words, language }: { adminPath: string
   useEffect(() => {
     let active = true;
 
-    const load = () =>
-      fetch(`/api/admin/metrics?${new URLSearchParams({ range, node })}`, { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" })
-        .then((response) => (response.ok ? (response.json() as Promise<{ node: string; nodes: string[]; series: MetricSeries }>) : Promise.reject(new Error())))
-        .then((body) => {
-          if (active) {
-            setSeries(body.series);
-            setNodes(body.nodes);
-            setFailed(false);
-          }
-        })
-        .catch(() => active && setFailed(true));
+    async function load(read = admin.get) {
+      const { ok, body } = await read<{ node: string; nodes: string[]; series: MetricSeries }>(`/api/admin/metrics?${new URLSearchParams({ range, node })}`);
+
+      if (!active) {
+        return;
+      }
+
+      if (ok && body) {
+        setSeries(body.series);
+        setNodes(body.nodes);
+      }
+
+      setFailed(!ok || !body);
+    }
 
     void load();
-    const timer = setInterval(load, 60_000);
+    const timer = setInterval(() => void load(admin.poll), 60_000);
 
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [adminPath, range, node]);
+  }, [admin, range, node]);
 
   const amount = count(language);
   const per = series && series.resolution >= 3600 ? words.metricsPerHour : words.metricsPerMinute;

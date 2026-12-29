@@ -92,7 +92,7 @@ export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChange
       setRenewed(true);
       onChanged(answer.body.jam);
     } else {
-      setProblem({ place: "jam", text: answer.text });
+      setProblem(answer.text ? { place: "jam", text: answer.text } : null);
     }
   }
 
@@ -109,7 +109,7 @@ export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChange
 
     setBusy(null);
     setQuestion(null);
-    setProblem({ place: "people", text: answer.text });
+    setProblem(answer.text ? { place: "people", text: answer.text } : null);
 
     // Somebody joined since the page was loaded
     if (answer.code === "has_members") {

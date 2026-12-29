@@ -1,13 +1,11 @@
 "use client";
 
-import { createContext, use, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Select } from "@/components/ui/select";
 
+import { useAdmin } from "./admin-calls";
 import styles from "./admin.module.css";
-
-// The admin path for the fields of the landing editor that ask the server something
-export const AdminPathContext = createContext("");
 
 type Shown = { name: string; genre: string };
 
@@ -15,21 +13,18 @@ type Words = { genre: string; remove: string; pickGame: string; noGames: string 
 
 // The games that run on the landing: picked from the real games of this server, the admin writes only their genre
 export function GamePicker({ label, value, words, onChange }: { label: string; value: Shown[]; words: Words; onChange: (value: Shown[]) => void }) {
-  const adminPath = use(AdminPathContext);
+  const admin = useAdmin();
   const [games, setGames] = useState<{ id: string; name: string }[] | null>(null);
 
   useEffect(() => {
     let alive = true;
 
-    fetch("/api/admin/games", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" })
-      .then((response) => (response.ok ? (response.json() as Promise<{ games: { id: string; name: string }[] }>) : { games: [] }))
-      .then((answer) => alive && setGames(answer.games))
-      .catch(() => alive && setGames([]));
+    void admin.get<{ games: { id: string; name: string }[] }>("/api/admin/games").then(({ ok, body }) => alive && setGames((ok && body?.games) || []));
 
     return () => {
       alive = false;
     };
-  }, [adminPath]);
+  }, [admin]);
 
   const left = (games ?? []).filter((game) => !value.some((shown) => shown.name === game.name));
 

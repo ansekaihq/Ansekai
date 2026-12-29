@@ -2,10 +2,11 @@ import { headers } from "next/headers";
 
 import { landingContent } from "@/lib/landing";
 import { legalPaths } from "@/lib/legal";
-import { listed, monthlyPrice, publicOffers } from "@/lib/listing";
+import { listed, monthlyPrice, plansOnShow, publicOffers } from "@/lib/listing";
 import { groupNames, pageGroups, pages, siteAddress } from "@/lib/pages";
+import { cardsOf } from "@/lib/plan-cards";
+import { freePlan } from "@/lib/plans";
 import { getSite, siteOrigin } from "@/lib/site";
-import { plans } from "@/lib/site-data";
 
 const legalNames = { terms: "Terms of Service", privacy: "Privacy Policy", refunds: "Refund Policy" } as const;
 
@@ -17,7 +18,8 @@ export async function GET() {
     return new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   }
 
-  const { seo } = landingContent("en", site.content);
+  const { seo, pricing } = landingContent("en", site.content);
+  const cards = cardsOf(pricing, plansOnShow(site, offers), "en");
   const docs = (site.docsUrl ?? "").replace(/\/+$/, "");
   const lines = [
     "# Ansekai",
@@ -41,18 +43,24 @@ export async function GET() {
     );
   }
 
-  lines.push("## Plans", "", "Every plan includes some use a month, above it only what the developer allows in the overage limits, charged every week.", "");
+  if (cards.length > 0) {
+    lines.push(
+      "## Plans",
+      "",
+      "Every plan includes some use a month, above it only what the developer allows in the overage limits, charged every week.",
+      "",
+      ...cards.map((card) => {
+        const price = monthlyPrice(card, offers);
 
-  for (const plan of plans) {
-    const price = monthlyPrice(plan.id, offers);
-
-    lines.push(`- **${plan.name}**: ${price.amount === 0 ? "free" : `${price.amount} ${price.currency} a month`}. ${plan.perks.join(", ")}.`);
+        return `- **${card.name}**: ${card.id === freePlan ? "free" : `${price.amount} ${price.currency} a month`}. ${card.perks.join(", ")}.`;
+      }),
+      "",
+      `More on the plans: [Pricing](${origin}/#pricing)`,
+      "",
+    );
   }
 
   lines.push(
-    "",
-    `More on the plans: [Pricing](${origin}/#pricing)`,
-    "",
     "## Site",
     "",
     `- [Ansekai](${origin}/): the landing, what Ansekai does and its plans`,

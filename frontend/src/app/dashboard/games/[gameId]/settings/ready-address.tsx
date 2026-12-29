@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type PointerEvent } from "react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -63,7 +64,12 @@ export function ReadyAddress({ ready, account, test, error, pending, onSave, onT
         {account
           ? `1,000 mails cost ${price}, taken from your credit as they go out.`
           : `Send from yourgame@${ready.domain} without a mail account of your own. 1,000 mails cost ${price}, taken from your credit as they go out.`}
-        {ready.day === 0 && ready.stopped !== "all" && " On Solo it sends tests, players get mails from Studio on."}
+        {ready.day === 0 && ready.stopped !== "all" && (
+          <>
+            {" "}
+            On your plan it only sends tests, players get mails on <Link href="/dashboard/plans">a paid plan that has them</Link>.
+          </>
+        )}
       </p>
 
       {account && (
@@ -194,7 +200,7 @@ function More({ ready, onAsk }: { ready: ReadyMail; onAsk: () => void }) {
     <p className={own.more}>
       {ready.request?.status === "rejected" && "We couldn't give you more this time. "}
       <button type="button" onClick={onAsk}>
-        {ready.day === 0 ? "Need to write to players on Solo?" : "Need more a day?"}
+        {ready.day === 0 ? "Need to write to players?" : "Need more a day?"}
       </button>
     </p>
   );
@@ -386,7 +392,7 @@ function MoreForm({ ready, onChange, onClose }: { ready: ReadyMail; onChange: (c
             ×
           </button>
         </div>
-        <p className={styles.hint}>{ready.day === 0 ? "On Solo this address only sends tests." : `Your games send up to ${number(ready.day)} a day together.`} Tell us what you need, somebody looks at it and you get a mail.</p>
+        <p className={styles.hint}>{ready.day === 0 ? "On your plan this address only sends tests." : `Your games send up to ${number(ready.day)} a day together.`} Tell us what you need, somebody looks at it and you get a mail.</p>
 
         <div className={own.fields}>
           <label>

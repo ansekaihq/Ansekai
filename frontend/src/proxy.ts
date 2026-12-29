@@ -12,7 +12,7 @@ const missing = "/_/missing";
 const pages = new Set(["", "dashboard", "login", "connect", "jam", "setup", "share-image", "robots.txt", "sitemap.xml", "sitemaps", "llms.txt", "manifest.webmanifest", "terms", "privacy", "refunds"]);
 
 // The pages of the admin side below its home
-const adminPages = new Set(["setup", "landing", "docs", "network", "users", "pre-registrations", "plan-requests", "mail", "jams", "incidents", "operations", "observe", "stats"]);
+const adminPages = new Set(["setup", "landing", "docs", "network", "users", "plans", "pre-registrations", "plan-requests", "mail", "jams", "incidents", "operations", "observe", "stats"]);
 
 // Decides before any page renders: setup first, then who may see the site at all
 export async function proxy(request: NextRequest) {
