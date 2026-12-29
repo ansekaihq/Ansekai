@@ -12,6 +12,7 @@ using Router = ansekai::http::Router;
 using Route = ansekai::http::Route;
 using RouteMode = ansekai::http::RouteMode;
 using Handler = ansekai::http::Handler;
+using Guarded = ansekai::http::Guarded;
 using Request = ansekai::http::Request;
 using Response = ansekai::http::Response;
 
@@ -45,6 +46,14 @@ const Route *Router::find(const Request &request) const
     }
 
     return nullptr;
+}
+
+/**
+ * Every route that was added
+ */
+const std::vector<Route> &Router::routes() const
+{
+    return routes_;
 }
 
 /**
@@ -92,15 +101,7 @@ Response Router::answer(const Request &request) const
     {
         try
         {
-            if (forward_ && route->mode == RouteMode::Blocking)
-            {
-                if (auto forwarded = forward_(request))
-                {
-                    return *forwarded;
-                }
-            }
-
-            return route->handler(request);
+            return run(*route, request);
         }
         catch (const ansekai::http::Busy &)
         {
@@ -146,11 +147,59 @@ Response Router::answer(const Request &request) const
 }
 
 /**
+ * Ask the guard, then the handler
+ */
+Response Router::run(const Route &route, const Request &request) const
+{
+    // What runs on the network thread can't wait for a guard that asks the database
+    Guarded guarded = route.mode == RouteMode::Blocking ? guard(request) : Guarded{};
+
+    if (guarded.stop)
+    {
+        return std::move(*guarded.stop);
+    }
+
+    auto forwarded = forward_ && route.mode == RouteMode::Blocking ? forward_(request) : std::nullopt;
+    Response response = forwarded ? std::move(*forwarded) : route.handler(request);
+
+    if (guarded.answered)
+    {
+        // The work is done, what the guard does with the answer can't undo it
+        try
+        {
+            guarded.answered(response);
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << request.method << " " << request.path << " was answered, the guard failed after it: " << error.what() << std::endl;
+        }
+    }
+
+    return response;
+}
+
+/**
  * Set what decides first whether a request is answered at all
  */
 void Router::set_gate(std::function<std::optional<Response>(const Request &)> gate)
 {
     gate_ = std::move(gate);
+}
+
+/**
+ * Set what looks at a request before its handler does
+ */
+void Router::set_guard(std::function<Guarded(const Request &)> guard)
+{
+    guard_ = std::move(guard);
+}
+
+/**
+ * Ask the guard
+ */
+Guarded Router::guard(const Request &request) const
+{
+    return guard_ ? guard_(request) : Guarded{};
 }
 
 /**

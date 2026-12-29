@@ -22,6 +22,8 @@ namespace ansekai::mail
         inline constexpr const char *kSignUpCode = "sign_up_code";           // The code that shows the email of a sign up is real
         inline constexpr const char *kResetCode = "reset_code";              // The code for a new password
         inline constexpr const char *kEmailCode = "email_code";              // The code that shows a new email of an account is real
+        inline constexpr const char *kAdminCode = "admin_code";              // The code that opens the admin side or lets one critical action through
+        inline constexpr const char *kAdminDone = "admin_done";              // A critical action was done, to every admin
         inline constexpr const char *kPasswordChanged = "password_changed";  // A new password was set with a code
         inline constexpr const char *kEmailChanged = "email_changed";        // The account moved to another email, to the old address
         inline constexpr const char *kAccountExists = "account_exists";      // A sign up or a move to an email that has an account, in place of its code

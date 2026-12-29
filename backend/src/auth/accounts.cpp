@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <format>
 
 /**
  * Usings
@@ -19,6 +20,7 @@ using User = ansekai::auth::User;
 constexpr std::size_t kMaxEmailSize = 254;
 constexpr std::size_t kTokenSize = 32;
 constexpr const char *kSessionLifetime = "30 days";
+constexpr int kReadyMinutes = 10; // Right after a sign in with everything the admin side asks for the code by mail alone
 
 // The columns user_from reads. The hold of an account is two of them: what it is now and until when, a hold whose time passed reads as none
 #define ANSEKAI_USER(prefix)                                                                                                                            \
@@ -112,6 +114,22 @@ std::optional<User> ansekai::auth::verify_login(Database &database, const std::s
 }
 
 /**
+ * Is it the password of the account
+ */
+bool ansekai::auth::right_password(Database &database, const std::string &user_id, const std::string &password)
+{
+    auto rows = database.query("SELECT password_hash FROM users WHERE id = $1", {user_id});
+
+    if (rows.empty() || !rows.front()[0])
+    {
+        waste_password_check(password);
+        return false;
+    }
+
+    return verify_password(password, *rows.front()[0]);
+}
+
+/**
  * Find an account by its id
  */
 std::optional<User> ansekai::auth::find_user(Database &database, const std::string &user_id)
@@ -194,16 +212,52 @@ ansekai::auth::GoogleLogin ansekai::auth::google_user(Database &database, const 
 /**
  * Open a session
  */
-std::optional<std::string> ansekai::auth::create_session(Database &database, const User &user)
+std::optional<std::string> ansekai::auth::create_session(Database &database, const User &user, bool proven)
 {
     std::string token = random_token(kTokenSize);
 
-    // The row of the account is held for this one statement: what ends its access comes before it and the session isn't made, or after it and ends the session too
-    auto made = database.query("INSERT INTO sessions (token_hash, user_id, expires_at) "
-                               "SELECT $1, id, now() + $3::interval FROM users WHERE id = $2 AND access_epoch = $4 FOR SHARE RETURNING 1",
-                               {sha256_hex(token), user.id, kSessionLifetime, std::to_string(user.access_epoch)});
+    // The row of the account is held for this one statement: what ends its access comes before it and the session isn't made, or after it and ends the session too.
+    // An admin without an email has no code by mail to wait for, so a sign in that gave the rest opens the admin side as well
+    auto made = database.query(std::format("INSERT INTO sessions (token_hash, user_id, expires_at, admin_ready_at, admin_until) "
+                                           "SELECT $1, id, now() + $3::interval, CASE WHEN $5::boolean AND is_admin THEN now() END, "
+                                           "CASE WHEN $5::boolean AND is_admin AND COALESCE(email, '') = '' THEN now() + interval '{} hours' END "
+                                           "FROM users WHERE id = $2 AND access_epoch = $4 FOR SHARE RETURNING 1",
+                                           kAdminHours),
+                               {sha256_hex(token), user.id, kSessionLifetime, std::to_string(user.access_epoch), proven ? "true" : "false"});
 
     return made.empty() ? std::nullopt : std::optional(token);
+}
+
+/**
+ * Where a session stands on the admin side
+ */
+ansekai::auth::AdminSession ansekai::auth::admin_session(Database &database, std::string_view token)
+{
+    auto rows = database.query(std::format("SELECT COALESCE(admin_until > now(), false), COALESCE(admin_ready_at > now() - interval '{} minutes', false) FROM sessions "
+                                           "WHERE token_hash = $1 AND expires_at > now()",
+                                           kReadyMinutes),
+                               {sha256_hex(token)});
+
+    return rows.empty() ? AdminSession{} : AdminSession{*rows.front()[0] == "t", *rows.front()[1] == "t"};
+}
+
+/**
+ * Open the admin side for a session
+ */
+bool ansekai::auth::open_admin(Database &database, std::string_view token)
+{
+    return !database.query(std::format("UPDATE sessions SET admin_until = now() + interval '{} hours' WHERE token_hash = $1 AND expires_at > now() RETURNING 1", kAdminHours),
+                           {sha256_hex(token)})
+                .empty();
+}
+
+/**
+ * Close the admin side of a session
+ */
+void ansekai::auth::lock_admin(Database &database, std::string_view token)
+{
+    // Who locks it leaves the computer, so what the sign in proved a moment ago goes too
+    database.query("UPDATE sessions SET admin_until = NULL, admin_ready_at = NULL WHERE token_hash = $1", {sha256_hex(token)});
 }
 
 /**
@@ -216,6 +270,7 @@ void ansekai::auth::close_access(Database &database, const std::string &user_id,
     // The row of the account first: a session or a token that is being made waits here and finds the new epoch, or is there already and ends below
     database.query("UPDATE users SET access_epoch = access_epoch + 1 WHERE id = $1", {user_id});
     database.query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", {user_id, sha256_hex(keep)});
+    database.query("UPDATE sessions SET admin_until = NULL, admin_ready_at = NULL WHERE user_id = $1", {user_id});
     database.query("DELETE FROM email_codes WHERE user_id = $1", {user_id});
     database.query("DELETE FROM second_factor_tickets WHERE user_id = $1", {user_id});
     ansekai::oauth::end_all(database, user_id);

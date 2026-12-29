@@ -175,7 +175,7 @@ namespace
     {
         using namespace ansekai::mail::templates;
 
-        if (template_name == kSignInCode || template_name == kResetCode || template_name == kEmailCode)
+        if (template_name == kSignInCode || template_name == kResetCode || template_name == kEmailCode || template_name == kAdminCode)
         {
             return 0;
         }
@@ -227,6 +227,17 @@ namespace
         auto field = values.find(name);
 
         return field != values.end() && field->is_string() ? field->get<std::string>() : "";
+    }
+
+    // Remove the server inside a sentence: remove the server. In Turkish the first word is often a name, it stays as it is
+    std::string inside(std::string words, bool tr)
+    {
+        if (!tr && !words.empty())
+        {
+            words[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(words[0])));
+        }
+
+        return words;
     }
 
     // Every mail in both languages, a value that is missing stays empty
@@ -373,6 +384,41 @@ namespace
             }
 
             content.facts = {{tr ? "Kod" : "Code", text_of(values, "code")}};
+        }
+        else if (template_name == ansekai::mail::templates::kAdminCode || template_name == ansekai::mail::templates::kAdminDone)
+        {
+            bool done = template_name == ansekai::mail::templates::kAdminDone;
+            std::vector<std::string> words;
+
+            if (auto field = values.find("words"); field != values.end() && field->is_array())
+            {
+                for (const json &line : *field)
+                {
+                    words.push_back(line.is_string() ? line.get<std::string>() : "");
+                }
+            }
+
+            // The subject says what the code is for: somebody who reads no further still sees that it is something else than what they do
+            std::string what = words.empty() ? "" : inside(words.front(), tr);
+            std::string minutes = std::to_string(values.value("minutes", 10));
+
+            content.subject = done ? (tr ? "Admin tarafında yapıldı: " : "Done on the admin side: ") + what : "Ansekai admin: " + what;
+            content.title = words.empty() ? content.subject : words.front();
+            content.lines.push_back(done ? (tr ? "Admin tarafında az önce şu yapıldı:" : "This was just done on the admin side:")
+                                         : (tr ? "Aşağıdaki kod yalnızca şunun için:" : "The code below is for this and nothing else:"));
+            content.lines.insert(content.lines.end(), words.begin(), words.end());
+            content.facts = {{tr ? "Hesap" : "Account", text_of(values, "account")}, {tr ? "Adres" : "Address", text_of(values, "address")}, {tr ? "Zaman" : "When", text_of(values, "time") + " UTC"}};
+
+            if (done)
+            {
+                content.note = tr ? "Bunu yapan sen değilsen hemen şifreni değiştir, bu bütün oturumları kapatır." : "If this wasn't you, change your password right away, it ends every session.";
+            }
+            else
+            {
+                content.facts.emplace_back(tr ? "Kod" : "Code", text_of(values, "code"));
+                content.note = tr ? "Kod " + minutes + " dakika geçerli. Bunu isteyen sen değil misin? Kodu kimseye verme ve hemen şifreni değiştir."
+                                  : "The code works for " + minutes + " minutes. Not you? Give the code to nobody and change your password right away.";
+            }
         }
         else if (template_name == ansekai::mail::templates::kPasswordChanged)
         {

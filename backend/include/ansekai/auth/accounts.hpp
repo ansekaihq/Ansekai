@@ -45,6 +45,9 @@ namespace ansekai::auth
     // Check a password, the name is an email or the username of the admin, empty means that it or the password is wrong
     std::optional<User> verify_login(db::Database &database, const std::string &name, const std::string &password);
 
+    // Is it the password of the account, never of one without a password
+    bool right_password(db::Database &database, const std::string &user_id, const std::string &password);
+
     // Create the admin, empty means that the name is taken
     std::optional<User> create_admin(db::Database &database, const std::string &username, const std::string &password);
 
@@ -53,11 +56,29 @@ namespace ansekai::auth
                             const std::string &display_name, User &user);
 
     // Open a session and get its token, only the cookie of the browser has this token. Empty when the access of the account ended after this user was read,
-    // like a new password that came while the old one was checked
-    std::optional<std::string> create_session(db::Database &database, const User &user);
+    // like a new password that came while the old one was checked. Proven means that its password and its second step came a moment ago
+    std::optional<std::string> create_session(db::Database &database, const User &user, bool proven = false);
+
+    // Where the session of a token stands on the admin side
+    struct AdminSession
+    {
+        bool open = false;  // It gave everything and may use the admin side
+        bool ready = false; // Its password and second step came with the sign in a moment ago
+    };
+
+    AdminSession admin_session(db::Database &database, std::string_view token);
+
+    // Open the admin side for the session of a token for some hours, false when the session is gone
+    bool open_admin(db::Database &database, std::string_view token);
+
+    // Close it again, the session itself goes on. It takes everything to open it once more
+    void lock_admin(db::Database &database, std::string_view token);
+
+    // How long the admin side stays open
+    inline constexpr int kAdminHours = 8;
 
     // End everything that opens the account: its sessions but the one of the token to keep, the codes and tickets on their way, and what programs hold.
-    // Part of the transaction that changes the password or the email
+    // The session that stays loses the admin side. Part of the transaction that changes the password or the email
     void close_access(db::Database &database, const std::string &user_id, std::string_view keep = {});
 
     // Get the user of a token

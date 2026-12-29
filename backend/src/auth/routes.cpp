@@ -559,6 +559,15 @@ namespace
             return error_response(409, "password_required");
         }
 
+        // The codes of the admin side go to this address, so an admin with an authenticator app gives its code before they go to another one
+        if (user->is_admin && ansekai::auth::second_factor::required(database, user->id))
+        {
+            if (auto refused = ansekai::auth::second_factor::ask_app(database, *user, text_field(body, "second")))
+            {
+                return *refused;
+            }
+        }
+
         auto ticket = taken ? ansekai::auth::send_taken(database, codes::kEmail, email) : ansekai::auth::send_code(database, codes::kEmail, {email, user->id, "", "", user->access_epoch});
 
         if (password)
@@ -762,7 +771,7 @@ namespace
             // An admin with an authenticator app gives its code first
             if (ansekai::auth::second_factor::required(ansekai::db::thread_connection(), user->id))
             {
-                return {.body = json{{"secondFactor", {{"ticket", ansekai::auth::second_factor::ticket_for(ansekai::db::thread_connection(), *user)}}}}.dump()};
+                return {.body = json{{"secondFactor", {{"ticket", ansekai::auth::second_factor::ticket_for(ansekai::db::thread_connection(), *user, true)}}}}.dump()};
             }
 
             return ansekai::auth::signed_in(config, *user, 200);
@@ -1116,9 +1125,9 @@ namespace
 /**
  * Answer with the user and start a session in the cookie
  */
-Response ansekai::auth::signed_in(const Config &config, const User &user, int status)
+Response ansekai::auth::signed_in(const Config &config, const User &user, int status, bool proven)
 {
-    auto token = ansekai::auth::create_session(ansekai::db::thread_connection(), user);
+    auto token = ansekai::auth::create_session(ansekai::db::thread_connection(), user, proven);
 
     // The password changed between its check and here, the sign in starts again
     if (!token)

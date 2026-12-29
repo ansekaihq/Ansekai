@@ -62,15 +62,20 @@ namespace ansekai::site
     // Did the request come from this machine, the frontend tells the address of its own client in a header only it can set
     bool is_local(const http::Request &request);
 
-    // The admin that knows the path of the admin side, the same check guards every route of it.
+    // The admin that knows the path of the admin side and whose session opened it with everything, the same check guards every route of it.
     // An admin that signs in without a second step gets nothing here until it sets one up, unless set_second_step_required(false) was called
     std::optional<auth::User> admin_of(const http::Request &request);
+
+    // The same admin before its session opened the admin side: only the routes that tell the panel to ask for that and that open and lock it use this
+    std::optional<auth::User> admin_before_unlock(const http::Request &request);
 
     // The same admin whether or not it has a second step: only the routes that set it up and tell the panel to ask for it use this
     std::optional<auth::User> admin_before_second_step(const http::Request &request);
 
-    // Does every admin need a second step, on at the start, the tests of the panel without one turn it off
+    // Does every admin need a second step, on at the start. Off, the admin side also opens with the sign in and critical actions ask for nothing:
+    // the tests of the panel and a server of its own on a machine at home
     void set_second_step_required(bool required);
+    bool second_step_required();
 
     // Answer a request that this server doesn't show to its sender, empty means that it can go on
     // Before setup only this machine is answered, after it a private site still lets games reach their API

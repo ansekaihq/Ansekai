@@ -4,6 +4,7 @@
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/limits/limits.hpp"
+#include "ansekai/mail/mail.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
@@ -24,6 +25,7 @@
 /**
  * Usings
  */
+using ansekai::auth::User;
 using ansekai::http::error_response;
 using ansekai::http::Request;
 using ansekai::http::Response;
@@ -40,6 +42,7 @@ constexpr int kTicketMinutes = 5;
 constexpr int kTicketTries = 5;
 constexpr int kMaxFails = 10;        // Wrong codes of an account in the window, then it waits; whoever types them knows the password
 constexpr int kFailWindowMinutes = 15;
+constexpr std::size_t kMaxPasswordSize = 128; // A longer one only makes the hash slower
 constexpr int kRecoveryCodes = 10;
 constexpr std::size_t kRecoveryBytes = 8;       // 16 letters
 constexpr std::size_t kOldRecoverySize = 10;    // Letters of the codes older builds gave, they work until they are used or made again
@@ -255,6 +258,33 @@ namespace
         }
     }
 
+    // A code of the app is used up with its step
+    bool take_step(Database &database, const std::string &user_id, const std::string &secret, const std::string &last_step, const std::string &code)
+    {
+        auto step = right_step(ansekai::site::secrets::open(secret), code, std::stoll(last_step));
+
+        // Two requests with the same code: only one moves the step
+        return step && !database.query("UPDATE users SET totp_last_step = $2 WHERE id = $1 AND totp_last_step < $2 RETURNING 1", {user_id, std::to_string(*step)}).empty();
+    }
+
+    bool looks_like_recovery(const std::string &code)
+    {
+        return code.size() == kRecoveryBytes * 2 || code.size() == kOldRecoverySize;
+    }
+
+    bool take_recovery(Database &database, const std::string &user_id, const std::string &code)
+    {
+        auto used = database.query("UPDATE recovery_codes SET used_at = now() WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING 1",
+                                   {user_id, ansekai::auth::sha256_hex(code)});
+
+        if (!used.empty())
+        {
+            tell_recovery(database, user_id);
+        }
+
+        return !used.empty();
+    }
+
     // A code of the app or a recovery code of the account
     Check check(Database &database, const std::string &user_id, const std::string &typed, Who who, const char *secret_column = "totp_secret")
     {
@@ -271,32 +301,13 @@ namespace
         }
 
         std::string code = cleaned(typed);
+        bool right = code.size() == 6 ? take_step(database, user_id, *rows.front()[0], *rows.front()[1], code)
+                                      : looks_like_recovery(code) && std::string_view(secret_column) == "totp_secret" && take_recovery(database, user_id, code);
 
-        if (code.size() == 6)
+        if (right)
         {
-            if (auto step = right_step(ansekai::site::secrets::open(*rows.front()[0]), code, std::stoll(*rows.front()[1])))
-            {
-                // Two requests with the same code: only one moves the step
-                auto moved = database.query("UPDATE users SET totp_last_step = $2 WHERE id = $1 AND totp_last_step < $2 RETURNING 1", {user_id, std::to_string(*step)});
-
-                if (!moved.empty())
-                {
-                    right_try(database, user_id, who);
-                    return Check::Right;
-                }
-            }
-        }
-        else if ((code.size() == kRecoveryBytes * 2 || code.size() == kOldRecoverySize) && std::string_view(secret_column) == "totp_secret")
-        {
-            auto used = database.query("UPDATE recovery_codes SET used_at = now() WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING 1",
-                                       {user_id, ansekai::auth::sha256_hex(code)});
-
-            if (!used.empty())
-            {
-                right_try(database, user_id, who);
-                tell_recovery(database, user_id);
-                return Check::Right;
-            }
+            right_try(database, user_id, who);
+            return Check::Right;
         }
 
         if (who == Who::Stranger)
@@ -305,6 +316,133 @@ namespace
         }
 
         return Check::Wrong;
+    }
+
+    // A try of an admin that proves itself again, taken before anything is compared: its number in the window, or the seconds until the next one
+    struct AdminTry
+    {
+        int number = 0;
+        int wait = 0;
+    };
+
+    AdminTry take_admin_try(Database &database, const std::string &user_id)
+    {
+        const std::string running = std::format("COALESCE(admin_fails_since > now() - interval '{} minutes', false)", kFailWindowMinutes);
+        auto taken = database.query(std::format("UPDATE users SET admin_fails = CASE WHEN {0} THEN admin_fails + 1 ELSE 1 END, admin_fails_since = CASE WHEN {0} THEN admin_fails_since ELSE now() END "
+                                                "WHERE id = $1 AND NOT (admin_fails >= {1} AND {0}) RETURNING admin_fails",
+                                                running, kMaxFails),
+                                    {user_id});
+
+        if (!taken.empty())
+        {
+            return {.number = std::stoi(*taken.front()[0])};
+        }
+
+        auto left = database.query(std::format("SELECT GREATEST(1, ceil(extract(epoch FROM admin_fails_since + interval '{} minutes' - now())))::int FROM users WHERE id = $1", kFailWindowMinutes),
+                                   {user_id});
+
+        return {.wait = left.empty() || !left.front()[0] ? 1 : std::stoi(*left.front()[0])};
+    }
+
+    // Only its own try comes back, the wrong ones of somebody else with the same session stay counted
+    void give_admin_try_back(Database &database, const std::string &user_id)
+    {
+        database.query("UPDATE users SET admin_fails = GREATEST(admin_fails - 1, 0) WHERE id = $1", {user_id});
+    }
+
+    // Straight to the inbox of every admin: whoever sits on the session of one could turn the alerts off first
+    void tell_admins_of_guesses(Database &database, const User &admin)
+    {
+        bool tr = ansekai::site::settings()->language == "tr";
+        const std::string &name = admin.username.empty() ? admin.email : admin.username;
+        json values = {{"state", tr ? "Uyarı" : "Notice"},
+                       {"title", tr ? "Admin tarafında yanlış şifreler ya da kodlar: " + name : "Wrong passwords or codes on the admin side for " + name},
+                       {"detail", tr ? std::format("{} dakikada {} yanlış deneme oldu, oturumu açık bir tarayıcıdan. Kritik işler {} dakika bekliyor. Bunu yapan sen değilsen şifreni değiştir, bu bütün oturumları kapatır.",
+                                                   kFailWindowMinutes, kMaxFails, kFailWindowMinutes)
+                                     : std::format("{} wrong tries in {} minutes, from a browser that is signed in. Critical actions wait {} minutes. If it wasn't you, change your password, it ends every session.",
+                                                   kMaxFails, kFailWindowMinutes, kFailWindowMinutes)}};
+
+        for (const auto &row : database.query("SELECT id FROM users WHERE is_admin AND COALESCE(email, '') <> ''"))
+        {
+            ansekai::mail::send_to_user(database, *row[0], ansekai::mail::templates::kAlert, values);
+        }
+    }
+
+    // One try for everything the admin typed, given back when all of it is right
+    std::optional<Response> ask_admin(Database &database, const User &admin, const std::string *password, const std::string &typed, bool recovery)
+    {
+        std::string code = cleaned(typed);
+
+        // An empty field is no guess, and what was typed in the other one isn't told right or wrong
+        if (password != nullptr && password->empty())
+        {
+            return error_response(401, "wrong_password");
+        }
+
+        if (code.empty())
+        {
+            return error_response(401, "wrong_code");
+        }
+
+        AdminTry taken = take_admin_try(database, admin.id);
+
+        if (taken.wait > 0)
+        {
+            return Response{.status = 429,
+                            .body = json{{"error", "too_many_tries"}, {"retryAfter", taken.wait}}.dump(),
+                            .headers = {{"Retry-After", std::to_string(taken.wait)}}};
+        }
+
+        auto wrong = [&](const char *what)
+        {
+            if (taken.number == kMaxFails)
+            {
+                tell_admins_of_guesses(database, admin);
+            }
+
+            return error_response(401, what);
+        };
+
+        try
+        {
+            // The password first: a wrong one doesn't use up the code of the app
+            if (password != nullptr && (password->size() > kMaxPasswordSize || !ansekai::auth::right_password(database, admin.id, *password)))
+            {
+                return wrong("wrong_password");
+            }
+        }
+        catch (const ansekai::http::Busy &)
+        {
+            // Nothing was compared
+            give_admin_try_back(database, admin.id);
+            throw;
+        }
+
+        auto rows = database.query("SELECT COALESCE(totp_secret, ''), totp_last_step FROM users WHERE id = $1", {admin.id});
+        bool right = !rows.empty() && !rows.front()[0]->empty() &&
+                     (code.size() == 6 ? take_step(database, admin.id, *rows.front()[0], *rows.front()[1], code) : recovery && looks_like_recovery(code) && take_recovery(database, admin.id, code));
+
+        if (!right)
+        {
+            return wrong("wrong_code");
+        }
+
+        give_admin_try_back(database, admin.id);
+
+        return std::nullopt;
+    }
+
+    // Who may see and change the second step: an admin that has none yet, else one whose admin side is open
+    std::optional<User> admin_of_step(const Request &request)
+    {
+        auto admin = ansekai::site::admin_before_second_step(request);
+
+        if (admin && ansekai::site::second_step_required() && ansekai::auth::second_factor::required(ansekai::db::thread_connection(), admin->id))
+        {
+            return ansekai::site::admin_of(request);
+        }
+
+        return admin;
     }
 
     // Ten new recovery codes, the old ones stop working
@@ -356,7 +494,7 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
         auto ticket = database.query("UPDATE second_factor_tickets SET attempts = attempts + 1 WHERE ticket_hash = $1 AND expires_at > now() AND attempts < $2 "
-                                     "AND access_epoch = (SELECT u.access_epoch FROM users u WHERE u.id = user_id) RETURNING user_id, access_epoch",
+                                     "AND access_epoch = (SELECT u.access_epoch FROM users u WHERE u.id = user_id) RETURNING user_id, access_epoch, with_password",
                                      {ansekai::auth::sha256_hex(body["ticket"].get<std::string>()), std::to_string(kTicketTries)});
 
         if (ticket.empty())
@@ -384,12 +522,12 @@ namespace
         // The session is of the password this ticket came from, not of one that was set since
         user->access_epoch = std::stoi(*ticket.front()[1]);
 
-        return ansekai::auth::signed_in(config, *user, 200);
+        return ansekai::auth::signed_in(config, *user, 200, *ticket.front()[2] == "t");
     }
 
     Response admin_state(const Request &request)
     {
-        auto admin = ansekai::site::admin_before_second_step(request);
+        auto admin = admin_of_step(request);
 
         return admin ? Response{.body = state_of(ansekai::db::thread_connection(), admin->id).dump()} : error_response(404, "not_found");
     }
@@ -397,7 +535,7 @@ namespace
     // A new secret waits for its first code, the app shows it from the link or the key typed in
     Response admin_start(const Request &request)
     {
-        auto admin = ansekai::site::admin_before_second_step(request);
+        auto admin = admin_of_step(request);
 
         if (!admin)
         {
@@ -452,7 +590,7 @@ namespace
     // The first right code turns it on: recovery codes once, everything else that opens the account of the admin ends
     Response admin_confirm(const Request &request)
     {
-        auto admin = ansekai::site::admin_before_second_step(request);
+        auto admin = admin_of_step(request);
 
         if (!admin)
         {
@@ -484,10 +622,11 @@ namespace
         return {.body = answer.dump()};
     }
 
-    // Turning it off or new recovery codes take a code too, a session left open on another computer can't do either
+    // Turning it off or new recovery codes are critical: the guard asked for the password and both codes before this runs. Without the guard, like on a server
+    // of its own at home, a code alone keeps a session left open on another computer from doing either
     Response admin_change(const Request &request, bool disable)
     {
-        auto admin = ansekai::site::admin_before_second_step(request);
+        auto admin = admin_of_step(request);
 
         if (!admin)
         {
@@ -495,7 +634,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        Check result = check(database, admin->id, code_of(request), Who::Admin);
+        Check result = ansekai::site::second_step_required() ? Check::Right : check(database, admin->id, code_of(request), Who::Admin);
 
         if (result != Check::Right)
         {
@@ -506,7 +645,8 @@ namespace
         {
             ansekai::db::Transaction transaction(database);
 
-            database.query("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = $1", {admin->id});
+            // The step of the last code goes with its secret, else the first code of a new app is refused for half a minute
+            database.query("UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last_step = 0 WHERE id = $1", {admin->id});
             database.query("DELETE FROM recovery_codes WHERE user_id = $1", {admin->id});
             transaction.commit();
 
@@ -539,14 +679,32 @@ bool ansekai::auth::second_factor::required(Database &database, const std::strin
 /**
  * A ticket for the second step
  */
-std::string ansekai::auth::second_factor::ticket_for(Database &database, const User &user)
+std::string ansekai::auth::second_factor::ticket_for(Database &database, const User &user, bool with_password)
 {
     std::string ticket = ansekai::auth::random_token(32);
 
-    database.query(std::format("INSERT INTO second_factor_tickets (ticket_hash, user_id, access_epoch, expires_at) VALUES ($1, $2::uuid, $3, now() + interval '{} minutes')", kTicketMinutes),
-                   {ansekai::auth::sha256_hex(ticket), user.id, std::to_string(user.access_epoch)});
+    database.query(std::format("INSERT INTO second_factor_tickets (ticket_hash, user_id, access_epoch, with_password, expires_at) "
+                               "VALUES ($1, $2::uuid, $3, $4, now() + interval '{} minutes')",
+                               kTicketMinutes),
+                   {ansekai::auth::sha256_hex(ticket), user.id, std::to_string(user.access_epoch), with_password ? "true" : "false"});
 
     return ticket;
+}
+
+/**
+ * Ask an admin for its password and its code again
+ */
+std::optional<Response> ansekai::auth::second_factor::ask(Database &database, const User &admin, const std::string &password, const std::string &code, Codes codes)
+{
+    return ask_admin(database, admin, &password, code, codes == Codes::AppOrRecovery);
+}
+
+/**
+ * Ask an admin for the code of its app
+ */
+std::optional<Response> ansekai::auth::second_factor::ask_app(Database &database, const User &admin, const std::string &code)
+{
+    return ask_admin(database, admin, nullptr, code, false);
 }
 
 /**

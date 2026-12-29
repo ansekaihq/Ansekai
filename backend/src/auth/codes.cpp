@@ -31,42 +31,10 @@ constexpr int kCodeLetters = 8;
 
 namespace
 {
-    // Eight letters of 40 random bits: however many tickets someone asks for, guessing gets nowhere
-    std::string new_code()
-    {
-        std::uint64_t value = std::stoull(ansekai::auth::random_token(kCodeLetters * 5 / 8), nullptr, 16);
-        std::string code;
-
-        for (int index = 0; index < kCodeLetters; index++, value >>= 5)
-        {
-            code += kLetters[value & 31];
-        }
-
-        return code;
-    }
-
     // The code is bound to its email and its purpose, the same letters for another one are another hash
     std::string code_hash(const std::string &purpose, const std::string &email, const std::string &code)
     {
         return ansekai::auth::sha256_hex(purpose + ":" + email + ":" + code);
-    }
-
-    // People paste "K7QM 4TXP", write small letters or put a space after the code
-    std::string letters_of(const std::string &code)
-    {
-        std::string letters;
-
-        for (char letter : code)
-        {
-            char large = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
-
-            if (kLetters.contains(large))
-            {
-                letters += large;
-            }
-        }
-
-        return letters;
     }
 
     // Each purpose counts its own, and only for as long as a code lives: an email that got enough mails still has a code that works in the newest one
@@ -99,6 +67,52 @@ namespace
 } // namespace
 
 /**
+ * Make a code
+ */
+std::string ansekai::auth::new_code()
+{
+    // 40 random bits: however many tickets someone asks for, guessing gets nowhere
+    std::uint64_t value = std::stoull(random_token(kCodeLetters * 5 / 8), nullptr, 16);
+    std::string code;
+
+    for (int index = 0; index < kCodeLetters; index++, value >>= 5)
+    {
+        code += kLetters[value & 31];
+    }
+
+    return code;
+}
+
+/**
+ * The letters of a typed code
+ */
+std::string ansekai::auth::letters_of(const std::string &code)
+{
+    std::string letters;
+
+    // People paste "K7QM 4TXP", write small letters or put a space after the code
+    for (char letter : code)
+    {
+        char large = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+
+        if (kLetters.contains(large))
+        {
+            letters += large;
+        }
+    }
+
+    return letters;
+}
+
+/**
+ * A code as a mail shows it
+ */
+std::string ansekai::auth::shown_code(const std::string &code)
+{
+    return code.substr(0, kCodeLetters / 2) + " " + code.substr(kCodeLetters / 2);
+}
+
+/**
  * Mail a new code
  */
 std::string ansekai::auth::send_code(Database &database, const char *purpose, const CodeTicket &ticket)
@@ -127,7 +141,7 @@ std::string ansekai::auth::send_code(Database &database, const char *purpose, co
     }
 
     ansekai::mail::send(database, ticket.email, template_of(purpose),
-                        {{"name", ticket.display_name}, {"code", code.substr(0, kCodeLetters / 2) + " " + code.substr(kCodeLetters / 2)}, {"minutes", kLifeMinutes}});
+                        {{"name", ticket.display_name}, {"code", shown_code(code)}, {"minutes", kLifeMinutes}});
 
     return token;
 }

@@ -754,6 +754,10 @@ namespace
                 {
                     opened = std::unexpected(*stop);
                 }
+                else if (auto guarded = worker.router.guard(request); guarded.stop)
+                {
+                    opened = std::unexpected(std::move(*guarded.stop));
+                }
                 else
                 {
                     opened = route.open(request, body_size, {worker.loop, worker.blocking, worker.jobs});

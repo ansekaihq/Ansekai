@@ -51,6 +51,15 @@ namespace ansekai::auth
     // Check a code against its ticket, a right one is used up
     CodeResult check_code(db::Database &database, const char *purpose, const std::string &ticket, const std::string &code);
 
+    // Eight letters no two of which look alike, 40 random bits
+    std::string new_code();
+
+    // The letters of a code as somebody types or pastes it: with a space, in small letters
+    std::string letters_of(const std::string &code);
+
+    // The same code as a mail shows it, in two halves
+    std::string shown_code(const std::string &code);
+
     // A ticket that looks like a real one, where telling that an email has no account would give it away
     std::string fake_ticket();
 } // namespace ansekai::auth

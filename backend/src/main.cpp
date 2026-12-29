@@ -46,6 +46,7 @@
 #include "ansekai/rooms/watch.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/alerts.hpp"
+#include "ansekai/site/critical.hpp"
 #include "ansekai/site/secrets.hpp"
 #include "ansekai/site/notify.hpp"
 #include "ansekai/site/operations.hpp"
@@ -80,6 +81,7 @@ using ansekai::http::Response;
 constexpr std::chrono::seconds kTickPeriod(5);
 constexpr std::chrono::hours kMigrationsWait(24); // A start without its migrations is no start, so it waits for whoever holds a table
 constexpr std::chrono::minutes kMigrateStep(30);  // As a step of its own it waits this long, the server before it serves meanwhile
+constexpr const char *kInstalledSettings = "/etc/ansekai/ansekai.env"; // Where install.sh puts them, root and the server read it
 constexpr int kLastWriteTries = 4; // The writes at the stop, each a second apart
 constexpr std::chrono::seconds kRoomsStopFor(20); // systemd waits 90 seconds for a stop, the last writes come after the rooms
 
@@ -121,7 +123,8 @@ namespace
     int usage()
     {
         std::cerr << "ansekai                       runs the server, its settings come from the environment\n"
-                     "ansekai --migrate [folder]    brings the database to this build and ends, release.sh does it before a release takes over\n";
+                     "ansekai --migrate [folder]    brings the database to this build and ends, release.sh does it before a release takes over\n"
+                     "ansekai --admin-code          prints a code for what waits on the admin side, for when its mail doesn't arrive\n";
 
         return 2;
     }
@@ -145,6 +148,51 @@ namespace
         catch (const std::exception &error)
         {
             std::cerr << "the migrations failed: " << error.what() << std::endl;
+
+            return 1;
+        }
+    }
+
+    // A code of the admin side without its mail. Whoever runs this reads the settings of the server and could change the database as well
+    int admin_code()
+    {
+        try
+        {
+            // systemd gives the server this file, a shell of root has only the file itself
+            ansekai::core::load_env_file(kInstalledSettings);
+            ansekai::core::load_env_file(ANSEKAI_SOURCE_DIR "/.env");
+
+            ansekai::core::Config config = ansekai::core::load_config();
+
+            if (config.database_url.empty())
+            {
+                std::cerr << "no DATABASE_URL, run it as root on the main server: it reads " << kInstalledSettings << std::endl;
+                return 1;
+            }
+
+            ansekai::db::configure(config.database_url, std::chrono::seconds(config.database_timeout_seconds));
+
+            auto waiting = ansekai::site::critical::renew_code(ansekai::db::thread_connection());
+
+            if (!waiting)
+            {
+                std::cerr << "nothing on the admin side waits for a code, ask for one there first" << std::endl;
+                return 1;
+            }
+
+            for (const std::string &line : waiting->words)
+            {
+                std::cout << line << "\n";
+            }
+
+            std::cout << "asked by " << waiting->account << " at " << waiting->asked_at << " UTC\n\ncode: " << waiting->code << "\ngood for " << waiting->minutes
+                      << (waiting->minutes == 1 ? " minute" : " minutes") << ", the code of the mail stopped working" << std::endl;
+
+            return 0;
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "no code: " << error.what() << std::endl;
 
             return 1;
         }
@@ -177,6 +225,11 @@ namespace
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--admin-code")
+    {
+        return admin_code();
+    }
+
     // An option this build doesn't know must not start a server beside the one that runs
     if (argc > 1)
     {
@@ -311,6 +364,10 @@ int main(int argc, char **argv)
         ansekai::loops::add_routes(server.router());
         ansekai::rooms::add_routes(server.router(), config, sessions);
         ansekai::worlds::add_routes(server.router());
+
+        // What does harm on the admin side waits for its code. A route of it nobody decided about ends the start here
+        ansekai::site::critical::check_routes(server.router());
+        server.router().set_guard(ansekai::site::critical::guard);
 
         // A socket with a ticket belongs to a room, the rest to the modules of a game
         server.set_sockets({[](const ansekai::http::Request &request, std::string &game_id)

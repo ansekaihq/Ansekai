@@ -17,6 +17,7 @@
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/rooms/network.hpp"
+#include "ansekai/site/critical.hpp"
 #include "ansekai/site/hero.hpp"
 #include "ansekai/site/secrets.hpp"
 
@@ -59,15 +60,15 @@ constexpr std::size_t kAdminPathBytes = 8; // 16 letters of hex
 constexpr std::size_t kMaxDocsUrl = 300; // An address of a setting, the docs or the heartbeat
 constexpr int kSiteWait = 10;   // Seconds a flood waits, long enough to stop it and short enough that a person who hit it hardly notices
 constexpr int kAuthWait = 120;  // Sign ins wait longer, a guess at passwords gets 30 tries every few minutes
-constexpr std::array<std::string_view, 9> kAuthPaths = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot", "/api/auth/reset", "/api/account/email",
-                                                        "/api/setup",      "/api/admin/second-factor", "/api/admin/alerts/test", "/oauth/"};
+constexpr std::array<std::string_view, 11> kAuthPaths = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot", "/api/auth/reset", "/api/account/email", "/api/setup",
+                                                         "/api/admin/second-factor", "/api/admin/unlock", "/api/admin/confirm", "/api/admin/alerts/test", "/oauth/"};
 constexpr std::array<std::string_view, 10> kGamePaths = {"/api/players/", "/api/link/", "/api/data/", "/api/realtime/", "/api/plugins/call", "/api/storage/", "/api/socket",
                                                          "/api/rooms/", "/api/cache/", "/api/content"};
 
 namespace
 {
     std::mutex mutex;
-    std::atomic<bool> second_step_required{true};
+    std::atomic<bool> second_step{true}; // Does every admin need one
     std::shared_ptr<const Settings> current = std::make_shared<Settings>();
 
     bool loopback(std::string_view address)
@@ -258,11 +259,20 @@ namespace
             return error_response(404, "not_found");
         }
 
+        // The panel shows nothing but the setup of the second step while this is false
+        bool with_second = !second_step.load() || ansekai::auth::second_factor::required(ansekai::db::thread_connection(), admin->id);
+
+        // An admin that has everything but didn't open the admin side with this session yet learns what to give for it, and nothing about the server
+        if (with_second && !ansekai::site::admin_of(request))
+        {
+            return {.body = ansekai::site::critical::locked_state(request, *admin).dump()};
+        }
+
         auto settings = ansekai::site::settings();
         json body = settings_json(*settings, ansekai::site::is_local(request));
 
-        // The panel shows nothing but the setup of the second step while this is false
-        body["secondStep"] = !second_step_required.load() || ansekai::auth::second_factor::required(ansekai::db::thread_connection(), admin->id);
+        body["locked"] = false;
+        body["secondStep"] = with_second;
 
         body["adminPath"] = settings->admin_path;
         body["plans"] = ansekai::auth::plans_json(ansekai::auth::living_plans()); // The admin gives those too that nobody can buy
@@ -558,13 +568,28 @@ void ansekai::site::load(db::Database &database)
 }
 
 /**
- * The admin that knows the path of the admin side, everyone else sees a missing page
+ * The admin that knows the path of the admin side and opened it, everyone else sees a missing page
  */
 std::optional<ansekai::auth::User> ansekai::site::admin_of(const Request &request)
 {
+    auto admin = admin_before_unlock(request);
+
+    if (admin && second_step.load() && !ansekai::auth::admin_session(ansekai::db::thread_connection(), request.cookie(kSessionCookie)).open)
+    {
+        return std::nullopt;
+    }
+
+    return admin;
+}
+
+/**
+ * The admin that knows the path and has a second step, before its session opened the admin side
+ */
+std::optional<ansekai::auth::User> ansekai::site::admin_before_unlock(const Request &request)
+{
     auto admin = admin_before_second_step(request);
 
-    if (admin && second_step_required.load() && !ansekai::auth::second_factor::required(ansekai::db::thread_connection(), admin->id))
+    if (admin && second_step.load() && !ansekai::auth::second_factor::required(ansekai::db::thread_connection(), admin->id))
     {
         return std::nullopt;
     }
@@ -577,7 +602,15 @@ std::optional<ansekai::auth::User> ansekai::site::admin_of(const Request &reques
  */
 void ansekai::site::set_second_step_required(bool required)
 {
-    second_step_required.store(required);
+    second_step.store(required);
+}
+
+/**
+ * Does every admin need a second step
+ */
+bool ansekai::site::second_step_required()
+{
+    return second_step.load();
 }
 
 /**
@@ -724,5 +757,6 @@ void ansekai::site::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/admin/settings", [](const Request &request) { return admin_settings(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/legal", [](const Request &request) { return admin_legal(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/content", [](const Request &request) { return admin_content(request); }, RouteMode::Blocking);
+    critical::add_routes(router);
     hero::add_routes(router);
 }
