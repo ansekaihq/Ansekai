@@ -1,3 +1,4 @@
+#include "ansekai/auth/plans.hpp"
 #include "ansekai/billing/money.hpp"
 
 #include <cstdio>
@@ -43,6 +44,33 @@ namespace
         ANSEKAI_CHECK(plan_of_month({"solo", "unlimited"}, "solo") == "unlimited");
         ANSEKAI_CHECK(plan_of_month({}, "live") == "live");          // No history, the plan of now
         ANSEKAI_CHECK(plan_of_month({"nonsense"}, "solo") == "solo"); // Only plans that exist
+    }
+
+    void plans_with_the_same_credit()
+    {
+        auto plans = ansekai::auth::all_plans();
+        ansekai::auth::Plan indie = *ansekai::auth::plan_row("solo");
+        ansekai::auth::Plan team = *ansekai::auth::plan_row("studio");
+        ansekai::auth::Plan twin = team;
+
+        indie.id = "indie";
+        indie.cents = 900;
+        team.id = "team";
+        team.included_runs *= 2;
+        twin.id = "twin";
+        plans.insert(plans.end(), {indie, team, twin});
+        ansekai::auth::set_plans(plans);
+
+        // Who paid for a plan with the credit of Solo isn't billed as Solo, whichever row the database gives first
+        ANSEKAI_CHECK(plan_of_month({"solo", "indie"}, "solo") == "indie" && plan_of_month({"indie", "solo"}, "solo") == "indie");
+        ANSEKAI_CHECK(plan_of_month({"studio", "team"}, "solo") == "team" && plan_of_month({"team", "studio"}, "solo") == "team");
+        ANSEKAI_CHECK(plan_of_month({"studio", "twin"}, "solo") == "twin" && plan_of_month({"twin", "studio"}, "solo") == "twin");
+        ANSEKAI_CHECK(plan_of_month({"live", "team", "nonsense"}, "solo") == "live");
+
+        // A plan nobody has any more still counts for the months it was there
+        plans[3].stopped = plans[3].deleted = 1;
+        ansekai::auth::set_plans(plans);
+        ANSEKAI_CHECK(plan_of_month({"solo", "indie"}, "solo") == "indie" && !ansekai::auth::choosable_plan("indie") && ansekai::auth::plan_label("indie") == "Solo");
     }
 
     void spans()
@@ -93,6 +121,7 @@ int main()
 {
     owed_months();
     plans_of_months();
+    plans_with_the_same_credit();
     spans();
     ranges();
     balances();

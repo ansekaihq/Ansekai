@@ -21,6 +21,7 @@ import threading
 import time
 
 import accounts
+import admin_gate
 import oauth
 import security
 import alerts
@@ -41,6 +42,7 @@ import load
 import members
 import native
 import network
+import plans
 import players
 import ready_mail
 import realtime
@@ -200,6 +202,12 @@ PLAN = [
     Step(billing, billing.test_use_of_members, needs="admin"),
     Step(billing, billing.test_use_of_two_rows, needs="admin"),
     Step(billing, billing.test_use_counted_twice, needs="admin"),
+    Step(plans, plans.test_plan_store, needs="admin"),
+    Step(plans, plans.test_plan_page, needs="admin"),
+    Step(plans, plans.test_plan_prices, needs="admin"),
+    Step(plans, plans.test_plan_checkouts, needs="admin"),
+    Step(plans, plans.test_plan_import, needs="admin"),
+    Step(plans, plans.test_plans, needs="admin"),
     Step(metrics, metrics.test_metrics, needs="admin"),  # Before the network tests leave members that new games could go to
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
@@ -230,6 +238,8 @@ PLAN = [
     Step(ready_mail, ready_mail.test_ready_mail_nodes, needs="admin"),
     Step(usage, usage.test_costs_nodes, needs="admin"),
     Step(jams, jams.test_jam_nodes, needs="admin"),
+    Step(plans, plans.test_plans_nodes, needs="admin"),
+    Step(plans, plans.test_plans_older_node, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),
     Step(alerts, alerts.test_database_alert, needs="admin"),
     Step(alerts, alerts.test_telegram, needs="admin"),
@@ -237,6 +247,13 @@ PLAN = [
     Step(operations, operations.test_operations, needs="admin"),
     Step(security, security.test_secrets_locked),
     Step(security, security.test_second_factor, needs="admin"),
+    Step(admin_gate, admin_gate.test_admin_unlock),
+    Step(admin_gate, admin_gate.test_admin_confirm),
+    Step(admin_gate, admin_gate.test_admin_guesses),
+    Step(admin_gate, admin_gate.test_admin_lost_things),
+    Step(admin_gate, admin_gate.test_admin_table),
+    Step(plans, plans.test_plan_gate),  # Its admin has the inbox of the ones before it, which begin with none
+    Step(admin_gate, admin_gate.test_every_mail),
     Step(worlds, worlds.test_worlds),
     Step(worlds, worlds.test_room_worlds),
     Step(sync, sync.test_sync),
@@ -395,7 +412,7 @@ def main():
         "GOOGLE_KEYS_URL": f"http://127.0.0.1:{GOOGLE_PORT}/certs",
         "ITCH_URL": f"http://127.0.0.1:{jams.ITCH_PORT}",
         "ANSEKAI_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
-        "ANSEKAI_ADMIN_SECOND_STEP": "false",  # The admin of the tests signs in with a password alone, test_second_factor sets the step up by hand
+        "ANSEKAI_ADMIN_SECOND_STEP": "false",  # The admin of the tests signs in with a password alone, the tests of admin_gate have servers that ask for everything
         "ANSEKAI_SECRET_KEY_FILE": SECRET_KEY,  # The secrets of site_settings are locked in the tests too
         # Mails go to the server of the tests, never to the real one a developer put in .env
         "ANSEKAI_SMTP_HOST": "127.0.0.1",

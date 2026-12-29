@@ -1354,8 +1354,8 @@ def test_game_mail_nodes(admin, path):
             check("Turn on again" in answer.read().decode(), "and the page works there")
         check(node_sql("SELECT count(*) FROM mail_refusals") == "1", "it is kept there")
 
-        # A room on the main asks the server of the game, and its logs say why nothing went out
-        template = panel("rooms/templates/create", {"name": "mailer", "matchSize": 2, "matchWait": 30, "playersOpen": True, "tickRate": 32, "source": ROOM_SENDS})[1]["id"]
+        # A room on the main asks the server of the game, and its logs say why nothing went out. Its steps are long ones: a busy machine would cut a short one before the write
+        template = panel("rooms/templates/create", {"name": "mailer", "matchSize": 2, "matchWait": 30, "playersOpen": True, "tickRate": 2, "source": ROOM_SENDS})[1]["id"]
         check(panel("rooms/templates/publish", {"templateId": template})[0] == 200 and panel("rooms/regions", {"regions": ["Default", "Europe"]})[0] == 200, "a room of the game")
         ending = time.time() + 20
         while time.time() < ending and panel("rooms/open", {"template": "mailer", "region": "Default"})[0] != 201:
@@ -1367,7 +1367,8 @@ def test_game_mail_nodes(admin, path):
             logs = " ".join(line["message"] for line in json.loads(call("GET", f"/api/game/rooms?id={game}", cookie=cookie)[2]).get("logs", []))
         check("there is no template" in logs, f"the logs of the room say it, got {logs[-300:]}")
         heard = lambda: node_sql(f"SELECT COALESCE(string_agg(n::text, ' '), '') FROM realtime_nodes n WHERE game_id = '{game}'")  # The write of the room comes with a later trip
-        check(until(30, lambda: "unknown_template" in heard()) and "false" in heard(), f"and its code hears it, got {heard()}")
+        said = lambda: [line["message"] for line in json.loads(call("GET", f"/api/game/rooms?id={game}", cookie=cookie)[2]).get("logs", [])]
+        check(until(30, lambda: "unknown_template" in heard()) and "false" in heard(), f"and its code hears it, got {heard() or 'nothing'}, the room said {said()}")
     finally:
         stop_node(node)
         main_sql(f"UPDATE games SET deleted_at = now(), home_stopped = true WHERE home = '{url}' AND deleted_at IS NULL")

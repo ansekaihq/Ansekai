@@ -22,22 +22,31 @@ WEBHOOK_SECRET = "pdl_ntfset_test_secret"
 PRICES = {("studio", "month"): "pri_studio_month", ("studio", "year"): "pri_studio_year", ("live", "month"): "pri_live_month", ("live", "year"): "pri_live_year"}
 # What Paddle sells them for, Studio a month comes with two free weeks
 AMOUNTS = {"pri_studio_month": "4900", "pri_studio_year": "49000", "pri_live_month": "29900", "pri_live_year": "299000"}
-# Prices the admin can pick from on the admin side: a cheaper Studio with its twin without the trial, one archived and one that doesn't renew
+# Prices the admin can type on the admin side: a cheaper Studio with its twin without the trial, one archived and one that doesn't renew. The tests of plans add
+# their own: amount, interval, status, and more when it isn't the usual
 OTHER_PRICES = {"pri_studio_month_again": ("4900", "month", "active"), "pri_studio_month_new": ("3900", "month", "active"), "pri_studio_month_new_again": ("3900", "month", "active"),
                 "pri_studio_archived": ("4900", "month", "archived"), "pri_studio_once": ("4900", None, "active")}
 
 
 def paddle_price(price):
-    amount, interval, status = OTHER_PRICES[price] if price in OTHER_PRICES else (AMOUNTS[price], "year" if "year" in price else "month", "active")
-    trial = {"interval": "day", "frequency": 14} if price in ("pri_studio_month", "pri_studio_month_new") else None
+    # Production has the prices of the sandbox with _live behind their name
+    known = price.removesuffix("_live")
+    amount, interval, status, *more = OTHER_PRICES[known] if known in OTHER_PRICES else (AMOUNTS[known], "year" if "year" in known else "month", "active")
+    trial = {"interval": "day", "frequency": 14} if known in ("pri_studio_month", "pri_studio_month_new") else None
     cycle = {"interval": interval, "frequency": 1} if interval else None
     return {"id": price, "description": price, "status": status, "unit_price": {"amount": amount, "currency_code": "USD"}, "trial_period": trial, "billing_cycle": cycle,
-            "product": {"name": "Studio" if "studio" in price else "Live"}}
+            "product": {"name": "Studio" if "studio" in price else "Live"}, **(more[0] if more else {})}
+
+
+def known_price(price):
+    return price.removesuffix("_live") in {**AMOUNTS, **OTHER_PRICES}
+
+
 USAGE_PRODUCT = "pro_usage"
 
 # What the server asked the Paddle of the tests, the tests read it back
 paddle = {"customers": {}, "transactions": [], "subscriptions": {}, "patches": [], "charges": [], "portals": [], "notifications": [], "replays": [], "calls": [],
-          "charge_answer": "ok", "charged": [], "refusing": set(), "answering": threading.Event(), "holding": "/prices/"}
+          "charge_answer": "ok", "charged": [], "refusing": set(), "answering": threading.Event(), "holding": "/prices/", "looked_up": [], "no_products": False}
 paddle["answering"].set()  # Cleared, calls under the path of holding are taken and never answered
 KEYS = ("Bearer pdl_sdbx_apikey_test", "Bearer pdl_live_apikey_test")
 ids = itertools.count(1)
@@ -50,7 +59,8 @@ def environment():
         "ANSEKAI_PADDLE_API_KEY": "pdl_sdbx_apikey_test",
         "ANSEKAI_PADDLE_WEBHOOK_SECRET": WEBHOOK_SECRET,
         "ANSEKAI_PADDLE_CLIENT_TOKEN": "test_client_token",
-        # Studio by the month has a trial and the same price without it, for an account that had a subscription before
+        # The first start takes these prices into the database, like on a server that had them in its env file. Studio by the month has a trial and the same price
+        # without it, for an account that had a subscription before
         "ANSEKAI_PADDLE_PRICES": ",".join(f"{plan}:{interval}:{price}" + (":pri_studio_month_again" if price == "pri_studio_month" else "") for (plan, interval), price in PRICES.items()),
         "ANSEKAI_PADDLE_USAGE_PRODUCT": USAGE_PRODUCT,
         # Production has its own account, the admin switches to it on the admin side
@@ -86,7 +96,7 @@ def subscription(sub_id, customer, price, status="active", scheduled=None):
         "started_at": stamp(now),
         "current_billing_period": None if status == "canceled" else {"starts_at": stamp(now), "ends_at": stamp(now + timedelta(days=30))},
         "scheduled_change": scheduled,
-        "items": [{"status": "active", "quantity": 1, "recurring": True, "price": {"id": price}}],
+        "items": [{"status": "active", "quantity": 1, "recurring": True, "price": paddle_price(price) if known_price(price) else {"id": price}}],
         "custom_data": carried(customer),
     }
 
@@ -133,12 +143,18 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
 
         self.hold()
 
-        if url.path.startswith("/prices/") and (url.path.split("/")[2] in AMOUNTS or url.path.split("/")[2] in OTHER_PRICES):
-            return self.answer(200, paddle_price(url.path.split("/")[2]))
+        if url.path.startswith("/prices/"):
+            price = url.path.split("/")[2]
 
-        if url.path == "/prices":
-            wanted = urllib.parse.parse_qs(url.query).get("status", [""])[0]
-            return self.answer(200, [paddle_price(price) for price in [*AMOUNTS, *OTHER_PRICES] if paddle_price(price)["status"] == wanted])
+            # The admin side asks for the product too, the prices of the site are read without it
+            if "include=product" in url.query:
+                if paddle["no_products"]:
+                    return self.answer(403, {"type": "request_error", "code": "forbidden", "detail": "the key may not read products"})
+
+                paddle["looked_up"].append(price)
+
+            if known_price(price):
+                return self.answer(200, paddle_price(price))
 
         self.answer(404, {"type": "request_error", "code": "not_found", "detail": "nothing here"})
 
@@ -268,6 +284,30 @@ def wait_until(condition, what, seconds=15):
     check(False, what)
 
 
+class PlansPage:
+    """The page Plans of the admin side. The server of the tests asks for no second step, so a critical change only takes the state it was decided on"""
+
+    def __init__(self, admin, path):
+        self.cookie, self.head = admin, {"X-Ansekai-Admin": path}
+
+    def get(self, route="", cookie=None):
+        status, _, text = call("GET", "/api/admin/plans" + route, cookie=cookie or self.cookie, extra=self.head)
+        return status, json.loads(text) if text else {}
+
+    def plan(self, plan):
+        return next((item for item in self.get()[1]["plans"] if item["id"] == plan), None)
+
+    def post(self, route, body, cookie=None):
+        body = {"revision": self.get()[1]["revision"], **body}
+        status, _, text = call("POST", "/api/admin/plans/" + route, body, cookie=cookie or self.cookie, extra=self.head)
+        return status, json.loads(text) if text else {}
+
+    def sell_for(self, plan, month, year, environment="sandbox"):
+        """Codes of a plan, each like pri_a, pri_a:pri_without_its_trial or None"""
+        typed = lambda code: code and dict(zip(("id", "again"), (code + ":").split(":")))
+        return self.post("save", {"id": plan, "prices": {environment: {"month": typed(month), "year": typed(year)}}})
+
+
 def test_billing():
     owner = new_account("billing.owner@example.com")
 
@@ -310,6 +350,7 @@ def test_billing():
 
     status, state = billing()
     check(state["subscription"]["plan"] == "studio" and state["subscription"]["status"] == "active" and state["subscription"]["periodEndsAt"], f"the panel sees the subscription, got {state}")
+    check((state["subscription"]["planName"], state["subscription"]["cents"], state["subscription"]["currency"]) == ("Studio", 4900, "USD"), f"with its name and what it pays, got {state['subscription']}")
     check(billing("/checkout", {"plan": "live", "interval": "month", "acceptTerms": True})[0] == 409, "a second subscription isn't sold to the same account")
     check(call("POST", "/api/plan", {"plan": "solo"}, cookie=owner)[0] == 409, "a plan paid through Paddle doesn't change around it")
 
@@ -1358,7 +1399,15 @@ def test_paddle_hangs(admin, path):
             asker.join()
 
         check(len(took) == 40 and max(took) < 4, f"nobody waits for Paddle, got {max(took):.1f} s and {len(took)} answers")
-        check(offers()["enabled"] and offers()["offers"] is None, "the plans are sold, their prices are the ones of the site")
+        check(offers()["enabled"] and offers()["offers"]["studio"]["month"] == {"cents": 4900, "currency": "USD", "trial": {"interval": "day", "frequency": 14}}, "the plans are sold for what is kept with their prices")
+
+        # Nothing is kept about these: the site shows its own prices, after a moment for a Paddle that is only slow
+        kept = main_sql("SELECT prices FROM site_settings")
+        main_sql("""UPDATE site_settings SET prices = jsonb_set(prices, '{production,sell}', (SELECT jsonb_agg(p - 'cents') FROM jsonb_array_elements(prices->'production'->'sell') p))""")
+        check(call("POST", "/api/admin/payments", {"note": ""}, cookie=admin, extra=head)[0] == 200, "the server reads its settings again")
+        took.clear()
+        check(offers()["enabled"] and offers()["offers"] is None and max(took) < 4, f"without them there are none, got {took}")
+        main_sql(f"UPDATE site_settings SET prices = '{kept}'")
     finally:
         paddle["answering"].set()
         check(call("POST", "/api/admin/payments", {"environment": "sandbox"}, cookie=admin, extra=head)[0] == 200, "back to the sandbox")
@@ -1785,21 +1834,33 @@ def test_payments_of_many(admin, path):
 
 
 def test_trials(admin, path):
-    head = {"X-Ansekai-Admin": path}
+    page = PlansPage(admin, path)
+    studio = page.plan("studio")
+    check(studio["trial"] is True and studio["prices"]["sandbox"]["month"]["trial"] == {"interval": "day", "frequency": 14}, f"the admin sees the trial of Studio from Paddle, got {studio['prices']}")
+    check(page.plan("live")["prices"]["sandbox"]["month"]["trial"] is None, "and that Live has none")
+    check(page.post("trial", {"id": "solo", "on": False})[1]["error"] == "invalid_id" and page.post("trial", {"id": "studio", "on": "no"})[0] == 400 and page.post("trial", {"id": "nothing", "on": False})[0] == 404,
+          "only paid plans, on or off")
+    check(page.post("trial", {"id": "studio", "on": False}, cookie=new_account("trial.stranger@example.com"))[0] == 404, "only the admin turns it")
+    status, _, text = call("POST", "/api/admin/payments", {"trials": {"studio": False}}, cookie=admin, extra=page.head)
+    check(status == 400 and page.plan("studio")["trial"] is True, f"the page of the payments has no trials any more, got {status} {text}")
 
-    def payments(body=None):
-        status, _, text = call("POST" if body is not None else "GET", "/api/admin/payments", body, cookie=admin, extra=head)
-        return status, json.loads(text)
+    # A trial that runs since before 1.25.0, when a subscription didn't keep its price yet, beside a paid one of that time
+    for name, state in (("sub_long_trial", "trialing"), ("sub_long_paid", "active")):
+        owner = json.loads(call("POST", "/api/billing/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}, cookie=new_account(f"{name}@example.com"))[2])
+        paddle["subscriptions"][name] = subscription(name, owner["customerId"], "pri_studio_month", status=state)
+        send_event("subscription.created", paddle["subscriptions"][name])
 
-    status, body = payments()
-    check(status == 200 and body["trials"]["studio"] == {"on": True, "trial": {"interval": "day", "frequency": 14}}, f"the admin sees the trial of Studio from Paddle, got {body.get('trials')}")
-    check(body["trials"]["live"] == {"on": True, "trial": None}, "and that Live has none")
-    check(payments({"trials": {"solo": False}})[0] == 400 and payments({"trials": {"studio": "no"}})[0] == 400, "only paid plans, on or off")
-    check(call("POST", "/api/admin/payments", {"trials": {"studio": False}}, cookie=new_account("trial.stranger@example.com"), extra=head)[0] == 404, "only the admin turns it")
+    # Two looks at the subscriptions without a price are over once the paid one got its own back twice
+    def looked():
+        for _ in range(2):
+            main_sql("UPDATE billing_subscriptions SET price_id = NULL, checked_at = NULL WHERE id IN ('sub_long_trial', 'sub_long_paid')")
+            wait_until(lambda: main_sql("SELECT price_id FROM billing_subscriptions WHERE id = 'sub_long_paid'") == "pri_studio_month", "a paid one is asked about")
+
+    looked()
 
     # Off, nobody gets the trial: the prices show none, the checkout takes the price without it, a trial that starts anyway is charged at once
-    status, body = payments({"trials": {"studio": False}})
-    check(status == 200 and body["trials"]["studio"]["on"] is False, "the admin turns the trial of Studio off")
+    status, body = page.post("trial", {"id": "studio", "on": False})
+    check(status == 200 and next(plan["trial"] for plan in body["plans"] if plan["id"] == "studio") is False, "the admin turns the trial of Studio off")
 
     try:
         check(json.loads(call("GET", "/api/billing/offers")[2])["offers"]["studio"]["month"]["trial"] is None, "the landing shows no trial")
@@ -1810,67 +1871,77 @@ def test_trials(admin, path):
         paddle["subscriptions"]["sub_no_trial"] = subscription("sub_no_trial", made["customerId"], "pri_studio_month", status="trialing")
         send_event("subscription.created", paddle["subscriptions"]["sub_no_trial"])
         wait_until(lambda: ("activate", "sub_no_trial") in paddle["calls"], "a trial that starts while it is off is ended at once")
-    finally:
-        status, body = payments({"trials": {"studio": True}})
 
-    check(status == 200 and body["trials"]["studio"]["on"] is True and json.loads(call("GET", "/api/billing/offers")[2])["offers"]["studio"]["month"]["trial"] is not None,
-          "and on again")
+        # Canceled before that, and taken back later: it isn't a way around it
+        turner = new_account("trial.turner@example.com")
+        made = json.loads(call("POST", "/api/billing/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}, cookie=turner)[2])
+        paddle["subscriptions"]["sub_turned"] = subscription("sub_turned", made["customerId"], "pri_studio_month", status="trialing", scheduled={"action": "cancel", "effective_at": stamp(datetime.now(timezone.utc) + timedelta(days=14))})
+        send_event("subscription.created", paddle["subscriptions"]["sub_turned"])
+        looked()
+        check(("activate", "sub_turned") not in paddle["calls"], "a canceled one is never charged")
+        paddle["subscriptions"]["sub_turned"].update(scheduled_change=None, updated_at=stamp())
+        send_event("subscription.updated", paddle["subscriptions"]["sub_turned"])
+        wait_until(lambda: ("activate", "sub_turned") in paddle["calls"], "one that goes on after all is ended then")
+
+        # Who had the trial before keeps it as it was sold, also when something about the subscription changes
+        send_event("subscription.updated", paddle["subscriptions"]["sub_long_trial"])
+        looked()
+        check(("activate", "sub_long_trial") not in paddle["calls"] and paddle["subscriptions"]["sub_long_trial"]["status"] == "trialing", "a trial somebody has isn't ended early")
+    finally:
+        status, body = page.post("trial", {"id": "studio", "on": True})
+
+    check(status == 200 and page.plan("studio")["trial"] is True and json.loads(call("GET", "/api/billing/offers")[2])["offers"]["studio"]["month"]["trial"] is not None, "and on again")
 
 
 def test_prices(admin, path):
-    head = {"X-Ansekai-Admin": path}
+    page = PlansPage(admin, path)
+    offer = lambda: json.loads(call("GET", "/api/billing/offers")[2])["offers"]["studio"]["month"]
+    error = lambda answer: (answer[0], answer[1].get("error"), answer[1].get("price"))
+    month, year = "pri_studio_month:pri_studio_month_again", "pri_studio_year"
 
-    def prices(environment="sandbox", cookie=admin):
-        status, _, text = call("GET", f"/api/admin/payments/prices?environment={environment}", cookie=cookie, extra=head)
-        return status, json.loads(text)
+    # The first start took the prices of the env file, and Paddle told what each of them costs
+    first = {"id": "pri_studio_month", "again": "pri_studio_month_again", "cents": 4900, "currency": "USD", "trial": {"interval": "day", "frequency": 14}}
+    check(page.plan("studio")["prices"]["sandbox"]["month"] == first, f"the prices of the env file show, got {page.plan('studio')['prices']}")
+    check(page.get(cookie=new_account("prices.stranger@example.com"))[0] == 404 and call("GET", "/api/admin/payments/prices?environment=sandbox", cookie=admin, extra=page.head)[0] == 404, "only for the admin, and only here")
 
-    def sell(items, environment="sandbox"):
-        status, _, text = call("POST", "/api/admin/payments", {"environment": environment, "sell": items}, cookie=admin, extra=head)
-        return status, json.loads(text)
-
-    def place(plan, interval, price, again=""):
-        return {"plan": plan, "interval": interval, "id": price, "again": again}
-
-    def offer():
-        return json.loads(call("GET", "/api/billing/offers")[2])["offers"]["studio"]["month"]
-
-    # Until the admin picks, the env file sells; the admin sees the renewing prices of Paddle to pick from
-    status, body = prices()
-    check(status == 200 and body["fromEnv"] is True and place("studio", "month", "pri_studio_month", "pri_studio_month_again") in body["places"], f"the env prices show, got {body}")
-    ids_ = [item["id"] for item in body["available"]]
-    check("pri_studio_month_new" in ids_ and "pri_studio_once" not in ids_ and "pri_studio_archived" not in ids_, f"only active prices that renew can be picked, got {ids_}")
-    check(prices(cookie=new_account("prices.stranger@example.com"))[0] == 404 and prices("elsewhere")[0] == 400, "only the admin, only the two environments")
+    # The way of before changes nothing, and it doesn't move the payments to the environment it names
+    for sell in ([{"plan": "studio", "interval": "month", "id": "pri_studio_month_new", "again": ""}], None):
+        status, _, text = call("POST", "/api/admin/payments", {"environment": "production", "sell": sell}, cookie=admin, extra=page.head)
+        check(status == 400 and page.get()[1]["environment"] == "sandbox" and page.plan("studio")["prices"]["sandbox"]["month"] == first, f"prices don't change with the payments, got {status} {text}")
 
     # Paddle is asked about each one before it is kept
-    rest = [place("studio", "year", "pri_studio_year"), place("live", "month", "pri_live_month"), place("live", "year", "pri_live_year")]
-    check(sell([place("studio", "month", "pri_studio_archived"), *rest])[1].get("error") == "price_not_sold", "an archived price isn't sold")
-    check(sell([place("studio", "month", "pri_studio_once"), *rest])[1].get("error") == "price_not_sold", "nor one that doesn't renew")
-    check(sell([place("studio", "month", "pri_studio_year"), *rest])[1].get("error") == "price_not_sold", "nor a yearly price as the monthly one")
-    check(sell([place("studio", "month", "pri_studio_month_new", "pri_studio_month_again"), *rest])[1].get("error") == "price_not_same", "the price without the trial costs the same")
-    check(sell([place("studio", "month", "pri_studio_month_new", "pri_studio_month"), *rest])[1].get("error") == "price_not_same", "and has no trial")
-    check(sell([place("solo", "month", "pri_studio_month_new"), *rest])[0] == 400 and sell([*rest, *rest])[0] == 400 and sell([])[0] == 400, "paid plans only, each place once")
+    check(error(page.sell_for("studio", "pri_studio_archived", year)) == (400, "price_not_sold", "pri_studio_archived"), "an archived price isn't sold")
+    check(error(page.sell_for("studio", "pri_studio_once", year)) == (400, "price_not_sold", "pri_studio_once"), "nor one that doesn't renew")
+    check(error(page.sell_for("studio", "pri_studio_nowhere", year)) == (400, "price_not_sold", "pri_studio_nowhere"), "nor one Paddle doesn't know")
+    check(error(page.sell_for("studio", "pri_studio_month_new:pri_studio_month_again", year)) == (400, "price_not_same", "pri_studio_month_again"), "the price without the trial costs the same")
+    check(error(page.sell_for("studio", "pri_studio_month_new:pri_studio_month", year)) == (400, "price_not_same", "pri_studio_month"), "and has no trial")
     check(offer()["cents"] == 4900, "nothing changed meanwhile")
 
     # A subscriber on the old price before the change
     keeper = new_account("prices.keeper@example.com")
     customer = json.loads(call("POST", "/api/billing/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}, cookie=keeper)[2])["customerId"]
     paddle["subscriptions"]["sub_old_price"] = subscription("sub_old_price", customer, "pri_studio_month")
-    check(send_event("subscription.created", paddle["subscriptions"]["sub_old_price"]) == 200, "a subscription on the env price")
+    check(send_event("subscription.created", paddle["subscriptions"]["sub_old_price"]) == 200, "a subscription on the first price")
+    reader = main_sql("SELECT email FROM users WHERE is_admin AND email IS NOT NULL LIMIT 1")
+    before = len(code_mails(reader, "payments_changed"))
 
     try:
-        status, _ = sell([place("studio", "month", "pri_studio_month_new", "pri_studio_month_new_again"), *rest])
-        check(status == 200 and prices()[1]["fromEnv"] is False, "the admin picks a cheaper Studio")
+        status, body = page.sell_for("studio", "pri_studio_month_new:pri_studio_month_new_again", year)
+        check(status == 200, f"a cheaper Studio, got {status} {body}")
         check(offer()["cents"] == 3900, f"the landing shows it at once, got {offer()}")
         status, _, text = call("POST", "/api/billing/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}, cookie=new_account("prices.buyer@example.com"))
         check(status == 200 and json.loads(text)["priceId"] == "pri_studio_month_new", f"a checkout sells it, got {status} {text}")
+        wait_until(lambda: not reader or len(code_mails(reader, "payments_changed")) == before + 1, "without a second step the admin still hears of it")
 
-        # The old price is sold no more, but its subscriptions still come in with their plan
+        # The old price is sold no more, but its subscriptions still come in with their plan, and their page says what they pay
         paddle["subscriptions"]["sub_old_price"] = dict(paddle["subscriptions"]["sub_old_price"], status="past_due", updated_at=stamp())
         check(send_event("subscription.updated", paddle["subscriptions"]["sub_old_price"]) == 200, "the old subscription misses a payment")
-        check(main_sql("SELECT status FROM billing_subscriptions WHERE id = 'sub_old_price'") == "past_due", "the change is taken")
+        check(main_sql("SELECT status || ' ' || price_id || ' ' || price_cents || ' ' || currency FROM billing_subscriptions WHERE id = 'sub_old_price'") == "past_due pri_studio_month 4900 USD", "the change is taken")
         check(main_sql("SELECT plan FROM users WHERE email = 'prices.keeper@example.com'") == "studio", "and it keeps Studio")
+        shown = json.loads(call("GET", "/api/billing", cookie=keeper)[2])
+        check(shown["subscription"]["cents"] == 4900 and shown["offers"]["studio"]["month"]["cents"] == 3900, f"it pays its own price, got {shown['subscription']}")
     finally:
-        status, _ = sell(None)
+        status, body = page.sell_for("studio", month, year)
 
-    check(status == 200 and prices()[1]["fromEnv"] is True and offer()["cents"] == 4900, "back to the env file")
-    check("pri_studio_month_new" in main_sql("SELECT prices->'sandbox'->'old' FROM site_settings"), "and the picked price is kept as old")
+    check(status == 200 and page.plan("studio")["prices"]["sandbox"]["month"] == first and offer()["cents"] == 4900, f"the first price may come back to its plan, got {status} {body}")
+    check("pri_studio_month_new" in main_sql("SELECT prices->'sandbox'->'old' FROM site_settings"), "and the other one is kept as old")

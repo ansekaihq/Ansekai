@@ -187,6 +187,36 @@ namespace
         ANSEKAI_CHECK(router.handle(request).status == 500);
     }
 
+    void router_asks_its_guard()
+    {
+        Router router;
+        int ran = 0;
+        int heard = 0;
+
+        router.add("POST", "/slow", [&ran](const Request &) { return ran++, Response{.status = 201}; }, ansekai::http::RouteMode::Blocking);
+        router.add("POST", "/quick", [&ran](const Request &) { return ran++, Response{}; });
+
+        Request request;
+        request.method = "POST";
+        request.path = "/slow";
+        ANSEKAI_CHECK(router.handle(request).status == 201 && router.routes().size() == 2);
+
+        // It answers in place of the handler, only where waiting for it is allowed
+        router.set_guard([](const Request &) { return ansekai::http::Guarded{.stop = ansekai::http::error_response(403, "no")}; });
+        ANSEKAI_CHECK(router.handle(request).status == 403 && ran == 1);
+        request.path = "/quick";
+        ANSEKAI_CHECK(router.handle(request).status == 200 && ran == 2);
+
+        // Or hears what the handler answered. What goes wrong with it there changes nothing for the client
+        request.path = "/slow";
+        router.set_guard([&heard](const Request &) { return ansekai::http::Guarded{.answered = [&heard](const Response &answer) { heard = answer.status; throw std::runtime_error("test"); }}; });
+        ANSEKAI_CHECK(router.handle(request).status == 201 && ran == 3 && heard == 201);
+
+        // One that can't decide lets nothing through
+        router.set_guard([](const Request &) -> ansekai::http::Guarded { throw std::runtime_error("test"); });
+        ANSEKAI_CHECK(router.handle(request).status == 500 && ran == 3);
+    }
+
     void writes_the_head()
     {
         Response response{.body = "abc"};
@@ -211,6 +241,7 @@ int main()
     refuses_big_requests();
     reads_connection_close();
     router_finds_handlers_and_errors();
+    router_asks_its_guard();
     writes_the_head();
 
     std::puts("ok");
