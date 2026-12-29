@@ -7,6 +7,7 @@ const paths: Record<ServiceId | "search" | "back" | "down", string> = {
   plugins: "M9 4a2 2 0 014 0v2h4v4h2a2 2 0 010 4h-2v5h-5v-2a2 2 0 00-4 0v2H4v-5h2a2 2 0 000-4H4V6h5z",
   realtime: "M3 12h4l3-7 4 14 3-7h4",
   files: "M12 4v11M7 11l5 5 5-5M5 20h14",
+  mails: "M4 6h16v12H4zM4 8l8 5.5L20 8",
   loops,
   mixed: loops,
   search: "M17.5 11a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0zM16 16l4 4",

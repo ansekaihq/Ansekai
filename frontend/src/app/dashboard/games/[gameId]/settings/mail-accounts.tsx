@@ -7,8 +7,10 @@ import { Segmented } from "@/components/ui/segmented";
 import { timeAgo } from "@/lib/format";
 
 import styles from "../game.module.css";
-import { guessPerDay, saveErrors, stageText } from "../mail/words";
+import { guessPerDay, readyErrors, saveErrors, stageText, testErrors } from "../mail/words";
 import own from "./mail-accounts.module.css";
+import { ReadyAddress } from "./ready-address";
+import { askReady, type ReadyMail } from "./ready";
 
 export type Account = {
   id: string;
@@ -28,11 +30,14 @@ export type Account = {
   lastSentAt: string | null;
   sentToday: number;
   waiting: number;
+  kind?: "own" | "ready"; // Ours below our domain, or the mail account of the developer. Older servers only know the second
+  replyTo?: string;
+  textsRestUntil?: string | null;
 };
 
-type Page = { accounts: Account[]; most: number; testTo: string };
+type Page = { accounts: Account[]; most: number; testTo: string; ready?: boolean };
 type Form = { accountId: string; address: string; senderName: string; host: string; port: string; username: string; password: string; perDay: string };
-type TestState = { state: "waiting" | "sent" | "unsure" | "failed"; stage: string; code: number | null };
+export type TestState = { state: "waiting" | "sent" | "unsure" | "failed"; stage: string; code: number | null; to?: string };
 
 const empty: Form = { accountId: "", address: "", senderName: "", host: "", port: "465", username: "", password: "", perDay: "" };
 const ports = ["465", "587", "2525"];
@@ -41,11 +46,13 @@ const looks = 290; // A mail server that takes its time has two minutes, and a l
 
 export function MailAccounts({ gameId }: { gameId: string }) {
   const [page, setPage] = useState<Page | null>(null);
+  const [ready, setReady] = useState<ReadyMail | null>(null);
   const [missing, setMissing] = useState(false);
   const [form, setForm] = useState<Form | null>(null);
   const [removing, setRemoving] = useState<Account | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [readyError, setReadyError] = useState("");
   const [tests, setTests] = useState<Record<string, TestState>>({});
   const dialog = useRef<HTMLDialogElement>(null);
 
@@ -54,9 +61,11 @@ export function MailAccounts({ gameId }: { gameId: string }) {
 
     fetch(`/api/game/mail?id=${gameId}`)
       .then(async (response) => {
-        const body = response.ok ? await response.json() : null;
+        const body: Page | null = response.ok ? await response.json() : null;
+        const ours = body?.ready ? await askReady(gameId) : null;
 
         if (here) {
+          setReady(ours);
           setPage(body);
           setMissing(!body);
         }
@@ -74,8 +83,11 @@ export function MailAccounts({ gameId }: { gameId: string }) {
     }
   }, [form]);
 
+  const ours = page?.accounts.find((account) => account.kind === "ready");
+  const tellOurs = (word: string) => setReadyError(readyErrors[word] ?? saveErrors[word] ?? "That didn't work. Try again.");
+
   // Send a change, the answer is the page as it is now
-  async function change(route: "save" | "delete" | "main", body: object): Promise<boolean> {
+  async function change(route: "save" | "ready" | "delete" | "main", body: object, tell?: (wrong: string) => void): Promise<boolean> {
     setPending(true);
     setError("");
 
@@ -84,22 +96,30 @@ export function MailAccounts({ gameId }: { gameId: string }) {
       const answer = await response.json();
 
       if (!response.ok) {
-        setError(saveErrors[answer.error] ?? "Saving didn't work. Try again.");
+        (tell ?? ((wrong) => setError(saveErrors[wrong] ?? readyErrors[wrong] ?? "Saving didn't work. Try again.")))(String(answer.error));
         return false;
       }
 
       setPage(answer);
       return true;
     } catch {
-      setError("Saving didn't work. Try again.");
+      (tell ?? (() => setError("Saving didn't work. Try again.")))("");
       return false;
     } finally {
       setPending(false);
     }
   }
 
-  async function test(account: Account) {
-    const show = (state: TestState) => setTests((current) => ({ ...current, [account.id]: state }));
+  // What the main server says about our address changes with every mail and every change of it
+  async function lookAgain() {
+    const ours = await askReady(gameId);
+
+    setReady((current) => ours ?? current);
+  }
+
+  async function test(account: Account, to?: string) {
+    const tell = account === ours ? setReadyError : setError;
+    const show = (state: TestState) => setTests((current) => ({ ...current, [account.id]: { ...state, to } }));
 
     show({ state: "waiting", stage: "", code: null });
 
@@ -107,17 +127,17 @@ export function MailAccounts({ gameId }: { gameId: string }) {
       const response = await fetch("/api/game/mail/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gameId, accountId: account.id, language: "en" }),
+        body: JSON.stringify({ gameId, accountId: account.id, language: "en", ...(to ? { to } : {}) }),
       });
       const body = await response.json();
 
       if (!response.ok) {
-        setError(body.error === "too_many_requests" ? "Ten tests an hour are the most. Try again later." : body.error === "test_waits" ? "The last test is still on its way." : "The test didn't start.");
+        tell(testErrors[body.error] ?? "The test didn't start.");
         setTests((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== account.id)));
         return;
       }
 
-      setError("");
+      tell("");
 
       for (let look = 0; look < looks; look++) {
         await new Promise((resolve) => setTimeout(resolve, askEvery));
@@ -132,6 +152,10 @@ export function MailAccounts({ gameId }: { gameId: string }) {
 
           if (now.ok) {
             setPage(await now.json());
+          }
+
+          if (to) {
+            await lookAgain();
           }
 
           return;
@@ -164,13 +188,72 @@ export function MailAccounts({ gameId }: { gameId: string }) {
   const set = (change: Partial<Form>) => setForm((current) => current && { ...current, ...change });
   const editing = page.accounts.find((account) => account.id === form?.accountId);
   const moved = !!editing && !!form && (editing.host !== form.host.trim().toLowerCase() || String(editing.port) !== form.port || editing.username !== form.username);
-  const full = page.accounts.length >= page.most;
+  const accounts = page.accounts.filter((account) => account !== ours);
+  const full = accounts.length >= page.most;
 
   return (
     <>
+      {ready && (
+        <ReadyAddress
+          ready={ready}
+          account={ours}
+          test={ours && tests[ours.id]}
+          error={readyError}
+          pending={pending}
+          onTest={(to) => ours && test(ours, to)}
+          onMain={() => {
+            setReadyError("");
+
+            if (ours) {
+              void change("main", { accountId: ours.id }, tellOurs);
+            }
+          }}
+          onChange={(change) => setReady((current) => current && { ...current, ...change })}
+          onRemove={async () => {
+            setReadyError("");
+
+            if (ours && (await change("delete", { accountId: ours.id }, tellOurs))) {
+              await lookAgain();
+            }
+          }}
+          onSave={async (body) => {
+            let wrong = "";
+
+            if (await change("ready", body, (word) => (wrong = word || "failed"))) {
+              setReadyError("");
+              await lookAgain();
+            }
+
+            return wrong;
+          }}
+        />
+      )}
+
+      {!ready && ours && (
+        <section className={styles.card}>
+          <h2>Address from Ansekai</h2>
+          <div className={own.account}>
+            <div className={own.head}>
+              <span className={own.who}>
+                <b>{ours.address}</b>
+                <small>Addresses from Ansekai are turned off right now, so nothing goes out from it. Mails that wait go out if they are turned on again within three days.</small>
+              </span>
+              <span className={own.tags}>
+                <i className={own.wait}>Turned off</i>
+              </span>
+            </div>
+            <div className={own.rowActions}>
+              <button className={own.remove} type="button" onClick={() => setRemoving(ours)}>
+                Remove
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
       <section className={styles.card}>
         <div className={styles.cardHead}>
-          <h2>Addresses</h2>
+          <h2>{ready || ours ? "Your own mail accounts" : "Addresses"}</h2>
           <button
             className={own.add}
             type="button"
@@ -185,16 +268,16 @@ export function MailAccounts({ gameId }: { gameId: string }) {
         </div>
 
         <p className={styles.hint}>
-          {page.accounts.length === 0
-            ? "Mails go out through your mail account, never through ours. Your provider decides how many it takes, we set no monthly limit."
+          {accounts.length === 0
+            ? "Connect the mail account you have, its provider decides how many mails it takes. We set no monthly limit and they cost nothing here."
             : full
               ? `Your plan connects ${page.most === 1 ? "one address" : `${page.most} addresses`} in a game.`
               : "One address for each job, like no-reply for codes and another one for gifts."}
         </p>
 
-        {page.accounts.length > 0 && (
+        {accounts.length > 0 && (
           <ul className={own.list}>
-            {page.accounts.map((account) => (
+            {accounts.map((account) => (
               <Row
                 key={account.id}
                 account={account}
@@ -314,7 +397,7 @@ export function MailAccounts({ gameId }: { gameId: string }) {
         <ConfirmDialog
           title="Remove this address?"
           subject={removing.address}
-          text={removing.waiting > 0 ? `${removing.waiting} mails that wait for it are gone with it.` : "Your game can't send from it any more. The account at your provider stays as it is."}
+          text={removing.waiting > 0 ? `${removing.waiting} mails that wait for it are gone with it.` : removing.kind === "ready" ? "Your game can't send from it any more. The name stays with this game." : "Your game can't send from it any more. The account at your provider stays as it is."}
           action="Remove"
           pending={pending}
           onConfirm={async () => {

@@ -15,11 +15,12 @@ type PlanPickerProps = {
   subscription: Subscription | null;
   yearly: boolean; // Paddle sells years too
   offers: Offers | null; // Prices and trials as Paddle sells them
+  mails: boolean; // Games can write from an address of ours, the plans say how much a day
   custom: CustomPlan | null; // Game jams give the account more, then none of the three is all it has
 };
 
 // Every change goes through the payment page, a plan never changes with one click
-export function PlanPicker({ current, subscription, yearly, offers, custom }: PlanPickerProps) {
+export function PlanPicker({ current, subscription, yearly, offers, mails, custom }: PlanPickerProps) {
   const [interval, pickInterval] = useState<Interval>(subscription?.interval ?? "month");
   const currentIndex = plans.findIndex((plan) => plan.id === current);
 
@@ -57,7 +58,7 @@ export function PlanPicker({ current, subscription, yearly, offers, custom }: Pl
               <p className={styles.note}>{free ? plan.note : trial ? `${trial}, then ${priceText(plan.id, interval, offers)} ${everyText(interval)}` : everyText(interval)}</p>
 
               <ul className={styles.perks}>
-                {plan.perks.map((perk) => (
+                {[...plan.perks, ...(mails && plan.mailsADay > 0 ? [`${plan.mailsADay.toLocaleString("en")} mails a day from an address of ours`] : [])].map((perk) => (
                   <li key={perk}>{perk}</li>
                 ))}
               </ul>
@@ -82,7 +83,7 @@ export function PlanPicker({ current, subscription, yearly, offers, custom }: Pl
 
       <p className={styles.billing}>
         {subscription && "A subscription keeps its plan until it ends. To move to another plan or to yearly, cancel it above: you keep it until the end of the period, then you can pick a new one. "}
-        Payments go through Paddle, who also handles the taxes and sends the invoices. Use above your plan is charged once a month, after the month ends.
+        Payments go through Paddle, who also handles the taxes and sends the invoices. Use above your plan is charged every week, once it is more than a dollar.
       </p>
     </>
   );

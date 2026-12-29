@@ -8,6 +8,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { contrast, lettersOn } from "@/lib/color";
 
+import { PickTester } from "../../settings/pick-tester";
+import type { Tester } from "../../settings/ready";
 import { stackOf } from "../fonts";
 import { PartView } from "../mail-view";
 import view from "../mail-view.module.css";
@@ -29,7 +31,7 @@ import {
   type PartType,
   type Template,
 } from "../templates";
-import { stageText } from "../words";
+import { stageText, testErrors } from "../words";
 import { addPart, changePart, contentOf, copyPart, designOf, entity, mostParts, movePart, partsOf, partWith, putPart, removePart, unwritten, useDraft, withParameter, type Draft } from "./draft";
 import { LanguagePicker, Layers, Parameters, Settings, WholeMail, type DrawerName } from "./drawers";
 import own from "./editor.module.css";
@@ -48,6 +50,7 @@ type EditorProps = {
   feet: Record<string, Foot>;
   today: boolean; // The server of the game knows fonts, QR codes, and addresses and heights of pictures
   account: { id: string; address: string } | null; // The one tests go through
+  testers: Tester[]; // Who may get one from an address of ours, empty for an own account
 };
 
 type Note = { text: string; bad?: boolean };
@@ -60,7 +63,7 @@ const offeredForCodes: PartType[] = ["image", "line", "space"];
 const hidesViolet = (color: string) => contrast("#3c2ee0", color) < 4; // The parameters in a text have the color of the letters there
 const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
 
-export function Editor({ gameId, start, id, codes, feet, today, account }: EditorProps) {
+export function Editor({ gameId, start, id, codes, feet, today, account, testers }: EditorProps) {
   const router = useRouter();
   const { draft, change: edit, undo, redo, canUndo, canRedo } = useDraft(start);
   const [saved, setSaved] = useState({ id, draft: start });
@@ -69,6 +72,7 @@ export function Editor({ gameId, start, id, codes, feet, today, account }: Edito
   const [drawer, setDrawer] = useState<DrawerName | null>(null);
   const [phone, setPhone] = useState(false);
   const [looking, setLooking] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [real, setReal] = useState("");
   const [note, setNote] = useState<Note | null>(null);
   const [pending, setPending] = useState(false);
@@ -321,7 +325,7 @@ export function Editor({ gameId, start, id, codes, feet, today, account }: Edito
     }
   }
 
-  async function test() {
+  async function test(to?: string) {
     const now = dirty || saved.id === "" ? await save() : saved.id;
 
     if (!now || !account) {
@@ -329,14 +333,14 @@ export function Editor({ gameId, start, id, codes, feet, today, account }: Edito
     }
 
     setPending(true);
-    setNote({ text: "Sending it to you..." });
+    setNote({ text: to ? `Sending it to ${to}...` : "Sending it to you..." });
 
     try {
-      const { ok, answer } = await send("test", { accountId: account.id, language: shown, ...(codes ? { codes: codes.kind } : { templateId: now }) });
+      const { ok, answer } = await send("test", { accountId: account.id, language: shown, ...(codes ? { codes: codes.kind } : { templateId: now }), ...(to ? { to } : {}) });
 
       if (!ok) {
         setNote({
-          text: answer.error === "too_many_requests" ? "Ten tests an hour are the most. Try again later." : answer.error === "test_waits" ? "The last test is still on its way." : "The test didn't start.",
+          text: testErrors[answer.error] ?? "The test didn't start.",
           bad: true,
         });
         return;
@@ -349,7 +353,7 @@ export function Editor({ gameId, start, id, codes, feet, today, account }: Edito
         const state = response.ok ? await response.json() : { state: "waiting" };
 
         if (state.state !== "waiting") {
-          setNote(state.state === "sent" ? { text: "Your mail server took it. Look into your inbox." } : { text: stageText(state.stage, state.code), bad: true });
+          setNote(state.state === "sent" ? { text: to ? "It is on its way. Look into the spam folder too." : "Your mail server took it. Look into your inbox." } : { text: stageText(state.stage, state.code), bad: true });
           return;
         }
       }
@@ -523,8 +527,8 @@ export function Editor({ gameId, start, id, codes, feet, today, account }: Edito
           <Icon name="eye" />
         </button>
         {account ? (
-          <button className={own.quiet} type="button" disabled={pending} onClick={test}>
-            Send it to me
+          <button className={own.quiet} type="button" disabled={pending} onClick={() => (testers.length > 1 ? setPicking(true) : test(testers[0]?.address))}>
+            {testers.length > 1 ? "Send a test" : "Send it to me"}
           </button>
         ) : (
           <Link className={own.quiet} href={`/dashboard/games/${gameId}/settings?tab=mail`} onClick={(event) => leave(event, `/dashboard/games/${gameId}/settings?tab=mail`)}>
@@ -750,6 +754,7 @@ export function Editor({ gameId, start, id, codes, feet, today, account }: Edito
         {note?.text}
       </p>
 
+      {picking && <PickTester testers={testers} onPick={test} onClose={() => setPicking(false)} />}
       {leaving !== null && (
         <ConfirmDialog
           title="Leave without saving?"

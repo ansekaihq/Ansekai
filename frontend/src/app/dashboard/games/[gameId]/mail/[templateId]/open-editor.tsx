@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import type { Account } from "../../settings/mail-accounts";
+import { askReady, readersOf, type Tester } from "../../settings/ready";
 import { SmallMail } from "../mail-view";
 import { isCodeKind, isOfToday, starters, type Content, type Template, type TemplatesPage } from "../templates";
 import { keyed, type Draft } from "./draft";
@@ -11,7 +12,7 @@ import { Editor, type Codes } from "./editor";
 import own from "./editor.module.css";
 import { Icon } from "./icons";
 
-type Ready = { page: TemplatesPage; account: { id: string; address: string } | null; draft: Draft | null; codes?: Codes };
+type Ready = { page: TemplatesPage; account: { id: string; address: string } | null; testers: Tester[]; draft: Draft | null; codes?: Codes };
 
 const draftOf = (name: string, content: Content): Draft => ({ ...content, name, rows: keyed(content.rows) });
 
@@ -46,11 +47,13 @@ export function OpenEditor({ gameId, templateId }: { gameId: string; templateId:
       const template = one ? ((await one.json()).template as Template) : null;
       const kind = isCodeKind(templateId) ? page.codes.find((code) => code.kind === templateId) : undefined;
       const account = accounts.find((item) => item.main) ?? accounts[0] ?? null;
+      const testers = account?.kind === "ready" ? readersOf(await askReady(gameId)) : [];
 
       if (here) {
         setReady({
           page,
           account: account && { id: account.id, address: account.address },
+          testers,
           draft: template
             ? draftOf(template.name, template.content)
             : kind
@@ -104,5 +107,5 @@ export function OpenEditor({ gameId, templateId }: { gameId: string; templateId:
     );
   }
 
-  return <Editor gameId={gameId} id={templateId === "new" ? "" : templateId} start={ready.draft} codes={ready.codes} feet={ready.page.feet} today={!!ready.page.fonts} account={ready.account} />;
+  return <Editor gameId={gameId} id={templateId === "new" ? "" : templateId} start={ready.draft} codes={ready.codes} feet={ready.page.feet} today={!!ready.page.fonts} account={ready.account} testers={ready.testers} />;
 }

@@ -20,6 +20,7 @@ export type Site = {
   unlimited?: boolean; // Everyone has every limit lifted, there are no plans to buy
   preRegistration?: boolean; // A sign up leaves a request that the admin lets in
   planRequests?: boolean; // Accounts may ask the admin for a plan with a form
+  readyMail?: boolean; // Games can write to their players from an address of ours
   docsUrl?: string; // The docs of this site, empty hides the link of the landing
   legal?: Legal; // Who sells through this site, the legal pages name it
 };

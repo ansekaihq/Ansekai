@@ -43,10 +43,10 @@ export const panelChart = [38, 42, 40, 47, 55, 52, 61, 68, 64, 73, 79, 76, 84, 9
 
 export type PlanId = "solo" | "studio" | "live";
 
-export const plans: { id: PlanId; name: string; action: string; featured?: boolean; price: string; note: string; perks: string[] }[] = [
-  { id: "solo", name: "Solo", action: "Start for free", price: "$0", note: "For your first game", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "1 million plugin runs a month", "$2 of use included a month", "Files up to 50 MB", "Mails from 1 address of your own", "Every module, any region"] },
-  { id: "studio", name: "Studio", action: "Choose Studio", featured: true, price: "$49", note: "per month", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "10 million plugin runs a month", "$20 of use included a month", "Files up to 1 GB", "Mails from 5 addresses a game", "Every module, any region"] },
-  { id: "live", name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "100 million plugin runs a month", "$75 of use included a month", "Files up to 5 GB", "Mails from 100 addresses a game", "Every module, any region"] },
+export const plans: { id: PlanId; name: string; action: string; featured?: boolean; price: string; note: string; perks: string[]; mailsADay: number }[] = [
+  { id: "solo", mailsADay: 0, name: "Solo", action: "Start for free", price: "$0", note: "For your first game", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "1 million plugin runs a month", "$2 of use included a month", "Files up to 50 MB", "Mails from 1 address of your own", "Every module, any region"] },
+  { id: "studio", mailsADay: 1000, name: "Studio", action: "Choose Studio", featured: true, price: "$49", note: "per month", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "10 million plugin runs a month", "$20 of use included a month", "Files up to 1 GB", "Mails from 5 addresses a game", "Every module, any region"] },
+  { id: "live", mailsADay: 10000, name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "100 million plugin runs a month", "$75 of use included a month", "Files up to 5 GB", "Mails from 100 addresses a game", "Every module, any region"] },
 ];
 
 // What each plan gives in numbers, the payment page shows them before and after like stats after a level up

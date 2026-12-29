@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { getBilling, getCurrentUser, getJams } from "@/lib/auth";
+import { getSite } from "@/lib/site";
 
 import { PlanPicker } from "./plan-picker";
 import styles from "./plans.module.css";
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 };
 
 async function Plans() {
-  const [user, billing] = await Promise.all([getCurrentUser(), getBilling()]);
+  const [user, billing, site] = await Promise.all([getCurrentUser(), getBilling(), getSite()]);
 
   if (!user) {
     redirect("/login");
@@ -31,7 +32,7 @@ async function Plans() {
   return (
     <>
       {billing.enabled && <SubscriptionCard subscription={subscription} others={billing.otherSubscriptions} charges={billing.charges} offers={billing.offers} />}
-      <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} offers={billing.enabled ? billing.offers : null} custom={user.custom ?? null} />
+      <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} offers={billing.enabled ? billing.offers : null} mails={site.readyMail === true} custom={user.custom ?? null} />
     </>
   );
 }

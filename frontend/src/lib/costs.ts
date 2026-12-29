@@ -9,6 +9,7 @@ export type Services = {
   realtime?: { readBytes: number; readDollars: number; writeBytes: number; writeDollars: number; dollars: number };
   files?: { downloadBytes: number; dollars: number };
   loops?: Ticks;
+  mails?: { count: number; dollars: number }; // Over an address of ours
   mixed?: Ticks; // Loops and rooms from before they were counted apart
 };
 
@@ -45,11 +46,12 @@ export const services: { id: ServiceId; name: string; color: string }[] = [
   { id: "realtime", name: "Realtime Database", color: "#00b894" },
   { id: "files", name: "File downloads", color: "#f2a600" },
   { id: "loops", name: "Loops", color: "#ee7fac" },
+  { id: "mails", name: "Mails", color: "#9a5b13" },
   { id: "mixed", name: "Loops and rooms", color: "#8d899a" },
 ];
 
 // The services that have days, in the order the server sends them
-export const dated = services.slice(0, 5);
+export const dated = services.slice(0, 6);
 
 export function costOf(game: CostsGame, service: ServiceId) {
   return game.services[service]?.dollars ?? 0;
@@ -127,6 +129,10 @@ export function factsOf(used: Services, service: ServiceId): Fact[] {
 
   if (service === "files" && used.files) {
     return [{ what: "Downloaded by players", dollars: used.files.dollars, used: bytes(used.files.downloadBytes), price: "$0.08 a GB" }];
+  }
+
+  if (service === "mails" && used.mails) {
+    return [{ what: "Sent from an Ansekai address", dollars: used.mails.dollars, used: many(used.mails.count), price: "$0.20 a thousand" }];
   }
 
   const loops = service === "rooms" || service === "loops" || service === "mixed" ? used[service] : undefined;

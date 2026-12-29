@@ -22,7 +22,7 @@ type Usage = {
     gameDollars: number; // This game so far
     spentDollars: number; // Every game of the account so far, without the plan
     estimatedDollars: number; // The use of every game at the end of the month, without the plan
-    estimate: { traffic: number; plugins: number; loops: number; downloads: number };
+    estimate: { traffic: number; plugins: number; loops: number; downloads: number; mails?: number }; // A server of 1.24 knows no mails
     monthEnd: string;
   };
   prices: { cpuSecond: number; megabyteMinute: number; millionTicks: number; millionRuns: number };
@@ -131,6 +131,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
     { label: "Plugins", value: bill.estimate.plugins },
     { label: "Loops", value: bill.estimate.loops },
     { label: "File downloads", value: bill.estimate.downloads },
+    { label: "Mails", value: bill.estimate.mails ?? 0 },
   ];
 
   return (

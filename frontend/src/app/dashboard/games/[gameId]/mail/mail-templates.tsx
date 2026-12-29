@@ -89,10 +89,8 @@ export function MailTemplates({ gameId }: { gameId: string }) {
       <section className={own.group}>
         <h2>Your templates</h2>
         <p>
-          Your code or Kumi sends them by name.
-          {page.reach.players > 0 &&
-            page.reach.verified < page.reach.players &&
-            ` ${page.reach.verified.toLocaleString("en")} of ${page.reach.players.toLocaleString("en")} players can get them, the others didn't prove their email yet.`}
+          Your code or Kumi sends them by name. Only players who proved their email get them
+          {page.reach.players > 0 && page.reach.verified < page.reach.players ? `, ${page.reach.verified.toLocaleString("en")} of ${page.reach.players.toLocaleString("en")} right now` : ""}.
         </p>
 
         <ul className={own.cards}>
@@ -136,7 +134,7 @@ export function MailTemplates({ gameId }: { gameId: string }) {
 
       <section className={own.group}>
         <h2>Mails with codes</h2>
-        <p>They go out by themselves when a player asks for one. The words are ours, the look is yours.</p>
+        <p>They go out by themselves when a player asks for one, also to an email nobody proved yet. The words are ours, the look is yours.</p>
 
         <ul className={own.cards}>
           {page.codes.map((code) => (
@@ -174,17 +172,20 @@ export function MailTemplates({ gameId }: { gameId: string }) {
 // Why no mail goes out right now, if none does
 function MailNote({ accounts, settings }: { accounts: Account[]; settings: string }) {
   const main = accounts.find((account) => account.main);
-  const stopped = accounts.find((account) => account.tested && !account.overPlan && account.restUntil !== null);
-  const say =
+  // An address of ours rests for a moment all the time, its page in the settings tells when something is wrong
+  const stopped = accounts.find((account) => account.kind !== "ready" && account.tested && !account.overPlan && account.restUntil !== null);
+  const say: { title: string; text: string; action: string } | null =
     accounts.length === 0
-      ? { title: "No address is connected yet", text: "Design your templates already. Mails and codes go out once you connect your own mail account.", action: "Connect an address" }
+      ? { title: "No address is connected yet", text: "Design your templates already. Mails and codes go out once this game has an address to send from.", action: "Get an address" }
       : stopped
         ? {
             title: `${stopped.address} stopped`,
             text: `${stageText(stopped.lastStage ?? "", stopped.lastCode)}${stopped.waiting > 0 ? ` ${stopped.waiting.toLocaleString("en")} ${stopped.waiting === 1 ? "mail waits" : "mails wait"}.` : ""}`,
             action: "Open the settings",
           }
-        : main && !main.tested
+        : !main
+          ? { title: "No address sends the codes yet", text: "The one you have only sends tests on your plan. Connect one of your own, or get Studio.", action: "Open the settings" }
+          : !main.tested
           ? { title: `${main.address} isn't tested yet`, text: "Nothing goes out through it before one test arrived.", action: "Send a test" }
           : null;
 

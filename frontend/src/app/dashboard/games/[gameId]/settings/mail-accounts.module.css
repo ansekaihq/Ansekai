@@ -4,6 +4,10 @@
   background: var(--card);
 }
 
+.add {
+  flex: none;
+}
+
 .add,
 .save,
 .actions button,
@@ -240,6 +244,278 @@
   margin-top: 1.4rem;
 }
 
+.quota {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.wide {
+  position: relative;
+  display: block;
+  height: 0.75rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e2dccf;
+}
+
+.wide i {
+  position: absolute;
+  inset-block: 0;
+}
+
+/* The part that waits for codes, it looks different also without its color */
+.kept {
+  right: 0;
+  border-left: 2px solid var(--page);
+  background: repeating-linear-gradient(135deg, #c9c2f5 0 5px, #dcd7fa 5px 10px);
+}
+
+.gone {
+  left: 0;
+  min-width: 0.4rem;
+  border-radius: 999px;
+  background: var(--brand);
+  transition: width 400ms var(--ease-out);
+}
+
+.gone[data-full="true"] {
+  background: #c97a12;
+}
+
+.numbers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem 1rem;
+  color: var(--ink-soft);
+}
+
+.numbers small {
+  font-size: 0.88rem;
+}
+
+.numbers b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.keptWord::before {
+  content: "";
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.4rem;
+  border-radius: 0.2rem;
+  background: repeating-linear-gradient(135deg, #c9c2f5 0 3px, #dcd7fa 3px 6px);
+  vertical-align: -0.05rem;
+}
+
+.more {
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.more button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brand);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.more button:hover {
+  text-decoration: underline;
+}
+
+.testers {
+  margin-top: 1.4rem;
+}
+
+.testers ul {
+  display: grid;
+  gap: 0.4rem;
+  list-style: none;
+}
+
+.testers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  padding: 0.6rem 0.6rem 0.6rem 1rem;
+  border-radius: 1rem;
+  background: var(--page);
+}
+
+.testers li span {
+  display: grid;
+  flex: 1 1 12rem;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.testers li b {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.testers li small {
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+.testers li button {
+  min-height: 2.2rem;
+  padding: 0 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.testers li button:hover {
+  background: var(--line);
+}
+
+.testers li button:disabled {
+  opacity: 0.45;
+}
+
+.invite {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+.invite input {
+  flex: 1;
+  min-width: 0;
+  height: 2.75rem;
+  padding: 0 1rem;
+  border: 2px solid transparent;
+  border-radius: 0.95rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+  font-size: 0.95rem;
+}
+
+.invite input:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.pick {
+  width: min(calc(100% - 2rem), 26rem);
+}
+
+.readers {
+  display: grid;
+  gap: 0.45rem;
+  list-style: none;
+}
+
+.readers button {
+  display: grid;
+  gap: 0.1rem;
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.readers button:hover:not(:disabled) {
+  background: #ecebff;
+}
+
+.readers button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.readers b {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.readers small {
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+.fields .whole {
+  grid-column: 1 / -1;
+}
+
+.fields .suffixed {
+  display: flex;
+  align-items: center;
+  border: 2px solid transparent;
+  border-radius: 0.95rem;
+  background: var(--page);
+  font-weight: inherit;
+}
+
+.fields .suffixed:focus-within {
+  border-color: var(--brand);
+}
+
+.fields .suffixed input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+}
+
+.suffixed i {
+  flex: none;
+  padding-right: 0.9rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+  font-style: normal;
+  font-weight: 400;
+}
+
+.fields textarea {
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border: 2px solid transparent;
+  border-radius: 0.95rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+  font-size: 0.95rem;
+  resize: vertical;
+}
+
+.fields textarea:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.answers {
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 0.95rem;
+  font-size: 0.95rem;
+}
+
+.ports small {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
 @media (max-width: 40rem) {
   .fields {
     grid-template-columns: minmax(0, 1fr);
@@ -251,7 +527,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bar i {
+  .bar i,
+  .gone {
     transition: none;
   }
 }

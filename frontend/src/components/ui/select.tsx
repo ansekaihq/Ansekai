@@ -17,7 +17,7 @@ type SelectProps = {
   onChange: (value: string) => void;
 };
 
-type Place = { left: number; top: number; width: number; up: boolean };
+type Place = { left: number; top: number; width: number; up: boolean; host: Element }; // Behind an open dialog nothing can be reached, there the list stands inside of it
 
 const listHeight = 260; // Above this much room under the button, the list opens upwards
 
@@ -41,7 +41,7 @@ export function Select({ label, value, options, placeholder = "Choose…", small
     const below = window.innerHeight - box.bottom;
     const up = below < listHeight && box.top > below;
 
-    setPlace({ left: box.left, top: up ? box.top - 6 : box.bottom + 6, width: Math.max(box.width, 140), up });
+    setPlace({ left: box.left, top: up ? box.top - 6 : box.bottom + 6, width: Math.max(box.width, 140), up, host: trigger.current.closest("dialog") ?? document.body });
   }, [open]);
 
   // A click, a wheel or a resize anywhere else closes it, the list never floats away from its button
@@ -179,7 +179,7 @@ export function Select({ label, value, options, placeholder = "Choose…", small
               </li>
             ))}
           </ul>,
-          document.body,
+          place.host,
         )}
     </>
   );

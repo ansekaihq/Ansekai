@@ -23,6 +23,7 @@ import { AdminEmail, AdminEmailMissing } from "./admin-email";
 import { AdminHero } from "./admin-hero";
 import { AdminLegal } from "./admin-legal";
 import { AdminAlerts } from "./admin-alerts";
+import { AdminMail } from "./admin-mail";
 import { AdminMetrics } from "./admin-metrics";
 import { AdminSecurity } from "./admin-security";
 import { AdminPayments } from "./admin-payments";
@@ -38,7 +39,7 @@ import { Operations, StoresBehind } from "./operations";
 import { PlanRequests } from "./plan-requests";
 import { PreRegistrations } from "./pre-registrations";
 
-type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "plan-requests" | "jams" | "incidents" | "operations" | "observe" | "stats";
+type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "plan-requests" | "mail" | "jams" | "incidents" | "operations" | "observe" | "stats";
 
 type Observed = {
   server: { name: string; role: string; region: string; software: string; format: number; uptime: number };
@@ -1139,6 +1140,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                   { href: `/${state.adminPath}/users`, icon: "users", label: words.users },
                   { href: `/${state.adminPath}/pre-registrations`, icon: "waitlist", label: words.preRegistrations },
                   { href: `/${state.adminPath}/plan-requests`, icon: "requests", label: words.planRequests },
+                  { href: `/${state.adminPath}/mail`, icon: "mail", label: words.mail },
                   { href: `/${state.adminPath}/jams`, icon: "jams", label: words.jams },
                   { href: `/${state.adminPath}/incidents`, icon: "incidents", label: words.incidents },
                   { href: `/${state.adminPath}/operations`, icon: "operations", label: words.operations },
@@ -1150,8 +1152,8 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
           />
 
           <div className={styles.content}>
-            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "stats" ? words.stats : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : tab === "plan-requests" ? words.planRequests : tab === "jams" ? words.jams : tab === "incidents" ? words.incidents : tab === "operations" ? words.operations : words.site}</h1>
-            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "stats" ? words.statsText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : tab === "plan-requests" ? words.planRequestsText : tab === "jams" ? words.jamsText : tab === "incidents" ? words.incidentsText : tab === "operations" ? words.operationsText : words.text}</p>
+            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "stats" ? words.stats : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : tab === "plan-requests" ? words.planRequests : tab === "mail" ? words.mail : tab === "jams" ? words.jams : tab === "incidents" ? words.incidents : tab === "operations" ? words.operations : words.site}</h1>
+            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "stats" ? words.statsText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : tab === "plan-requests" ? words.planRequestsText : tab === "mail" ? words.mailText : tab === "jams" ? words.jamsText : tab === "incidents" ? words.incidentsText : tab === "operations" ? words.operationsText : words.text}</p>
 
             {tab !== "setup" && <AdminEmailMissing words={words} adminPath={state.adminPath} />}
             {tab !== "operations" && <StoresBehind words={words.operationWords} adminPath={state.adminPath} />}
@@ -1159,6 +1161,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
             {tab === "docs" && <DocsEditor adminPath={state.adminPath} docsUrl={settings.docsUrl} words={words.docsWords} language={settings.language} />}
             {tab === "pre-registrations" && <PreRegistrations adminPath={state.adminPath} words={words.preWords} language={settings.language} open={settings.preRegistration} />}
             {tab === "plan-requests" && <PlanRequests adminPath={state.adminPath} words={words.planRequestWords} language={settings.language} open={state.planRequests ?? false} />}
+            {tab === "mail" && <AdminMail adminPath={state.adminPath} words={words.mailWords} language={settings.language} />}
             {tab === "jams" && <Jams adminPath={state.adminPath} words={words.jamWords} language={settings.language} />}
             {tab === "incidents" && <Incidents adminPath={state.adminPath} words={words.incidentWords} language={settings.language} />}
             {tab === "operations" && <Revenue adminPath={state.adminPath} words={words.revenueWords} language={settings.language} />}
