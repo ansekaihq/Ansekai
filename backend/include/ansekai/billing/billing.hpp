@@ -4,6 +4,7 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/http/router.hpp"
 
+#include <cstdint>
 #include <stop_token>
 #include <string>
 
@@ -29,6 +30,10 @@ namespace ansekai::billing
     // The longest gift: ten years
     constexpr int kMaxGiftMonths = 120;
 
+    // What one gift of balance may be, in cents
+    constexpr int64_t kMinGiftCents = 100;
+    constexpr int64_t kMaxGiftCents = 100000;
+
     enum class Gift
     {
         Done,
@@ -37,8 +42,14 @@ namespace ansekai::billing
         NotAbove // The account has this plan or a better one already
     };
 
-    // The admin gives an account a paid plan for some months without payment, it ends by itself; a gift of the plan that runs goes on after it
-    Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by);
+    // The admin gives an account a paid plan for some months without payment, it ends by itself; a gift of the plan that runs goes on after it.
+    // One with a source is given once, however often it is asked for: Done then says that the account has it. Its owner gets no mail from here, whoever
+    // gives it that way tells more than the name of the plan
+    Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by, const std::string &source = "");
+
+    // The admin gives an account balance without payment, once for each source and without a mail. It is spent like the rest, but nobody paid it: it is no
+    // revenue, and no payment of Paddle stands behind it that could go back to a card. Only while payments run, a balance belongs to their environment
+    Gift give_balance(db::Database &database, const std::string &user_id, int64_t cents, const std::string &source);
 
     enum class Cancel
     {

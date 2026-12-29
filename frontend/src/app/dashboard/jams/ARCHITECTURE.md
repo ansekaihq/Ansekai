@@ -10,11 +10,12 @@ The screens around the game jams this server helps. This folder has the page of 
 
 ```
 landing            -> fetchShownJams -> GET /api/jams/shown -> JamCards -> /jam/<name>
-/jam/<name>?code=  -> proxy.ts (404 without such a jam) -> GET /api/jam -> sign up or sign in, with the way back kept
+/jam/<name>?code=  -> proxy.ts (404 without such a jam) -> GET /api/jam -> sign up or sign in, with the way back kept; a sign up takes the code along and comes back as a member
 /dashboard/jams    -> GET /api/jams -> JamsView -> POST /api/jams/join -> router.refresh()
 a new game         -> user.jamPlaces -> JamChoice -> POST /api/games with the jam
 settings of a game -> GET /api/game (its jam, the jams of the account) -> JamChoice -> POST /api/jams/game
 admin              -> jamServer.ask -> /api/admin/jams/* ; the logo goes as an image after the jam was saved
+gifts              -> JamGive -> POST /api/admin/jams/gift -> JamGifts reads /gifts again until each is with everybody
 ```
 
 ## State
@@ -38,4 +39,5 @@ Twenty in `public/jams/`, listed in `lib/jam-scenes.ts` with their colors. The a
 
 - **Another picture:** three files, a line in `jamScenes`, a look at the strip, the page and the drawer.
 - **Another limit:** `JamLimits`, `gains`, a text in `landing.ts` (both languages), a field in `jam-editor.tsx`, and the server.
+- **Another kind of gift:** `JamGift`, a choice in `jam-give.tsx`, `whatOf` in `jam-gifts.tsx`, the words `gift` in both languages, and the server.
 - **Another order of the landing:** the section in `app/page.tsx` and `sectionOrder` in `lib/landing.ts`.

@@ -19,7 +19,7 @@ The section stands in `src/app/page.tsx` right after the three steps. It is ther
 ## The page of a jam
 
 #### `JamStory({ params, searchParams })`
-`/jam/<name>`: picture, logo, name, what it gives beside what the free plan has, how to join and until when. It also says how many people joined through this server (`members`), a number and never who. All words lie on a white sheet in front of the picture, so they read on any picture. A code in the address goes along to the sign up. `--accent` is the `deep` color of the scene.
+`/jam/<name>`: picture, logo, name, what it gives beside what the free plan has, how to join and until when. It also says how many people joined through this server (`members`), a number and never who. All words lie on a white sheet in front of the picture, so they read on any picture. A code in the address goes along to the sign up, and the last step says that a new account is in the jam right away then. `--accent` is the `deep` color of the scene.
 
 #### `generateMetadata`
 Title and preview picture of the jam. With a code in the address the page asks not to be listed by search engines.
@@ -42,7 +42,7 @@ Reads the jams and the plan of the account. `?jam=` opens one, `?code=` fills th
 One jam on the stage: its picture, its name, what it gives in numbers, and a band with the one thing to do. That is joining, or for who is in, the way to the games. The other jams are pictures below, a press brings one to the stage and the focus goes to its name. `bring` does that in a view transition: the picture grows out of its card, the one before goes back into its own, and the words follow. The rules for it are at the end of `app/globals.css`, the names stand in the page itself because the styles of a module get names of their own. A browser without it, or somebody who asked for less motion, sees the change at once. `first` picks the one to start with: a jam the account is in, or one it can join. Games are neither made nor assigned here.
 
 #### `JamJoin`
-The way in: the code of the jam, which its link brings along, and one button. `ask.ts` sends it and turns an error into a sentence.
+The way in for an account that isn't in yet: the code of the jam, which its link brings along, and one button. Who made its account with the link is in already and never sees it, the stage says "You are in". `ask.ts` sends it and turns an error into a sentence.
 
 ## Which jam a game is for
 
@@ -68,7 +68,13 @@ The list with the running and the past jams, and one opened with `JamDetails`.
 The drawer. **Look up** reads name and end from a page on itch.io. When itch.io keeps the server off its pages, it guesses the name from the address and says what to type. The logo is made small in the browser (`smallLogo`, at most 640 x 320, WebP) and sent after the jam was saved, because a new jam has no id before. The scene is picked from small pictures. **On the landing** is the switch `shown`.
 
 #### `JamDetails`
-Link with the code, a mail for the host to copy (`hostMail`), a new code, who is in, taking out and letting in again, delete.
+Link with the code, a mail for the host to copy (`hostMail`), a new code, who is in, taking out and letting in again, gifts, delete.
+
+#### `JamGive({ jam, person, balance, ask, words, onGiven, onFailed, onClose })` in `jam-give.tsx`
+The dialog behind **Give a gift** beside the list and **Gift** in a row. A plan and its months or dollars, and for the whole jam also who gets it and when. Balance is only offered while payments are on. After a failure the list is read again too: the gift may be there although its answer got lost.
+
+#### `useJamGifts(jam, ask)`, `JamGifts` in `jam-gifts.tsx`
+The gifts of the jam in a card of its own, which isn't there without any: what, for whom, how far it is, how many got it and were skipped. While one is going out the list is read again every 3 seconds. One that hasn't begun has a button to cancel it.
 
 #### `jamServer(adminPath, words, language)` in `jam-tools.ts`
 Returns `ask(path, send)`. A `Blob` goes as an image, everything else as JSON.

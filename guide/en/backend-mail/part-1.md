@@ -69,6 +69,7 @@ A list of `inline constexpr const char *` names. The string is stored in the `te
 | `kSecurityChanged` | `security_changed` | How players of a game sign in or keep tokens changed (also deploy keys and the mail accounts of a game). |
 | `kPlanChanged` | `plan_changed` | Plan of an account changed. |
 | `kJamEnding` | `jam_ending` | What a game jam gave an account ends in some days. |
+| `kJamGift` | `jam_gift` | The admin gave the people of a game jam a plan or balance. |
 | `kPlanRequested` | `plan_requested` | An account asked for a plan; sent to admins. |
 | `kPlanRequestRejected` | `plan_request_rejected` | Admin rejected the request. |
 | `kPaymentsChanged` | `payments_changed` | Payments or prices changed (three forms, see `content_of`). |
@@ -156,6 +157,7 @@ The heart of the text. Parameters: template name, language (`tr` means Turkish, 
 - `security_changed`: reads `change`: `deploy_key` (action `created`, `scopes`, or else deleted; facts Key and Scopes joined by ", "), `mail_account` (action `saved`, `deleted` or `main`; the fact Address when a save named one), `auth_method` (`method` is `email_password`, `guest`, `google` or raw; `enabled` bool), `google_clients` (list `clientIds`, "None" when empty), `guest_cleanup` (`days`, 0 = Off), and any other value is treated as token settings (`type`, `days`, 0 = Forever). After the branch it sets subject, title, adds the `Game` fact at the front, adds a note and button to dashboard.
 - `plan_changed`: title with `plan`.
 - `jam_ending`: `jam`, `date` and `game`. With a `game` it says that this game counts for the plan after that day, goes on with the limits of the plan and that nothing is deleted. With an empty `game` only the place for one more game ends. Facts Game jam, Game (if given) and Ends; button to `dashboard + "/plans"`. Sent by the thread of [backend-jams](../backend-jams/part-1.md#settle_soon-runstop).
+- `jam_gift`: `jam`, and `plan`, `months` and `until` for a plan or `amount` for balance. Says what it is, that it is free, and what comes after it. Facts Game jam, Gift, and Until or Lasts; button to the panel or to `dashboard + "/balance"`. It is the only mail about the gift, `plan_changed` doesn't go out with it. Sent by [backend-jams](../backend-jams/part-1.md#gifts).
 - `plan_requested`: to admins; facts Account (`account`, the email of the account), Kind (`kind`), Plan. The words of the request (name, company) stay on the Plan requests page of the admin side.
 - `plan_request_rejected`: names the `plan`; button to dashboard.
 - `account_held`: `status` equal `banned` gives "banned" else "suspended"; fact Until (`until`, or "For good" if empty), Reason if given.

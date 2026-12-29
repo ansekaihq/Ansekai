@@ -77,6 +77,7 @@ async function JamStory({ params, searchParams }: Pick<JamPageProps, "params" | 
   // The code of a jam that takes nobody opens no account, the sign up shouldn't promise one
   const next = `next=${encodeURIComponent(jamPage(slug, open ? code : ""))}`;
   const way = user ? (open ? { href: jamScreen(slug), text: "Join in your panel" } : { href: "/dashboard", text: "Go to your games" }) : site.signUp ? { href: `/login?mode=signup&${next}`, text: "Create an account" } : { href: `/login?${next}`, text: "Sign in" };
+  const fresh = !user && code !== "" && site.signUp; // Who signs up with the code has nothing left to do
   const list = gains(jam.limits, jam.free);
   const scene = sceneOf(jam);
 
@@ -189,9 +190,13 @@ async function JamStory({ params, searchParams }: Pick<JamPageProps, "params" | 
                   <p>{account(jam, code !== "", site, Boolean(user))}</p>
                 </li>
                 <li>
-                  <h3>Press Join</h3>
+                  <h3>{fresh ? "You are in" : "Press Join"}</h3>
                   <p>
-                    {code ? "The link you came with brings the code of the jam along, so there is nothing to type." : "With the code of the jam. The link has it in it, so you may not even have to type it."}
+                    {fresh
+                      ? "The link you came with has the code of the jam in it, so a new account has its place right away. With an account you have already, sign in and press Join."
+                      : code
+                        ? "The link you came with brings the code of the jam along, so there is nothing to type."
+                        : "With the code of the jam. The link has it in it, so you may not even have to type it."}
                   </p>
                 </li>
               </ol>

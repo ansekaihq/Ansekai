@@ -349,6 +349,12 @@ Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde du
 ### `205_jams_by_code_docs.sql`: sadece kodla girilen jam'ler
 `plans-and-billing` ve `admin-side` sayfalarını değiştirir: artık kimse itch.io ile giriş yapmaz, tek giriş yolu koddur ve linki jam'in sayfasında durabilir.
 
+### `207_jam_gifts.sql`: bir game jam'in katılımcılarına hediyeler
+`jam_gifts` (plan ve ay ya da sent; herkes, oyunu olanlar ya da tek kişi için; hemen ya da sonunda; ne zaman başladı, bitti ya da iptal edildi) ve `jam_gift_people` (bir hediyenin her kişide ne olduğu, ikisi için bir kez) tablolarını oluşturur. Benzersiz `plan_gifts.source` sütununu ekler: bir planın ne için verildiği, böylece hiçbir şey iki kez verilmez. Bir bakiye kaydının türü `gift` olabilir. `jams.let_in` durur, artık hiçbir şey onu okumaz.
+
+### `209_jam_gifts_docs.sql`: hediyelerin belgeleri
+`admin-side` (admin nasıl hediye verir, kim hemen içeridedir) ve `plans-and-billing` (linkle kayıt olan içeridedir, hediye nedir) sayfalarını `replace` ile değiştirir.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |

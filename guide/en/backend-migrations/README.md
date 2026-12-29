@@ -77,6 +77,8 @@ All paths are relative to this folder. Every migration has one short entry in a 
 | `203` | The pages about plans and the admin side: game jams | [Part-2, Files](part-2.md#files) |
 | `204` | The admin side: a jam typed by hand when itch.io can't be read | [Part-2, Files](part-2.md#files) |
 | `205` | The pages about plans and the admin side: the code is the only way into a jam | [Part-2, Files](part-2.md#files) |
+| `207` | Gifts for the people of a game jam, the source of a gift, balance nobody paid for | [Part-2, Files](part-2.md#files) |
+| `209` | The pages about plans and the admin side: gifts, and who signs up with the link is in | [Part-2, Files](part-2.md#files) |
 | `146`, `150` to `152`, `156`, `157` | Room end flag, worlds, room worlds, kick suspicion, cheat logs, interest radius | [part-2, Files](part-2.md#files) |
 | Constants and limits | Allowed values (tick rates, token days, kick suspicion...) | [part-1](part-1.md#settings-constants-and-limits), [part-2](part-2.md#settings-constants-and-limits) |
 | Traps | What breaks when you edit a written migration | [part-1](part-1.md#things-that-bite), [part-2](part-2.md#things-that-bite) |

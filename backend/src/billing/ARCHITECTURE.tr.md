@@ -23,9 +23,9 @@ Fonksiyon fonksiyon ayrıntı: [bölüm 1](../../../guide/tr/backend-billing/par
 - `paddle.cpp`: üç global (`sandbox`, `production`, `fallback`), `call`, `call_in`, `problem`, `signed_by_paddle`.
 - `money.cpp`: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `counts_since`, `charge_outcome`.
 - `counted.cpp`: hangi kullanımın fiyatı var (`follow`, `measure_all`, `measure_one`, `priced`, `rest`). `usage::measure` okur; `billing_spans`, `overage_use` ve `billing_servers` yazar.
-- `billing.cpp`: geri kalan her şey. Yardımcılar anonim namespace içindedir. Herkese açık fonksiyonlar sondadır: `configure`, `enabled`, `refresh_limits`, `give_plan`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
+- `billing.cpp`: geri kalan her şey. Yardımcılar anonim namespace içindedir. Herkese açık fonksiyonlar sondadır: `configure`, `enabled`, `refresh_limits`, `give_plan`, `give_balance`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
 
-Dışarıdan çağıranlar: `main.cpp` (`configure`, `add_routes`, `run` çalıştıran bir `std::jthread`), `site/users.cpp` ve `site/plan_requests.cpp` (`give_plan`, `cancel_plan`), `games/routes.cpp` (`subscribed`, `refresh_limits`).
+Dışarıdan çağıranlar: `main.cpp` (`configure`, `add_routes`, `run` çalıştıran bir `std::jthread`), `site/users.cpp` ve `site/plan_requests.cpp` (`give_plan`, `cancel_plan`), `jams/gifts.cpp` (`give_plan`, `give_balance`), `games/routes.cpp` (`subscribed`, `refresh_limits`).
 
 ## Ana veri akışları
 
@@ -95,6 +95,7 @@ Kullanımı ile satırları ayrılan hesapların kuralları turdan sonra yeniden
  POST /api/billing/topup -> Paddle POST /transactions (özel satır) + balance_topups 'pending'
  webhook transaction.completed -> take_topup: 'paid', balance_entries 'topup' (source topup:<id>, benzersiz), sonra önce gelmiş bir iade için refund_topup
  iade/chargeback webhook'u -> take_adjustment -> refund_topup: balance_entries 'refund'
+ bir game jam hediyesi -> give_balance: balance_entries 'gift' (arkasında top-up yok, benzersiz source)
 ```
 
 ### Harcama kuralları
@@ -107,7 +108,7 @@ Kullanımı ile satırları ayrılan hesapların kuralları turdan sonra yeniden
 
 ### Admin plan verir ya da bitirir
 
-`give_plan`: transaction, kullanıcıyı kilitle, `plan_gifts` satırı ekle, `settle_account`, commit, sonra `announce` ve `refresh_limits`. `cancel_plan`: borçlu olunanı tahsil et, Paddle aboneliklerini hemen iptal et, sonra bir transaction'da gift'leri bitir ve hesabı yeniden yerleştir, sonra `announce` ve `refresh_limits`.
+`give_plan`: transaction, kullanıcıyı kilitle, `plan_gifts` satırı ekle, `settle_account`, commit, sonra `announce` ve `refresh_limits`. `source` ile kaç kez çağrılırsa çağrılsın bir kez verilir ve yeni plan maili gitmez. `cancel_plan`: borçlu olunanı tahsil et, Paddle aboneliklerini hemen iptal et, sonra bir transaction'da gift'leri bitir ve hesabı yeniden yerleştir, sonra `announce` ve `refresh_limits`.
 
 ## Durum ve nerede yaşadığı
 
@@ -120,7 +121,7 @@ Kullanımı ile satırları ayrılan hesapların kuralları turdan sonra yeniden
 | Bir ayın, sonradan düşürülen bir limit altında planın üstünde kullandığı | `overage_floors` | hesap ve ay başına bir satır, yalnızca büyür |
 | Her hesap, ay ve sunucunun kullanımı ve bunun ne kadarının hangi ortamda fiyatı olduğu | `overage_use` | dolar değil sayı; o anki plan ve bölgelerle fiyatlanır. `joined` yalnızca `joined_for`, `seen_at` ile aynıyken geçerlidir: eski sürümdeki bir main yalnızca `seen_at` yazar |
 | Ödemelerin ne zaman, hangi ortamda çalıştığı ve her sunucunun her şeyi ne zamana kadar söylediği | `billing_spans`, `billing_servers` | `counted::follow` ve `measure_all` yazar |
-| Bakiye | `balance_topups`, `balance_entries` | kayıt türleri `topup`, `use`, `refund`; benzersiz `source` |
+| Bakiye | `balance_topups`, `balance_entries` | kayıt türleri `topup`, `use`, `refund`, `gift`; benzersiz `source`. Hediye top-up'lardan sonra harcanır, gelir değildir ve tutulan paraya girmez |
 | Paddle'da görülen para | `billing_transactions`, `billing_adjustments` | gelir sayfası, iadeler |
 | Gift'ler, plan geçmişi, harcama örnekleri | `plan_gifts`, `plan_history`, `spend_samples` | örnekler saatlik, 40 gün saklanır |
 | Admin ayarları | `site_settings` (`payments_enabled`, `paddle_environment`, `prices`, `trials`, notlar) | `site::settings()` ile okunur |

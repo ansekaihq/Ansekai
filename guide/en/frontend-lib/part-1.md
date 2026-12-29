@@ -136,7 +136,7 @@ A constant string: "Online purchases are paused for now. Contact us and we will 
 A union. `{ enabled: false, note? }` — payments off; `note` is the admin's text for the checkout (empty or missing keeps `pausedNote`). `{ enabled: true, environment: "sandbox" | "production", clientToken, intervals (plan -> list of intervals sold), offers (null while Paddle could not be reached, so the site's own prices show), subscription (or null), otherSubscriptions (more that run next to it), charges, overage, balance }`. Always check `enabled` before reading the rest.
 
 #### `type Balance`
-Money paid ahead (Solo plan games spend it on regions above their plan). `cents` (under zero once use went past it), `stopRegionsCents` (regions above the free ones take no new rooms once it is down to this), `stopGameCents` (the game takes nothing new at this level; what runs ends with the rest), `amounts` (preset amounts), `minCents` and `maxCents` (any amount between can be typed), `topups` (`{at, cents, refundedCents}`).
+Money paid ahead (Solo plan games spend it on regions above their plan). `cents` (under zero once use went past it), `stopRegionsCents` (regions above the free ones take no new rooms once it is down to this), `stopGameCents` (the game takes nothing new at this level; what runs ends with the rest), `amounts` (preset amounts), `minCents` and `maxCents` (any amount between can be typed), `topups` (`{at, cents, refundedCents}`), `gifts` (`{at, cents}`, given by the admin and paid by nobody).
 
 #### `monthsInYear`
 Constant `10`. A year costs ten months (two come free).

@@ -318,7 +318,8 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 - `test_jams`: Proves the game jams: the admin makes them, the code as the only way in, the one game more they give, and their end.
 - `test_jam_places`: Several jams at once, the owner picks which game is for which one, and the plan never holds a game too many.
-- `test_jam_sign_up`: The code of a jam opens the door while pre-registration is on, nothing else does.
+- `test_jam_sign_up`: Who signs up with the code of a jam is in it at once, with pre-registration on and off, and never more accounts than places.
+- `test_jam_gifts`: Plans and balance for the people of a jam, once each whatever happens in between, and no revenue.
 - `test_jam_nodes`: The limits reach a game on another server and end there.
 
 [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2ejamspy--game-jams)

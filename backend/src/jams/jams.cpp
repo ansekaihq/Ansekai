@@ -3,6 +3,7 @@
 #include "ansekai/core/json.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/jams/codes.hpp"
+#include "ansekai/jams/gifts.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/homes.hpp"
@@ -27,6 +28,7 @@
  */
 using ansekai::auth::Plan;
 using ansekai::db::Database;
+using ansekai::jams::Entry;
 using ansekai::jams::Place;
 using json = nlohmann::json;
 
@@ -200,26 +202,66 @@ std::string ansekai::jams::path_of(const std::string &slug, const std::string &c
 }
 
 /**
- * May somebody with this code make an account
+ * Has a jam room for one more
  */
-bool ansekai::jams::lets_in(Database &database, const std::string &slug, const std::string &code)
+bool ansekai::jams::has_place(Database &database, const std::string &jam_id, const std::string &but)
 {
-    if (path_of(slug, code).empty())
-    {
-        return false;
-    }
-
-    auto rows = database.query("SELECT code FROM jams j WHERE slug = $1 AND open AND ends_at > now() AND let_in < seats AND seats > (SELECT count(*) FROM jam_members m WHERE m.jam_id = j.id AND m.removed_at IS NULL)", {slug});
-
-    return !rows.empty() && same_code(*rows.front()[0], code);
+    // A statement of its own: one that waited for the row of the jam would still count who was in it before the wait
+    return *database.query("SELECT seats > (SELECT count(*) FROM jam_members WHERE jam_id = $1 AND removed_at IS NULL AND user_id IS DISTINCT FROM NULLIF($2, '')::uuid) FROM jams WHERE id = $1", {jam_id, but})
+                .front()[0] == "t";
 }
 
 /**
- * The code of a jam made an account
+ * The jam a code opens
  */
-void ansekai::jams::came_in(Database &database, const std::string &slug)
+std::optional<std::string> ansekai::jams::opened_by(Database &database, const std::string &slug, const std::string &code)
 {
-    database.query("UPDATE jams SET let_in = let_in + 1 WHERE slug = $1", {slug});
+    if (path_of(slug, code).empty())
+    {
+        return std::nullopt;
+    }
+
+    auto rows = database.query("SELECT id, code FROM jams WHERE slug = $1 AND open AND ends_at > now() FOR UPDATE", {slug});
+
+    if (rows.empty() || !same_code(*rows.front()[1], code) || !has_place(database, *rows.front()[0]))
+    {
+        return std::nullopt;
+    }
+
+    return rows.front()[0];
+}
+
+/**
+ * Give an account a place
+ */
+Entry ansekai::jams::enter(Database &database, const std::string &jam_id, const std::string &user_id)
+{
+    auto jam = database.query("SELECT open AND ends_at > now() FROM jams WHERE id = $1 FOR UPDATE", {jam_id});
+
+    if (jam.empty())
+    {
+        return Entry::Closed;
+    }
+
+    // The same account from two places at once: the first one has the place by now, maybe the last there was
+    if (auto member = database.query("SELECT removed_at IS NOT NULL FROM jam_members WHERE jam_id = $1 AND user_id = $2", {jam_id, user_id}); !member.empty())
+    {
+        return *member.front()[0] == "t" ? Entry::Removed : Entry::In;
+    }
+
+    if (*jam.front()[0] != "t")
+    {
+        return Entry::Closed;
+    }
+
+    if (!has_place(database, jam_id))
+    {
+        return Entry::Full;
+    }
+
+    database.query("INSERT INTO jam_members (jam_id, user_id, way) VALUES ($1, $2, 'code')", {jam_id, user_id});
+
+    return Entry::In;
 }
 
 /**
@@ -343,7 +385,7 @@ void ansekai::jams::settle_soon()
 }
 
 /**
- * End what is over and tell its people before
+ * End what is over, tell its people before and work off the gifts
  */
 void ansekai::jams::run(std::stop_token stop)
 {
@@ -351,6 +393,8 @@ void ansekai::jams::run(std::stop_token stop)
 
     while (!stop.stop_requested())
     {
+        bool more = false; // Gifts go out a page of people at a time, what else there is to do here has its turn in between
+
         wanted = false;
         lock.unlock();
 
@@ -362,6 +406,7 @@ void ansekai::jams::run(std::stop_token stop)
             {
                 settle(database);
                 tell_the_end(database);
+                more = gifts::work(database, stop);
             }
             else
             {
@@ -374,6 +419,6 @@ void ansekai::jams::run(std::stop_token stop)
         }
 
         lock.lock();
-        wake.wait_for(lock, stop, kLookEvery, [] { return wanted; });
+        wake.wait_for(lock, stop, kLookEvery, [more] { return wanted || more; });
     }
 }

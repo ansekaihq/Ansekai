@@ -64,7 +64,7 @@ POST /api/auth/register/code
    |<-- 201 {user} + Set-Cookie ansekai_session + ansekai_device
 ```
 
-`pre_registration` site ayarı açıksa `register_code`, veriyi `site::pre_register` fonksiyonuna verir ve admin içeri alana kadar hesap yapılmaz. Bunun tek istisnası bir game jam'in kodudur: gövdede `jam` ve `jamCode` varsa, ya da Google yolunda `ansekai_jam` cookie'si varsa, `jams::lets_in` evet ve `site::turned_away` hayır dediğinde hesap hemen yapılır. Ardından `site::close_request` hâlâ bekleyen bir isteği kapatır, `jams::came_in` bir kişi daha sayar, bkz. [jam kodları](../../../guide/tr/backend-jams/part-1.md#kodlar).
+`pre_registration` site ayarı açıksa `register_code`, veriyi `site::pre_register` fonksiyonuna verir ve admin içeri alana kadar hesap yapılmaz. Bunun tek istisnası bir game jam'in kodudur: gövdede `jam` ve `jamCode` varsa, ya da Google yolunda `ansekai_jam` cookie'si varsa, `jams::opened_by` boş bir yer bulduğunda ve `site::turned_away` hayır dediğinde hesap hemen yapılır. Ön kayıt açık da olsa kapalı da olsa, böyle açılan hesap hemen jam'dedir (`jams::enter`). Yerlere bakıldığı andan hesap ve yeri yazılana kadar jam'in satırı tutulur, hepsi tek transaction'dır, bu yüzden aynı anda gelen istekler asla yerden fazla hesap açmaz. Ardından `site::close_request` hâlâ bekleyen bir isteği kapatır, bkz. [jam kodları](../../../guide/tr/backend-jams/part-1.md#kodlar).
 
 ### 2.2 Giriş
 

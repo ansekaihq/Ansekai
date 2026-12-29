@@ -69,7 +69,6 @@ export type AdminJam = {
   limits: JamLimits;
   seats: number;
   members: number; // Who holds a place
-  letIn: number; // Accounts its code made while pre-registration is on, it makes as many as there are places
   code: string;
   link: string; // The whole address with the code, for the page of the jam
   open: boolean;
@@ -88,6 +87,26 @@ export type JamMember = {
   joinedAt: string;
   removedAt: string | null;
 };
+
+// What the admin gave the people of a jam: a plan for some months, or balance
+export type JamGift = {
+  id: string;
+  plan: string | null; // Null for balance
+  months: number;
+  cents: number;
+  audience: "all" | "game" | "one"; // Everybody, those with a game in the jam, or one person
+  person: { userId: string; name: string; email: string } | null;
+  atEnd: boolean; // It waits for the end of the jam
+  createdAt: string;
+  begunAt: string | null; // From here on it can't be cancelled
+  doneAt: string | null;
+  cancelledAt: string | null;
+  given: number;
+  skipped: number; // They have the plan or a better one, or are banned
+  failed: number;
+};
+
+export type AdminJamGifts = { gifts: JamGift[]; balance: boolean }; // Balance can only be given while payments are on
 
 // How the short name of a jam and its code look, both come in with an address anybody could have written
 export const slugShape = "[a-z0-9][a-z0-9-]{0,38}[a-z0-9]";

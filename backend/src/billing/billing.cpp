@@ -507,8 +507,9 @@ namespace
         return best;
     }
 
-    // What follows a new plan, after its transaction is kept: loops take its limits, the home servers hear it, the owner gets a mail
-    void announce(Database &database, const std::vector<std::pair<std::string, std::string>> &changed)
+    // What follows a new plan, after its transaction is kept: loops take its limits, the home servers hear it, the owner gets a mail unless it hears of it
+    // some other way
+    void announce(Database &database, const std::vector<std::pair<std::string, std::string>> &changed, bool by_mail = true)
     {
         for (const auto &[user_id, plan] : changed)
         {
@@ -516,7 +517,11 @@ namespace
             ansekai::games::enforce_game_limit(database, user_id);
             ansekai::loops::apply_plan(user_id);
             ansekai::network::homes::push_user(database, user_id);
-            ansekai::mail::send_to_user(database, user_id, ansekai::mail::templates::kPlanChanged, {{"plan", plan_name(plan)}});
+
+            if (by_mail)
+            {
+                ansekai::mail::send_to_user(database, user_id, ansekai::mail::templates::kPlanChanged, {{"plan", plan_name(plan)}});
+            }
         }
     }
 
@@ -1262,6 +1267,16 @@ namespace
             topups.push_back({{"at", *row[0]}, {"cents", std::stoll(*row[1])}, {"refundedCents", std::stoll(*row[2])}});
         }
 
+        // What nobody paid stands apart, the list of top-ups is what a refund goes by
+        json gifts = json::array();
+
+        for (const auto &row : database.query("SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), cents FROM balance_entries "
+                                              "WHERE user_id = $1 AND environment = $2 AND kind = 'gift' ORDER BY id DESC LIMIT 20",
+                                              {user_id, account().environment}))
+        {
+            gifts.push_back({{"at", *row[0]}, {"cents", std::stoll(*row[1])}});
+        }
+
         auto stops = database.query("SELECT stop_regions_cents, stop_game_cents FROM users WHERE id = $1", {user_id});
 
         return {{"cents", balance_of(database, user_id)},
@@ -1270,7 +1285,8 @@ namespace
                 {"amounts", kTopups},
                 {"minCents", kMinTopup},
                 {"maxCents", kMaxTopup},
-                {"topups", topups}};
+                {"topups", topups},
+                {"gifts", gifts}};
     }
 
     // Money paid ahead: Paddle gets a transaction of the amount and Paddle.js opens its checkout with it,
@@ -2431,7 +2447,7 @@ namespace
             }
         }
 
-        // A balance that came from no top-up left, like a chargeback won back
+        // A balance that came from no top-up left: a gift of the admin, or a chargeback won back
         if (rest > 0)
         {
             database.query("INSERT INTO balance_entries (user_id, environment, kind, cents, source) VALUES ($1, $2, 'use', $3, $4)",
@@ -2656,7 +2672,8 @@ namespace
         namespace notify = ansekai::site::notify;
 
         for (const auto &row : database.query("SELECT u.id, u.plan, u.stop_regions_cents, u.stop_game_cents, "
-                                              "EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND g.extra_regions AND g.deleted_at IS NULL) FROM users u "
+                                              "EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND g.extra_regions AND g.deleted_at IS NULL), "
+                                              "COALESCE((SELECT bool_or(e.kind = 'gift') AND NOT bool_or(e.cents < 0) FROM balance_entries e WHERE e.user_id = u.id AND e.environment = $1), false) FROM users u "
                                               "WHERE EXISTS (SELECT 1 FROM balance_entries e WHERE e.user_id = u.id AND e.environment = $1) "
                                               "OR EXISTS (SELECT 1 FROM billing_subscriptions s WHERE s.user_id = u.id AND s.environment = $1 AND s.status IN ('active', 'past_due'))",
                                               {account().environment}))
@@ -2669,7 +2686,8 @@ namespace
             int64_t stop_regions = std::stoll(*row[2]);
             int64_t stop_game = std::stoll(*row[3]);
 
-            if (balance <= low)
+            // A small gift that nothing was taken from yet didn't run low, who got it heard of it a moment ago
+            if (balance <= low && *row[5] != "t")
             {
                 notify::tell(database, user_id, notify::kBalanceLow, "Your balance is down to " + dollars(balance),
                              solo ? "More regions stop at " + dollars(stop_regions) + " and the game at " + dollars(stop_game) + ". Add balance to go on."
@@ -3098,10 +3116,17 @@ namespace
             }
         }
 
-        auto balance = database.query("SELECT COALESCE(sum(cents) FILTER (WHERE kind = 'topup'), 0), COALESCE(-sum(cents) FILTER (WHERE kind = 'use'), 0), "
-                                      "COALESCE(-sum(cents) FILTER (WHERE kind = 'refund'), 0), COALESCE(sum(cents), 0), count(DISTINCT user_id) FROM balance_entries WHERE environment = $1",
+        // Only what was paid counts here. A gift is no money that came in, so what is left of one isn't held for anybody, and what was used of one wasn't
+        // spent: use takes the top-ups first, what no top-up stands behind comes after them
+        auto balance = database.query("SELECT COALESCE(sum(added), 0), COALESCE(sum(back), 0), COALESCE(sum(held), 0), count(*) FILTER (WHERE added > 0), COALESCE(sum(gifts), 0) FROM ("
+                                      "SELECT COALESCE(sum(cents) FILTER (WHERE kind = 'topup'), 0) AS added, COALESCE(-sum(cents) FILTER (WHERE kind = 'refund'), 0) AS back, "
+                                      "LEAST(sum(cents), GREATEST(COALESCE(sum(cents) FILTER (WHERE topup_id IS NOT NULL), 0), 0)) AS held, "
+                                      "COALESCE(sum(cents) FILTER (WHERE kind = 'gift'), 0) AS gifts FROM balance_entries WHERE environment = $1 GROUP BY user_id) b",
                                       {environment})
                            .front();
+        int64_t added = std::stoll(*balance[0]);
+        int64_t back = std::stoll(*balance[1]);
+        int64_t held = std::stoll(*balance[2]);
         auto first = database.query("SELECT to_char(min(completed_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM billing_transactions WHERE environment = $1", {environment});
 
         return {.body = json{{"environment", environment},
@@ -3109,11 +3134,12 @@ namespace
                              {"total", sums("")},
                              {"month", sums("AND t.completed_at >= date_trunc('month', now())")},
                              {"expected", {{"renewalsCents", renewals}, {"usageCents", usage}}},
-                             {"balance", {{"addedCents", std::stoll(*balance[0])},
-                                          {"spentCents", std::stoll(*balance[1])},
-                                          {"refundedCents", std::stoll(*balance[2])},
-                                          {"heldCents", std::stoll(*balance[3])},
-                                          {"accounts", std::stoll(*balance[4])}}}}
+                             {"balance", {{"addedCents", added},
+                                          {"spentCents", added - back - held},
+                                          {"refundedCents", back},
+                                          {"heldCents", held},
+                                          {"accounts", std::stoll(*balance[3])},
+                                          {"giftCents", std::stoll(*balance[4])}}}}
                             .dump()};
     }
 
@@ -3652,7 +3678,7 @@ void ansekai::billing::refresh_limits(Database &database, const std::string &use
     static_cast<void>(rewrite_rules(database, user_id));
 }
 
-ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by)
+ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by, const std::string &source)
 {
     if (!ansekai::auth::choosable_plan(plan) || rank(plan) <= 0 || months < 1 || months > kMaxGiftMonths)
     {
@@ -3670,29 +3696,61 @@ ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std
             return Gift::UnknownUser;
         }
 
-        // A gift of a plan the account has already, apart from one that runs and gets longer, gives it nothing
-        if (rank(plan) <= rank(*current.front()[0]) &&
+        bool before = !source.empty() && !database.query("SELECT 1 FROM plan_gifts WHERE source = $1", {source}).empty();
+
+        // A gift of a plan the account has already, apart from one that runs and gets longer, gives it nothing. Neither does one for an account without limits,
+        // whose plan has no price to compare
+        if (!before && (rank(plan) <= rank(*current.front()[0]) || *current.front()[0] == ansekai::auth::kUnlimited) &&
             database.query("SELECT 1 FROM plan_gifts WHERE user_id = $1 AND plan = $2 AND ends_at > now()", {user_id, plan}).empty())
         {
             return Gift::NotAbove;
         }
 
         // A gift of the plan that runs goes on after it, another plan runs beside it and the better one counts
-        database.query("INSERT INTO plan_gifts (user_id, plan, starts_at, ends_at, given_by) "
-                       "SELECT $1::uuid, $2, s, s + make_interval(months => $3::int), NULLIF($4, '')::uuid "
-                       "FROM (SELECT COALESCE(max(ends_at) FILTER (WHERE ends_at > now()), now()) AS s FROM plan_gifts WHERE user_id = $1::uuid AND plan = $2) t",
-                       {user_id, plan, std::to_string(months), given_by});
+        if (!before)
+        {
+            database.query("INSERT INTO plan_gifts (user_id, plan, starts_at, ends_at, given_by, source) "
+                           "SELECT $1::uuid, $2, s, s + make_interval(months => $3::int), NULLIF($4, '')::uuid, NULLIF($5, '') "
+                           "FROM (SELECT COALESCE(max(ends_at) FILTER (WHERE ends_at > now()), now()) AS s FROM plan_gifts WHERE user_id = $1::uuid AND plan = $2) t",
+                           {user_id, plan, std::to_string(months), given_by, source});
+        }
 
         if (auto settled = settle_account(database, user_id))
         {
             changed.emplace_back(user_id, *settled);
         }
+        else if (before)
+        {
+            // The server stopped after it was given, maybe before anybody heard of the plan
+            changed.emplace_back(user_id, *current.front()[0]);
+        }
 
         transaction.commit();
     }
 
-    announce(database, changed);
+    announce(database, changed, source.empty());
     refresh_limits(database, user_id);
+
+    return Gift::Done;
+}
+
+ansekai::billing::Gift ansekai::billing::give_balance(Database &database, const std::string &user_id, int64_t cents, const std::string &source)
+{
+    if (cents < kMinGiftCents || cents > kMaxGiftCents || source.empty() || !enabled())
+    {
+        return Gift::Invalid;
+    }
+
+    if (database.query("SELECT 1 FROM users WHERE id = $1", {ansekai::db::id(user_id)}).empty())
+    {
+        return Gift::UnknownUser;
+    }
+
+    database.query("INSERT INTO balance_entries (user_id, environment, kind, cents, source) VALUES ($1, $2, 'gift', $3, $4) ON CONFLICT (source) DO NOTHING",
+                   {user_id, account().environment, std::to_string(cents), source});
+
+    // What it may spend grows with it, its servers hear that like after a top-up
+    refresh_rules(database, user_id);
 
     return Gift::Done;
 }

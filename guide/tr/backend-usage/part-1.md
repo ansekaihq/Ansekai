@@ -209,7 +209,7 @@ PostgreSQL'e mevcut UTC ayını `YYYY-MM` olarak sorar.
 "Aşım limiti" postasını hesap, oyun ve ay başına bir kez gönderir. Bir node hiçbir şey yapmaz, yani yalnızca main posta gönderir. `ON CONFLICT DO NOTHING RETURNING` ile `overage_notices` tablosuna ekleme yapar; hiç satır dönmediyse posta zaten gönderilmiştir. Oyun adı aranır (hesap düzeyindeki bir bildirim için boş). `mail::send_to_user` ve `kOverageLimit` şablonuyla gönderir.
 
 #### `void check_limits(Database &)`
-Limit uygulamasının çekirdeği. Adımlar:
+Limit uygulamasının çekirdeği. Tek bir hesabın işi (3. adımdan 7.'ye) `compare` içindedir ve `unless_gone` üzerinden çağrılır: tam o anda silinen hesap atlanır, sıra diğerlerine gelir. Başka her hata turu bitirir. Adımlar:
 1. Bu sunucunun adını ve ayı oku.
 2. Silinmemiş bir oyunu olan, oyununun home'u boş veya bu sunucu olan ve `spend_rules` değerinde `enforced: true` bulunan sahipleri seç.
 3. Her sahip için: kuralları ayrıştır, planı bul, `month_spend` çağır, toplamı sente çevir ve `overage = max(used - credit, 0)` hesapla. Aşım yoksa atla.
@@ -218,7 +218,7 @@ Limit uygulamasının çekirdeği. Adımlar:
 6. Hesap limite ulaştıysa veya payı kendi limitine eşit ya da fazlaysa (listede yoksa 0) oyun blocked olur. Hesap durdurulduysa veya pay, limiti artı `hard - account` değerine eşit ya da fazlaysa oyun stopped olur.
 7. Hesap limite ulaştıysa, boş bir oyun id'siyle `tell_once` çağır.
 8. Bir unique lock altında, `set_difference` ile yeni engellenen (`started`) ve yeni durdurulan (`ended`) kümeleri hesapla, sonra kümeleri değiştir.
-9. Kilidin dışında: her `ended` oyun için `loops::stop_game(game_id, "the overage limit is reached")` çağır ve her `started` oyun için sahibine `tell_once` gönder.
+9. Kilidin dışında: her `ended` oyun için `loops::stop_game(game_id, "the overage limit is reached")` çağır ve her `started` oyun için sahibine, yine `unless_gone` üzerinden, `tell_once` gönder.
 
 Sınır durumlar: yalnızca blocked olan oyunların engeli, sonraki bir kontrol onları artık listelemediğinde kalkar (kümeler her seferinde sıfırdan yeniden kurulur). Durdurulan loop'lar otomatik olarak yeniden başlatılmaz; geliştirici başlatır. Veritabanı hatalarında exception fırlatır; çağıran yakalar.
 

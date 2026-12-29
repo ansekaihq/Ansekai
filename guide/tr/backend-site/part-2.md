@@ -276,7 +276,7 @@ Sorgularda kullanılan sütun listesi: `r.id ... r.status` ve ISO UTC string ola
 
 ### `src/site/pre_registrations.cpp` — bekleme listesi
 
-`settings.pre_registration` açıkken kayıt olmak (e-posta/şifre ya da Google) bir `users` satırı oluşturmaz. `pre_registrations` tablosunda bir satır oluşturur (durum `pending`). Yönetici onaylar (hesap o anda oluşturulur) ya da reddeder. Bir game jam'in koduyla gelen beklemez: `auth/routes.cpp` önce `jams::lets_in`'e (bkz. [Kodlar](../backend-jams/part-1.md#kodlar)) ve `turned_away`'e sorar, sonra `users` satırını hemen oluşturur. Bu dosyanın dışındaki çağıranlar: `auth/routes.cpp`, `pre_register`, `pre_registration_state`, `pre_register_google`, `turned_away` ve `close_request` fonksiyonlarını çağırır.
+`settings.pre_registration` açıkken kayıt olmak (e-posta/şifre ya da Google) bir `users` satırı oluşturmaz. `pre_registrations` tablosunda bir satır oluşturur (durum `pending`). Yönetici onaylar (hesap o anda oluşturulur) ya da reddeder. Bir game jam'in koduyla gelen beklemez: `auth/routes.cpp` önce `jams::opened_by`'a (bkz. [Kodlar](../backend-jams/part-1.md#kodlar)) ve `turned_away`'e sorar, sonra `users` satırını ve jam'deki yerini hemen oluşturur. Bu dosyanın dışındaki çağıranlar: `auth/routes.cpp`, `pre_register`, `pre_registration_state`, `pre_register_google`, `turned_away` ve `close_request` fonksiyonlarını çağırır.
 
 #### Sabit
 

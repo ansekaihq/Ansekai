@@ -59,15 +59,19 @@ Bir hesabın planı değiştikten sonra, planının üstünde ne harcayabileceğ
 
 En uzun hediye: on yıl. `give_plan` daha fazlasını reddeder. `site/users.cpp` ve `site/plan_requests.cpp` içindeki yönetici route'ları da bunu kontrol eder. `users.cpp` içinde 1..120 dışındaki bir ay sayısı 0'a çevrilir, bu da `Gift::Invalid` sonucunu verir.
 
+#### `constexpr int64_t kMinGiftCents = 100`, `kMaxGiftCents = 100000`
+
+Bir bakiye hediyesinin sınırları, bir dolardan bin dolara. `give_balance` başkasını reddeder, `jams/gifts.cpp` de aynı sınırlara bakar.
+
 #### `enum class Gift`
 
-`give_plan` sonucu:
-- `Done`: hediye yazıldı.
-- `Invalid`: geçersiz plan ya da geçersiz ay sayısı.
+`give_plan` ve `give_balance` sonucu:
+- `Done`: hediye yazıldı ya da kaynağıyla zaten oradaydı.
+- `Invalid`: geçersiz plan ya da geçersiz ay sayısı. Bakiyede geçersiz tutar, kaynağın olmaması ya da kapalı ödemeler.
 - `UnknownUser`: böyle bir hesap yok.
 - `NotAbove`: hesapta bu plan ya da daha iyisi zaten var. Route'lar 409 `not_above` cevabı verir.
 
-#### `Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by)`
+#### `Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by, const std::string &source = "")`
 
 Yönetici, bir hesaba ödeme almadan birkaç aylığına ücretli plan verir. Kendiliğinden biter. Parametreler: kullanıcı kimliği (uuid metni), plan kimliği, ay sayısı (1..120) ve hediyeyi veren yöneticinin kimliği (boş olabilir, o zaman NULL olarak saklanır). `.cpp` içindeki adımlar:
 1. Plan `auth::choosable_plan` değilse, `rank` değeri 0 ya da daha azsa (free plan) veya ay sayısı aralık dışındaysa `Invalid` ile reddedilir.
@@ -76,8 +80,14 @@ Yönetici, bir hesaba ödeme almadan birkaç aylığına ücretli plan verir. Ke
 4. `plan_gifts` içine bir satır eklenir. O planın süren hediyesi bittiğinde (ya da şimdi) başlar ve `months` kadar sürer. Yani süren planın hediyesi onun ardından devam eder. Başka bir plan yan yana çalışır ve daha iyisi geçerli olur.
 5. `settle_account`, hesabın hangi plana sahip olması gerektiğini yeniden hesaplar. Değiştiyse değişiklik hatırlanır. Commit yapılır.
 6. Commit'ten sonra: `announce(...)` değişikliği diğerlerine duyurur ve `refresh_limits` çalışır.
-Örnek: free plandaki bir hesaba 3 aylığına "studio" verilir. `plan_gifts(plan=studio, ends_at=now+3 months)` satırı oluşur ve hesabın planı studio olur. Çağıranlar: `site/users.cpp` (yönetici kullanıcıları) ve `site/plan_requests.cpp` (plan talebini onaylama).
+Örnek: free plandaki bir hesaba 3 aylığına "studio" verilir. `plan_gifts(plan=studio, ends_at=now+3 months)` satırı oluşur ve hesabın planı studio olur. Çağıranlar: `site/users.cpp` (yönetici kullanıcıları), `site/plan_requests.cpp` (plan talebini onaylama) ve `jams/gifts.cpp` (game jam hediyeleri).
+
+`source` verilirse (`plan_gifts.source`, benzersiz) hediye kaç kez istenirse istensin bir kez verilir. İkinci çağrı onu bulur, planın üstte olup olmadığına bakmaz, loop'lara ve home'lara bir kez daha haber verir ve `Done` döndürür: sunucu ilkinin hemen ardından durmuş olabilir. Kaynakla verilende `plan_changed` maili gitmez, sahibine çağıran kendi mailiyle haber verir.
 Uyarı: transaction kapsamı içindeki erken dönüşler kapsamı sadece terk eder, yani transaction commit edilmeden bırakılır (yıkıcıda (destructor) geri alma (rollback) olduğu varsayılır, bkz. `db`).
+
+#### `Gift give_balance(db::Database &database, const std::string &user_id, int64_t cents, const std::string &source)`
+
+Yönetici bir hesaba ödeme almadan bakiye verir, her kaynak için bir kez. Çalışan ortama, top-up'ı olmayan `gift` türünde bir `balance_entries` satırı yazar, ardından top-up'tan sonra olduğu gibi `refresh_rules` çalışır. Yalnızca ödemeler açıkken. Bunu kimse ödemedi: `admin_revenue` onu `giftCents` dışında hiçbir yere katmaz, iadenin gidebileceği bir Paddle transaction'ı da yoktur. Çağıran: `jams/gifts.cpp`, sahibine maili de o gönderir.
 
 #### `enum class Cancel`
 
@@ -199,6 +209,7 @@ Bu webhook'u gerçekten Paddle mı gönderdi? `Paddle-Signature` başlığı `ts
 | İsim | Değer | Anlamı |
 |---|---|---|
 | `kMaxGiftMonths` | 120 | en uzun hediye, on yıl |
+| `kMinGiftCents`, `kMaxGiftCents` | 100, 100000 | bir bakiye hediyesi |
 | `kTimeoutSeconds` (paddle.cpp) | 20 | tek bir Paddle çağrısının zaman sınırı |
 | `kSignatureTolerance` (paddle.cpp) | 300 s | bir webhook zaman damgasının sunucu saatinden ne kadar uzak olabileceği |
 | `kRunEvery` (billing.cpp) | 5 s | `run` döngüsünün uyanma aralığı |

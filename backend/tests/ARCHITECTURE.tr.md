@@ -318,7 +318,8 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 - `test_jams`: Game jam'leri kanıtlar: admin oluşturur, tek giriş yolu olarak kod, verdikleri bir oyunluk yer ve bitişleri.
 - `test_jam_places`: Aynı anda birkaç jam; hangi oyunun hangisi için olduğunu sahibi seçer, planda asla fazla oyun kalmaz.
-- `test_jam_sign_up`: Ön kayıt açıkken kapıyı jam'in kodu açar, başka hiçbir şey açmaz.
+- `test_jam_sign_up`: Bir jam'in koduyla kayıt olan hemen içindedir, ön kayıt açık da olsa kapalı da olsa, ve hesap sayısı yeri asla geçmez.
+- `test_jam_gifts`: Bir jam'in katılımcılarına plan ve bakiye, arada ne olursa olsun her birine bir kez, ve bunlar gelir sayılmaz.
 - `test_jam_nodes`: Limitler başka sunucudaki oyuna ulaşır ve orada biter.
 
 [bölüm 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2ejamspy--game-jamler)

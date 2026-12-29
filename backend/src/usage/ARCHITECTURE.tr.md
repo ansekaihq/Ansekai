@@ -84,7 +84,7 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 - `Meter::flush` hatası: kalan oyunlar (hata veren dahil) canlı haritaya geri konur ve istisna yeniden fırlatılır. Kullanım kaybolmaz.
 - Silinmiş oyun `flush`'ta bir şey eklemez (insert `games`'ten seçer), diğerlerini engellemez.
 - ScyllaDB kapalı: `tell` tekrar dener (`written`'a sadece başarıda yazar), `learn` false döner, `shared_at` ilerlemez. 15 sn (`kStaleAfter`) sonra `account_limit` kalan yerin eşit bir kısmını her sunucuya verir. `tell_months` başarısız insert'leri yok sayar, 30 sn'de bir tekrarlar.
-- `share` döngüsündeki istisnalar yazdırılır, döngü sürer. `check_limits` ağ olmadan da çalışır.
+- `share` döngüsündeki istisnalar yazdırılır, döngü sürer. `check_limits` ağ olmadan da çalışır. Bakarken silinen hesap atlanır, tur diğerleriyle sürer.
 - `parse_rules` asla fırlatmaz; bozuk JSON uygulanmayan kural verir.
 - Kümeler her denetimde baştan kurulur; oyun denetim onu listelemeyince blocked'dan çıkar. Durdurulan loop'ları sistem kendisi yeniden başlatmaz.
 - `GET /api/costs` sorusuna cevap vermeyen sunucu: bölgesi `silent` içinde durur, oyunları boş gelir, diğerleri tamdır.

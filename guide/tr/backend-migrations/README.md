@@ -77,6 +77,8 @@ Yollar bu klasöre göredir. Her migration'ın "Dosyalar" başlığı altında b
 | `203` | Planlar ve admin tarafı sayfaları: game jam'ler | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `204` | Admin tarafı: itch.io okunamadığında elle yazılan jam | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `205` | Plan ve admin sayfaları: bir jam'e tek giriş yolu kod | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `207` | Bir game jam'in katılımcılarına hediyeler, bir hediyenin kaynağı, kimsenin ödemediği bakiye | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `209` | Plan ve admin sayfaları: hediyeler, ve linkle kayıt olan içeridedir | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `146`, `150` ile `152`, `156`, `157` | Room bitiş bayrağı, world'ler, room world'leri, kick şüphesi, hile logları, ilgi yarıçapı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | Sabitler ve sınırlar | İzin verilen değerler (tick hızları, token günleri, kick şüphesi...) | [bölüm 1](part-1.md#ayarlar-sabitler-ve-limitler), [bölüm 2](part-2.md#ayarlar-sabitler-ve-sınırlar) |
 | Tuzaklar | Yazılmış bir migration'ı düzenleyince ne bozulur | [bölüm 1](part-1.md#dikkat-edilecekler), [bölüm 2](part-2.md#isıran-şeyler) |

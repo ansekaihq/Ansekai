@@ -5,6 +5,7 @@
 #include "ansekai/core/json.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/jams/codes.hpp"
+#include "ansekai/jams/gifts.hpp"
 #include "ansekai/jams/itch.hpp"
 #include "ansekai/limits/limits.hpp"
 #include "ansekai/site/hero.hpp"
@@ -31,6 +32,7 @@ using ansekai::http::Request;
 using ansekai::http::Response;
 using ansekai::http::RouteMode;
 using ansekai::http::Router;
+using ansekai::jams::Entry;
 using ansekai::jams::itch::Problem;
 using json = nlohmann::json;
 
@@ -60,8 +62,8 @@ namespace
 #define ANSEKAI_JAM_MEMBERS "(SELECT count(*) FROM jam_members m WHERE m.jam_id = j.id AND m.removed_at IS NULL)"
 #define ANSEKAI_JAM_ROW                                                                                                                                                          \
     "j.id, j.slug, j.name, j.page, j.loops, j.loop_ticks, j.room_ticks, j.rooms, j.seats, " ANSEKAI_JAM_MEMBERS ", j.open, " ANSEKAI_ISO("j.ends_at") ", " \
-    "j.ends_at <= now(), j.code, " ANSEKAI_ISO("j.created_at") ", j.about, j.shown, j.scene, (extract(epoch FROM j.logo_at) * 1000)::bigint, j.let_in"
-    constexpr std::size_t kJamColumns = 20;
+    "j.ends_at <= now(), j.code, " ANSEKAI_ISO("j.created_at") ", j.about, j.shown, j.scene, (extract(epoch FROM j.logo_at) * 1000)::bigint"
+    constexpr std::size_t kJamColumns = 19;
 
 // Since when an account is in a jam, and the game in its place there
 #define ANSEKAI_JOINED ANSEKAI_ISO("m.joined_at") ", g.id, g.name, g.locked_at IS NOT NULL"
@@ -78,7 +80,6 @@ namespace
         std::string code, created_at, about;
         bool shown;
         std::string scene, logo; // The logo by the moment it came
-        int let_in;
 
         const char *state() const
         {
@@ -103,8 +104,7 @@ namespace
                 *row[15],
                 *row[16] == "t",
                 *row[17],
-                row[18] ? *row[18] : "",
-                std::stoi(*row[19])};
+                row[18] ? *row[18] : ""};
     }
 
     std::optional<Jam> jam_where(Database &database, const char *column, const std::string &value)
@@ -140,7 +140,6 @@ namespace
         body["members"] = jam.members;
         body["code"] = ansekai::jams::written(jam.code);
         body["link"] = config->public_url + ansekai::jams::path_of(jam.slug, ansekai::jams::written(jam.code));
-        body["letIn"] = jam.let_in; // Accounts its code made while pre-registration is on, it stops at the places
         body["open"] = jam.open;
         body["over"] = jam.over;
         body["shown"] = jam.shown;
@@ -418,40 +417,16 @@ namespace
             return error_response(403, "wrong_code");
         }
 
-        try
         {
             Transaction transaction(database);
+            Entry entry = ansekai::jams::enter(database, jam->id, user->id);
 
-            // Held until the end, two who want the last place come one after the other
-            auto rows = database.query("SELECT open AND ends_at > now(), seats FROM jams WHERE id = $1 FOR UPDATE", {jam->id});
-
-            if (rows.empty() || *rows.front()[0] != "t")
+            if (entry == Entry::Closed || entry == Entry::Full)
             {
-                return error_response(409, "jam_closed");
+                return error_response(409, entry == Entry::Full ? "jam_full" : "jam_closed");
             }
 
-            // The same account from two places at once: the first one has the place by now, maybe the last there was
-            if (auto already = mine())
-            {
-                return *already;
-            }
-
-            if (std::stoi(*database.query("SELECT count(*) FROM jam_members WHERE jam_id = $1 AND removed_at IS NULL", {jam->id}).front()[0]) >= std::stoi(*rows.front()[1]))
-            {
-                return error_response(409, "jam_full");
-            }
-
-            database.query("INSERT INTO jam_members (jam_id, user_id, way) VALUES ($1, $2, 'code')", {jam->id, user->id});
             transaction.commit();
-        }
-        catch (const DatabaseError &error)
-        {
-            if (!error.unique_violation())
-            {
-                throw;
-            }
-
-            // The same account twice at once came in with the first
         }
 
         // The place is free, which game goes into it is up to the account. The jam may be gone again by now
@@ -809,7 +784,7 @@ namespace
         auto &database = ansekai::db::thread_connection();
         std::string id = text_field(body, "id");
 
-        if (!is_uuid(id) || database.query("UPDATE jams SET code = $2, let_in = 0 WHERE id = $1 RETURNING 1", {id, ansekai::jams::new_code()}).empty())
+        if (!is_uuid(id) || database.query("UPDATE jams SET code = $2 WHERE id = $1 RETURNING 1", {id, ansekai::jams::new_code()}).empty())
         {
             return error_response(404, "unknown_jam");
         }
@@ -910,14 +885,13 @@ namespace
 
         {
             Transaction transaction(database);
-            auto rows = database.query("SELECT seats > (SELECT count(*) FROM jam_members WHERE jam_id = $1 AND removed_at IS NULL AND user_id <> $2) FROM jams WHERE id = $1 FOR UPDATE", {id, user});
 
-            if (rows.empty())
+            if (database.query("SELECT 1 FROM jams WHERE id = $1 FOR UPDATE", {id}).empty())
             {
                 return error_response(404, "unknown_jam");
             }
 
-            if (!removed && *rows.front()[0] != "t")
+            if (!removed && !ansekai::jams::has_place(database, id, user))
             {
                 return error_response(409, "jam_full");
             }
@@ -1027,4 +1001,5 @@ void ansekai::jams::add_routes(Router &router)
     router.add("POST", "/api/admin/jams/delete", [](const Request &request) { return remove_jam(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/jams/members", [](const Request &request) { return members(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/jams/member", [](const Request &request) { return change_member(request); }, RouteMode::Blocking);
+    gifts::add_routes(router);
 }

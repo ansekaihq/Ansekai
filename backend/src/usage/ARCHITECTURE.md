@@ -84,7 +84,7 @@ write that grows data -> fits_plan(old,new) -> saves_fit -> account_limit
 - `Meter::flush` failure: remaining games (the failing one included) go back into the live map and the exception is rethrown. Usage is not dropped.
 - A deleted game inserts nothing in `flush` (insert selects from `games`), so it does not block others.
 - ScyllaDB down: `tell` retries (it records `written` only on success), `learn` returns false, `shared_at` stops moving. After 15 s (`kStaleAfter`) `account_limit` gives each server an even part of what is left. `tell_months` ignores failed inserts and repeats every 30 s.
-- Exceptions in the `share` loop are printed and the loop goes on. `check_limits` runs even without a network.
+- Exceptions in the `share` loop are printed and the loop goes on. `check_limits` runs even without a network. An account that is deleted while it looks at it is left out, the round goes on with the others.
 - `parse_rules` never throws; bad JSON gives rules that are not enforced.
 - The sets are rebuilt on every check, so a game is unblocked when the check no longer lists it. Stopped loops are not restarted by the system.
 - A server that doesn't answer `GET /api/costs`: its region stands in `silent`, its games come with nothing, the others are complete.

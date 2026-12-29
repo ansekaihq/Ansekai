@@ -349,6 +349,12 @@ Adds to `admin-side` what to do when itch.io keeps the server off its pages.
 ### `205_jams_by_code_docs.sql`: jams with the code alone
 Changes `plans-and-billing` and `admin-side`: nobody signs in with itch.io any more, the code is the only way in and its link may stand on the page of the jam.
 
+### `207_jam_gifts.sql`: gifts for the people of a game jam
+Creates `jam_gifts` (a plan and months, or cents; for everybody, those with a game or one person; now or at the end; when it began, was done or cancelled) and `jam_gift_people` (what became of a gift for each person, once for both). Adds `plan_gifts.source`, unique: what a plan was given for, so nothing is given twice. The kind of a balance entry may be `gift`. `jams.let_in` stays, nothing reads it any more.
+
+### `209_jam_gifts_docs.sql`: the docs of the gifts
+Changes `admin-side` (how the admin gives a gift, and who is in at once) and `plans-and-billing` (who signs up with the link is in, and what a gift is) with `replace`.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |

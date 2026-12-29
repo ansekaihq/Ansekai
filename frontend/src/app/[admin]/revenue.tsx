@@ -15,7 +15,7 @@ type Revenue = {
   total: Partial<Record<Kind, Sum[]>>;
   month: Partial<Record<Kind, Sum[]>>;
   expected: { renewalsCents: number; usageCents: number };
-  balance: { addedCents: number; spentCents: number; refundedCents: number; heldCents: number; accounts: number };
+  balance: { addedCents: number; spentCents: number; refundedCents: number; heldCents: number; accounts: number; giftCents?: number };
 };
 
 const kinds: Kind[] = ["plan", "overage", "balance", "other"];
@@ -129,6 +129,12 @@ export function Revenue({ adminPath, words, language }: { adminPath: string; wor
             <dt>{words.accounts}</dt>
             <dd>{revenue.balance.accounts}</dd>
           </div>
+          {(revenue.balance.giftCents ?? 0) > 0 && (
+            <div>
+              <dt>{words.gifts}</dt>
+              <dd>{money(revenue.balance.giftCents ?? 0)}</dd>
+            </div>
+          )}
         </dl>
       </div>
     </section>

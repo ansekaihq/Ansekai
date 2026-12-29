@@ -280,33 +280,45 @@ namespace
         }
 
         const auto &waiting = result.ticket;
+        bool by_hand = ansekai::site::settings()->pre_registration;
+        std::optional<User> user;
+        bool from_jam = false;
 
-        // With pre-registration on the admin lets every new account in by hand, the terms were accepted all the same
-        // The code of a game jam is such a yes for everybody who has it
-        bool from_jam = ansekai::site::settings()->pre_registration && ansekai::jams::lets_in(database, text_field(body, "jam"), text_field(body, "jamCode")) &&
-                        !ansekai::site::turned_away(database, waiting.email);
+        {
+            // The code of a game jam is a yes for everybody who has it, and who signs up with it is in the jam at once. The jam is held until the account
+            // and its place are both there: a jam never makes more accounts than it has places, and none without its place
+            ansekai::db::Transaction transaction(database);
+            auto jam = ansekai::jams::opened_by(database, text_field(body, "jam"), text_field(body, "jamCode"));
 
-        if (ansekai::site::settings()->pre_registration && !from_jam)
+            from_jam = jam && !(by_hand && ansekai::site::turned_away(database, waiting.email));
+
+            if (from_jam || !by_hand)
+            {
+                user = ansekai::auth::create_user_hashed(database, waiting.email, waiting.display_name, waiting.password_hash);
+
+                if (!user)
+                {
+                    return error_response(409, "email_taken");
+                }
+
+                if (from_jam)
+                {
+                    ansekai::jams::enter(database, *jam, user->id);
+                }
+
+                transaction.commit();
+            }
+        }
+
+        // With pre-registration on the admin lets every other new account in by hand, the terms were accepted all the same
+        if (!user)
         {
             ansekai::site::record_acceptance(database, "", waiting.email, "sign_up", "pre-registration", request.peer);
             return ansekai::site::pre_register(database, waiting.email, waiting.display_name, waiting.password_hash);
         }
 
-        auto user = ansekai::auth::create_user_hashed(database, waiting.email, waiting.display_name, waiting.password_hash);
-
-        if (!user)
-        {
-            return error_response(409, "email_taken");
-        }
-
         ansekai::site::record_acceptance(database, user->id, user->email, "sign_up", from_jam ? "jam" : "", request.peer);
         ansekai::site::close_request(database, user->email);
-
-        if (from_jam)
-        {
-            ansekai::jams::came_in(database, text_field(body, "jam"));
-        }
-
         ansekai::mail::send(database, user->email, ansekai::mail::templates::kWelcome, {{"name", user->display_name}});
 
         return ansekai::auth::signed_in(config, *user, 201);
@@ -1013,26 +1025,44 @@ namespace
         auto &database = ansekai::db::thread_connection();
         auto [jam, jam_code] = jam_in(request);
         User user;
+        bool known = !database.query("SELECT 1 FROM identities WHERE provider = 'google' AND provider_user_id = $1", {profile->id}).empty();
 
         // A new Google account is a sign up
-        if (!ansekai::site::settings()->sign_up && database.query("SELECT 1 FROM identities WHERE provider = 'google' AND provider_user_id = $1", {profile->id}).empty())
+        if (!ansekai::site::settings()->sign_up && !known)
         {
             return failed("signup_disabled");
         }
 
-        // A new Google account waits like any other sign up when the admin lets accounts in by hand
-        if (ansekai::site::settings()->pre_registration && database.query("SELECT 1 FROM identities WHERE provider = 'google' AND provider_user_id = $1", {profile->id}).empty() &&
-            database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty() &&
-            (!ansekai::jams::lets_in(database, jam, jam_code) || ansekai::site::turned_away(database, email, profile->id)))
+        bool waits = false;
+
         {
-            return failed(ansekai::site::pre_register_google(database, profile->id, email, name) == "rejected" ? "pre_registration_rejected" : "pre_registration_pending");
+            // Held until the account and its place in the jam are both there, like a sign up with an email. Who has an account already presses Join
+            ansekai::db::Transaction transaction(database);
+            auto place = known ? std::nullopt : ansekai::jams::opened_by(database, jam, jam_code);
+
+            // A new Google account waits like any other sign up when the admin lets accounts in by hand
+            waits = !known && ansekai::site::settings()->pre_registration && database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty() &&
+                    (!place || ansekai::site::turned_away(database, email, profile->id));
+
+            if (!waits)
+            {
+                if (ansekai::auth::google_user(database, profile->id, email, name, user) == ansekai::auth::GoogleLogin::EmailTaken)
+                {
+                    return failed("email_taken");
+                }
+
+                if (place)
+                {
+                    ansekai::jams::enter(database, *place, user.id);
+                }
+
+                transaction.commit();
+            }
         }
 
-        bool known = !database.query("SELECT 1 FROM identities WHERE provider = 'google' AND provider_user_id = $1", {profile->id}).empty();
-
-        if (ansekai::auth::google_user(database, profile->id, email, name, user) == ansekai::auth::GoogleLogin::EmailTaken)
+        if (waits)
         {
-            return failed("email_taken");
+            return failed(ansekai::site::pre_register_google(database, profile->id, email, name) == "rejected" ? "pre_registration_rejected" : "pre_registration_pending");
         }
 
         // The button of Google says that going on accepts the terms, a first sign in is the sign up
@@ -1040,11 +1070,6 @@ namespace
         {
             ansekai::site::record_acceptance(database, user.id, user.email, "sign_up", "google", request.peer);
             ansekai::site::close_request(database, user.email);
-
-            if (ansekai::site::settings()->pre_registration)
-            {
-                ansekai::jams::came_in(database, jam);
-            }
         }
 
         if (user.hold == "banned")

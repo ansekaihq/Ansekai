@@ -59,15 +59,19 @@ Writes again what an account may spend above its plan, after its plan changed. I
 
 The longest gift: ten years. `give_plan` refuses more. The admin routes in `site/users.cpp` and `site/plan_requests.cpp` also check it. In `users.cpp`, a month count outside 1..120 is turned into 0, which then gives `Gift::Invalid`.
 
+#### `constexpr int64_t kMinGiftCents = 100`, `kMaxGiftCents = 100000`
+
+What one gift of balance may be, one dollar to a thousand. `give_balance` refuses anything else, and `jams/gifts.cpp` checks the same bounds.
+
 #### `enum class Gift`
 
-The result of `give_plan`:
-- `Done`: the gift was written.
-- `Invalid`: bad plan or bad month count.
+The result of `give_plan` and `give_balance`:
+- `Done`: the gift was written, or was there already under its source.
+- `Invalid`: bad plan or bad month count. For balance a bad amount, no source, or payments that are off.
 - `UnknownUser`: no such account.
 - `NotAbove`: the account has this plan or a better one already. The routes answer 409 `not_above`.
 
-#### `Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by)`
+#### `Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by, const std::string &source = "")`
 
 The admin gives an account a paid plan for some months without payment. It ends by itself. Parameters: the user id (text of a uuid), plan id, number of months (1..120), and the id of the admin who gave it (can be empty, then stored as NULL). Steps in the `.cpp`:
 1. Refuse with `Invalid` if the plan is not `auth::choosable_plan`, if its `rank` is 0 or less (the free plan), or if months are out of range.
@@ -76,8 +80,14 @@ The admin gives an account a paid plan for some months without payment. It ends 
 4. Insert a row in `plan_gifts`. It starts when the running gift of that plan ends (or now) and lasts `months`. So a gift of the plan that runs goes on after it. Another plan runs beside it, and the better one counts.
 5. `settle_account` recomputes which plan the account should have. If it changed, the change is remembered. Commit.
 6. After the commit: `announce(...)` tells the others about the change, and `refresh_limits` runs.
-Example: an account on free gets "studio" for 3 months. A row `plan_gifts(plan=studio, ends_at=now+3 months)` appears and the account's plan becomes studio. Callers: `site/users.cpp` (admin users) and `site/plan_requests.cpp` (approving a plan request).
+Example: an account on free gets "studio" for 3 months. A row `plan_gifts(plan=studio, ends_at=now+3 months)` appears and the account's plan becomes studio. Callers: `site/users.cpp` (admin users), `site/plan_requests.cpp` (approving a plan request) and `jams/gifts.cpp` (gifts for a game jam).
+
+With a `source` (`plan_gifts.source`, unique) the gift is given once, however often it is asked for. The second call finds it, doesn't ask whether the plan is above, tells loops and homes once more, and returns `Done`: the server may have stopped right after the first one. There is no `plan_changed` mail with a source, the caller tells the owner in a mail of its own.
 Warning: the early returns inside the transaction scope just leave it, so the transaction is dropped without commit (assumed rollback in the destructor, see `db`).
+
+#### `Gift give_balance(db::Database &database, const std::string &user_id, int64_t cents, const std::string &source)`
+
+The admin gives an account balance without a payment, once for each source. It writes a `balance_entries` row of kind `gift` without a top-up in the environment that runs, then `refresh_rules`, like after a top-up. Only while payments run. Nobody paid it: `admin_revenue` leaves it out of everything but `giftCents`, and there is no transaction of Paddle a refund could go to. Caller: `jams/gifts.cpp`, which mails the owner.
 
 #### `enum class Cancel`
 
@@ -199,6 +209,7 @@ Did Paddle really send this webhook? The `Paddle-Signature` header looks like `t
 | Name | Value | Meaning |
 |---|---|---|
 | `kMaxGiftMonths` | 120 | longest gift, ten years |
+| `kMinGiftCents`, `kMaxGiftCents` | 100, 100000 | one gift of balance |
 | `kTimeoutSeconds` (paddle.cpp) | 20 | time limit of one Paddle call |
 | `kSignatureTolerance` (paddle.cpp) | 300 s | how far a webhook timestamp may be from the server clock |
 | `kRunEvery` (billing.cpp) | 5 s | wake interval of the `run` loop |

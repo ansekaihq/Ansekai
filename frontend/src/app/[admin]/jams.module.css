@@ -285,15 +285,17 @@
 
 .member {
   display: grid;
-  grid-template-columns: 2.75rem minmax(0, 1fr) minmax(0, 1.2fr) 7.5rem;
+  grid-template-columns: 2.75rem minmax(0, 1fr) minmax(0, 1.2fr) 11.5rem;
   gap: 0.4rem 0.9rem;
   align-items: center;
   padding: 0.6rem 0.7rem;
   line-height: 1.35;
 }
 
-.member .plain {
-  justify-self: end;
+.acts {
+  display: flex;
+  gap: 0.4rem;
+  justify-content: flex-end;
 }
 
 .member[data-out="true"] .avatar {
@@ -313,6 +315,58 @@
   font-family: var(--display);
   font-size: 1.15rem;
   font-weight: 700;
+}
+
+/* A gift: what and for whom, how far it is, and a way to stop it before it starts */
+.gift {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 7.5rem;
+  gap: 0.4rem 0.9rem;
+  align-items: center;
+  padding: 0.6rem 0.7rem;
+  line-height: 1.35;
+}
+
+.gift .plain {
+  justify-self: end;
+}
+
+.gift[data-out="true"] b {
+  color: var(--ink-soft);
+}
+
+/* The dialog that gives something */
+.dialog {
+  width: min(calc(100% - 2rem), 28rem);
+  margin: auto;
+  padding: 1.5rem;
+  border: 0;
+  border-radius: 1.75rem;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 30px 80px rgba(23, 21, 31, 0.25);
+}
+
+.dialog::backdrop {
+  background: rgba(23, 21, 31, 0.45);
+}
+
+.dialog form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.1rem;
+}
+
+.dialog h3 {
+  font-size: 1.3rem;
+  overflow-wrap: anywhere;
+}
+
+.ends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
 }
 
 .remove {
@@ -505,11 +559,11 @@
   }
 
   .member .avatar,
-  .member .plain {
+  .member .acts {
     grid-row: 1 / span 2;
   }
 
-  .member .plain {
+  .member .acts {
     grid-column: 3;
   }
 }
@@ -543,9 +597,17 @@
     align-self: start;
   }
 
-  .member .plain {
+  .member .acts {
     grid-row: auto;
     grid-column: 2;
+    justify-content: flex-start;
+  }
+
+  .gift {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gift .plain {
     justify-self: start;
   }
 }

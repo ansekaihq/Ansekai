@@ -23,9 +23,9 @@ Detailed per-function reading: [part 1](../../../guide/en/backend-billing/part-1
 - `paddle.cpp`: three globals (`sandbox`, `production`, `fallback`), `call`, `call_in`, `problem`, `signed_by_paddle`.
 - `money.cpp`: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `counts_since`, `charge_outcome`.
 - `counted.cpp`: which use has a price (`follow`, `measure_all`, `measure_one`, `priced`, `rest`). It reads `usage::measure` and writes `billing_spans`, `overage_use` and `billing_servers`.
-- `billing.cpp`: everything else. Helpers sit in an anonymous namespace. Public functions are at the end: `configure`, `enabled`, `refresh_limits`, `give_plan`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
+- `billing.cpp`: everything else. Helpers sit in an anonymous namespace. Public functions are at the end: `configure`, `enabled`, `refresh_limits`, `give_plan`, `give_balance`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
 
-Callers from outside: `main.cpp` (`configure`, `add_routes`, a `std::jthread` with `run`), `site/users.cpp` and `site/plan_requests.cpp` (`give_plan`, `cancel_plan`), `games/routes.cpp` (`subscribed`, `refresh_limits`).
+Callers from outside: `main.cpp` (`configure`, `add_routes`, a `std::jthread` with `run`), `site/users.cpp` and `site/plan_requests.cpp` (`give_plan`, `cancel_plan`), `jams/gifts.cpp` (`give_plan`, `give_balance`), `games/routes.cpp` (`subscribed`, `refresh_limits`).
 
 ## Main data flows
 
@@ -95,6 +95,7 @@ Accounts whose use and rows went apart have their rules written again after the 
  POST /api/billing/topup -> Paddle POST /transactions (custom line) + balance_topups 'pending'
  webhook transaction.completed -> take_topup: 'paid', balance_entries 'topup' (source topup:<id>, unique), then refund_topup for a refund that came first
  refund/chargeback webhook -> take_adjustment -> refund_topup: balance_entries 'refund'
+ a gift for a game jam -> give_balance: balance_entries 'gift' (no top-up behind it, unique source)
 ```
 
 ### Spend rules
@@ -107,7 +108,7 @@ Accounts whose use and rows went apart have their rules written again after the 
 
 ### Admin gives or ends a plan
 
-`give_plan`: transaction, lock user, insert `plan_gifts`, `settle_account`, commit, then `announce` and `refresh_limits`. `cancel_plan`: charge what is owed, cancel Paddle subscriptions at once, then end gifts and settle in a transaction, then `announce` and `refresh_limits`.
+`give_plan`: transaction, lock user, insert `plan_gifts`, `settle_account`, commit, then `announce` and `refresh_limits`. With a `source` it is given once, however often it is called, and without the mail about a new plan. `cancel_plan`: charge what is owed, cancel Paddle subscriptions at once, then end gifts and settle in a transaction, then `announce` and `refresh_limits`.
 
 ## State and where it lives
 
@@ -120,7 +121,7 @@ Accounts whose use and rows went apart have their rules written again after the 
 | What a month used above the plan under a limit lowered later | `overage_floors` | one row per account and month, only grows |
 | Use of each account, month and server, and how much of it has a price in each environment | `overage_use` | numbers, not dollars; priced with the plan and the regions of the moment. `joined` counts only while `joined_for` equals `seen_at`: a main on an older build writes `seen_at` alone |
 | When payments ran, in which environment, and until when each server told everything | `billing_spans`, `billing_servers` | written by `counted::follow` and `measure_all` |
-| Balance | `balance_topups`, `balance_entries` | entry kinds `topup`, `use`, `refund`; unique `source` |
+| Balance | `balance_topups`, `balance_entries` | entry kinds `topup`, `use`, `refund`, `gift`; unique `source`. A gift is spent after the top-ups, is no revenue and no part of what is held |
 | Money seen at Paddle | `billing_transactions`, `billing_adjustments` | revenue page, refunds |
 | Gifts, plan history, spend samples | `plan_gifts`, `plan_history`, `spend_samples` | samples hourly, kept 40 days |
 | Admin settings | `site_settings` (`payments_enabled`, `paddle_environment`, `prices`, `trials`, notes) | read through `site::settings()` |

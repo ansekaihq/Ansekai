@@ -49,7 +49,7 @@ What billing calls: Paddle (libcurl), the database (`db::Database`, `db::Transac
 
 | File | What it holds | Where to read |
 |---|---|---|
-| `backend/include/ansekai/billing/billing.hpp` | public API: `configure`, `enabled`, `subscribed`, `refresh_limits`, `give_plan`, `cancel_plan`, `add_routes`, `run`, `Gift`, `Cancel`, `kMaxGiftMonths` | [part 1](part-1.md#backendincludeansekaibillingbillinghpp--the-public-face-of-billing) |
+| `backend/include/ansekai/billing/billing.hpp` | public API: `configure`, `enabled`, `subscribed`, `refresh_limits`, `give_plan`, `give_balance`, `cancel_plan`, `add_routes`, `run`, `Gift`, `Cancel`, `kMaxGiftMonths`, `kMinGiftCents`, `kMaxGiftCents` | [part 1](part-1.md#backendincludeansekaibillingbillinghpp--the-public-face-of-billing) |
 | `backend/include/ansekai/billing/money.hpp` | declarations of the pure money sums and `Outcome` | [part 1](part-1.md#backendincludeansekaibillingmoneyhpp--the-sums-of-billing-no-database) |
 | `backend/include/ansekai/billing/paddle.hpp` | `Answer`, `call`, `call_in`, `problem`, `signed_by_paddle`, `environment` | [part 1](part-1.md#backendincludeansekaibillingpaddlehpp--the-paddle-http-client-and-webhook-check) |
 | `backend/src/billing/billing.cpp` | the whole payments engine: routes, webhook, plan logic, charges, balance, rules, admin controls, background loop | [part 2](part-2.md#ansekaibackendsrcbillingbillingcpp--paddle-plans-top-ups-overage-charges-webhook-admin-payment-controls-and-the-billing-thread) |

@@ -49,7 +49,7 @@ Billing neyi çağırıyor: Paddle (libcurl), veritabanı (`db::Database`, `db::
 
 | Dosya | Ne tutar | Nerede okunur |
 |---|---|---|
-| `backend/include/ansekai/billing/billing.hpp` | herkese açık API: `configure`, `enabled`, `subscribed`, `refresh_limits`, `give_plan`, `cancel_plan`, `add_routes`, `run`, `Gift`, `Cancel`, `kMaxGiftMonths` | [bölüm 1](part-1.md#backendincludeansekaibillingbillinghpp--faturalamanın-herkese-açık-yüzü) |
+| `backend/include/ansekai/billing/billing.hpp` | herkese açık API: `configure`, `enabled`, `subscribed`, `refresh_limits`, `give_plan`, `give_balance`, `cancel_plan`, `add_routes`, `run`, `Gift`, `Cancel`, `kMaxGiftMonths`, `kMinGiftCents`, `kMaxGiftCents` | [bölüm 1](part-1.md#backendincludeansekaibillingbillinghpp--faturalamanın-herkese-açık-yüzü) |
 | `backend/include/ansekai/billing/money.hpp` | saf para hesaplarının bildirimleri ve `Outcome` | [bölüm 1](part-1.md#backendincludeansekaibillingmoneyhpp--faturalamanın-hesapları-veritabanı-yok) |
 | `backend/include/ansekai/billing/paddle.hpp` | `Answer`, `call`, `call_in`, `problem`, `signed_by_paddle`, `environment` | [bölüm 1](part-1.md#backendincludeansekaibillingpaddlehpp--paddle-http-istemcisi-ve-webhook-kontrolü) |
 | `backend/src/billing/billing.cpp` | bütün ödeme motoru: rotalar, webhook, plan mantığı, tahsilatlar, bakiye, kurallar, admin kontrolleri, arka plan döngüsü | [bölüm 2](part-2.md#ansekaibackendsrcbillingbillingcpp--paddle-planları-top-uplar-aşım-tahsilatları-webhook-admin-ödeme-kontrolleri-ve-billing-threadi) |

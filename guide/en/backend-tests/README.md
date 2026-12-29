@@ -67,7 +67,7 @@ Each row links to the part file that explains every function of that file. The p
 | `e2e/game_mail.py` | mail accounts of games, codes of players, templates, QR codes and pictures, choices and the queue | [part 2](part-2.md#ansekaibackendtestse2egame_mailpy-mails-of-games-to-their-players) |
 | `e2e/mailserver.py` | a mail server of a customer with every bad habit one may have | [part 2](part-2.md#ansekaibackendtestse2emailserverpy-a-mail-server-with-bad-habits) |
 | `e2e/games.py` | games, modules, players, SDK access | [part 2](part-2.md#ansekaibackendtestse2egamespy--games-modules-players-sdk-access) |
-| `e2e/jams.py` | game jams: codes, places, limits and their end, sign up with a code, nodes | [part 7](part-7.md#ansekaibackendtestse2ejamspy--game-jams) |
+| `e2e/jams.py` | game jams: codes, places, limits and their end, sign up with a code, gifts, nodes | [part 7](part-7.md#ansekaibackendtestse2ejamspy--game-jams) |
 | `e2e/kumi.mjs` | Node bridge to the panel's Kumi compiler | [part 2](part-2.md#ansekaibackendtestse2ekumimjs--node-bridge-to-the-panels-kumi-compiler) |
 | `e2e/kumi.py` | Kumi graphs saved, published and run | [part 2](part-2.md#ansekaibackendtestse2ekumipy--kumi-graphs-saved-published-and-run) |
 | `e2e/latency.py` | rooms on far nodes with a slow network, and node failures | [part 3](part-3.md#ansekaibackendtestse2elatencypy--rooms-on-far-nodes-with-a-slow-network-and-node-failures) |

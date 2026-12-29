@@ -136,7 +136,7 @@ Sabit bir string: "Online purchases are paused for now. Contact us and we will s
 Bir birleşim (union). `{ enabled: false, note? }` — ödemeler kapalı; `note`, yöneticinin ödeme ekranı için yazdığı metindir (boş ya da eksikse `pausedNote` kalır). `{ enabled: true, environment: "sandbox" | "production", clientToken, intervals (plan -> satılan interval listesi), offers (Paddle'a ulaşılamadığı sürece null, bu durumda sitenin kendi fiyatları gösterilir), subscription (ya da null), otherSubscriptions (onun yanında çalışan başkaları), charges, overage, balance }`. Geri kalanını okumadan önce her zaman `enabled` kontrol edilmelidir.
 
 #### `type Balance`
-Önceden ödenmiş para (Solo plan oyunları bunu planlarının üstündeki bölgeler için harcar). `cents` (kullanım bunu aştıysa sıfırın altında), `stopRegionsCents` (ücretsiz olanların üstündeki bölgeler, bakiye bu seviyeye düştüğünde yeni oda almaz), `stopGameCents` (oyun bu seviyede yeni hiçbir şey almaz; çalışanlar kalanla biter), `amounts` (hazır tutarlar), `minCents` ve `maxCents` (aradaki herhangi bir tutar yazılabilir), `topups` (`{at, cents, refundedCents}`).
+Önceden ödenmiş para (Solo plan oyunları bunu planlarının üstündeki bölgeler için harcar). `cents` (kullanım bunu aştıysa sıfırın altında), `stopRegionsCents` (ücretsiz olanların üstündeki bölgeler, bakiye bu seviyeye düştüğünde yeni oda almaz), `stopGameCents` (oyun bu seviyede yeni hiçbir şey almaz; çalışanlar kalanla biter), `amounts` (hazır tutarlar), `minCents` ve `maxCents` (aradaki herhangi bir tutar yazılabilir), `topups` (`{at, cents, refundedCents}`), `gifts` (`{at, cents}`, yöneticinin verdiği, kimsenin ödemediği).
 
 #### `monthsInYear`
 Sabit `10`. Bir yıl on ay tutar (iki ay bedavadır).

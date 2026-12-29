@@ -67,7 +67,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/game_mail.py` | oyunların mail hesapları, oyuncuların kodları, şablonlar, QR kodlar ve resimler, tercihler ve kuyruk | [part 2](part-2.md#ansekaibackendtestse2egame_mailpy-oyunların-oyuncularına-mailleri) |
 | `e2e/mailserver.py` | bir müşterinin olabilecek her kötü alışkanlığı taşıyan mail sunucusu | [part 2](part-2.md#ansekaibackendtestse2emailserverpy-kötü-alışkanlıkları-olan-bir-mail-sunucusu) |
 | `e2e/games.py` | oyunlar, modüller, oyuncular, SDK erişimi | [part 2](part-2.md#ansekaibackendtestse2egamespy--oyunlar-modüller-oyuncular-sdk-erişimi) |
-| `e2e/jams.py` | game jam'ler: kodlar, yerler, limitler ve bitişleri, kodla kayıt, node'lar | [part 7](part-7.md#ansekaibackendtestse2ejamspy--game-jamler) |
+| `e2e/jams.py` | game jam'ler: kodlar, yerler, limitler ve bitişleri, kodla kayıt, hediyeler, node'lar | [part 7](part-7.md#ansekaibackendtestse2ejamspy--game-jamler) |
 | `e2e/kumi.mjs` | panelin Kumi derleyicisine Node köprüsü | [part 2](part-2.md#ansekaibackendtestse2ekumimjs--panelin-kumi-derleyicisine-node-köprüsü) |
 | `e2e/kumi.py` | kaydedilen, yayınlanan ve çalıştırılan Kumi grafikleri | [part 2](part-2.md#ansekaibackendtestse2ekumipy--kaydedilen-yayınlanan-ve-çalıştırılan-kumi-grafikleri) |
 | `e2e/latency.py` | yavaş ağda uzak node'lardaki odalar ve node arızaları | [part 3](part-3.md#ansekaibackendtestse2elatencypy--yavaş-ağda-uzak-nodelardaki-odalar-ve-node-arızaları) |

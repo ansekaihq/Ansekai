@@ -163,10 +163,11 @@ ansekai::auth::GoogleLogin ansekai::auth::google_user(Database &database, const 
         return GoogleLogin::Done;
     }
 
-    database.execute("BEGIN");
-
     try
     {
+        // A sign up for a game jam has one open already, this is a part of it then
+        ansekai::db::Transaction transaction(database);
+
         rows = database.query("INSERT INTO users (email, display_name) VALUES ($1, $2) "
                               "RETURNING " ANSEKAI_USER(""),
                               {email, display_name});
@@ -175,12 +176,10 @@ ansekai::auth::GoogleLogin ansekai::auth::google_user(Database &database, const 
 
         database.query("INSERT INTO identities (provider, provider_user_id, user_id) VALUES ('google', $1, $2)",
                        {google_id, user.id});
-        database.execute("COMMIT");
+        transaction.commit();
     }
     catch (const DatabaseError &error)
     {
-        database.execute("ROLLBACK");
-
         if (error.unique_violation())
         {
             return GoogleLogin::EmailTaken;

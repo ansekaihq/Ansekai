@@ -276,7 +276,7 @@ Registers `GET`/`POST /api/plan-requests`, `GET /api/admin/plan-requests`, `POST
 
 ### `src/site/pre_registrations.cpp` — the waiting list
 
-When `settings.pre_registration` is on, signing up (email/password or Google) does not create a `users` row. It creates a row in `pre_registrations` (status `pending`). The admin approves (the account is made now) or rejects. Who comes with the code of a game jam doesn't wait: `auth/routes.cpp` asks `jams::lets_in` (see [Codes](../backend-jams/part-1.md#codes)) and `turned_away`, and then makes the `users` row at once. Callers outside this file: `auth/routes.cpp` calls `pre_register`, `pre_registration_state`, `pre_register_google`, `turned_away` and `close_request`.
+When `settings.pre_registration` is on, signing up (email/password or Google) does not create a `users` row. It creates a row in `pre_registrations` (status `pending`). The admin approves (the account is made now) or rejects. Who comes with the code of a game jam doesn't wait: `auth/routes.cpp` asks `jams::opened_by` (see [Codes](../backend-jams/part-1.md#codes)) and `turned_away`, and then makes the `users` row and its place in the jam at once. Callers outside this file: `auth/routes.cpp` calls `pre_register`, `pre_registration_state`, `pre_register_google`, `turned_away` and `close_request`.
 
 #### Constant
 

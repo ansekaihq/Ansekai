@@ -9,12 +9,14 @@ import type { Language } from "@/lib/i18n";
 import type { AdminJam, JamMember } from "@/lib/jams";
 
 import { CopyButton } from "./copy-button";
+import { JamGifts, useJamGifts } from "./jam-gifts";
+import { JamGive } from "./jam-give";
 import { hostMail, useFocusBack, whenOf, type Ask, type JamWords } from "./jam-tools";
 import { JamGives, JamPlaces, JamState } from "./jam-parts";
 import styles from "./jams.module.css";
 
 type People = { members: JamMember[]; page: number; more: boolean };
-type Question = { kind: "code" } | { kind: "remove" } | { kind: "member"; member: JamMember };
+type Question = { kind: "code" } | { kind: "remove" } | { kind: "member"; member: JamMember } | { kind: "gift"; member: JamMember | null };
 
 type DetailsProps = {
   jam: AdminJam;
@@ -30,7 +32,7 @@ type DetailsProps = {
 
 const nameOf = (member: JamMember) => member.name || member.email;
 
-// One jam: the link and the mail for its host, and everybody who is in it
+// One jam: the link and the mail for its host, everybody who is in it, and what they get as a gift
 export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChanged, onRemoved, onMembers }: DetailsProps) {
   const [people, setPeople] = useState<People | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -41,6 +43,7 @@ export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChange
   const peopleTitle = useRef<HTMLHeadingElement>(null);
   const startedBy = useFocusBack(question !== null || busy !== null, peopleTitle);
   const mail = hostMail(jam);
+  const gifts = useJamGifts(jam, ask);
 
   const load = useCallback(
     async (page: number) => {
@@ -196,8 +199,6 @@ export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChange
             {renewed && words.newCodeDone}
           </p>
 
-          {jam.letIn >= jam.seats && <p className={styles.hint}>{words.linkUsed}</p>}
-
           {problem?.place === "jam" && (
             <p className={styles.problem} role="alert">
               {problem.text}
@@ -221,6 +222,18 @@ export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChange
           <h2 ref={peopleTitle} tabIndex={-1}>
             {words.people}
           </h2>
+          {jam.members > 0 && (
+            <button
+              className={styles.plain}
+              type="button"
+              onClick={(event) => {
+                startedBy(event.currentTarget);
+                setQuestion({ kind: "gift", member: null });
+              }}
+            >
+              {words.gift.give}
+            </button>
+          )}
         </header>
 
         {!people && !problem && (
@@ -256,23 +269,39 @@ export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChange
                     </small>
                   </span>
 
-                  <button
-                    className={styles.plain}
-                    type="button"
-                    disabled={busy === member.userId}
-                    aria-label={`${member.removedAt ? words.letIn : words.takeOut}: ${name}`}
-                    onClick={(event) => {
-                      startedBy(event.currentTarget);
+                  <span className={styles.acts}>
+                    {!member.removedAt && (
+                      <button
+                        className={styles.plain}
+                        type="button"
+                        aria-label={`${words.gift.give}: ${name}`}
+                        onClick={(event) => {
+                          startedBy(event.currentTarget);
+                          setQuestion({ kind: "gift", member });
+                        }}
+                      >
+                        {words.gift.short}
+                      </button>
+                    )}
 
-                      if (member.removedAt) {
-                        void put(member, false);
-                      } else {
-                        setQuestion({ kind: "member", member });
-                      }
-                    }}
-                  >
-                    {member.removedAt ? words.letIn : words.takeOut}
-                  </button>
+                    <button
+                      className={styles.plain}
+                      type="button"
+                      disabled={busy === member.userId}
+                      aria-label={`${member.removedAt ? words.letIn : words.takeOut}: ${name}`}
+                      onClick={(event) => {
+                        startedBy(event.currentTarget);
+
+                        if (member.removedAt) {
+                          void put(member, false);
+                        } else {
+                          setQuestion({ kind: "member", member });
+                        }
+                      }}
+                    >
+                      {member.removedAt ? words.letIn : words.takeOut}
+                    </button>
+                  </span>
                 </li>
               );
             })}
@@ -299,6 +328,8 @@ export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChange
           </button>
         )}
       </section>
+
+      <JamGifts jam={jam} gifts={gifts} ask={ask} words={words} language={language} />
 
       {jam.members === 0 ? (
         <button
@@ -351,6 +382,22 @@ export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChange
           waiting={words.waiting}
           pending={busy !== null}
           onConfirm={() => void put(question.member, true)}
+          onClose={() => setQuestion(null)}
+        />
+      )}
+
+      {question?.kind === "gift" && (
+        <JamGive
+          jam={jam}
+          person={question.member}
+          balance={gifts.known?.balance ?? null}
+          ask={ask}
+          words={words}
+          onGiven={() => {
+            setQuestion(null);
+            void gifts.load();
+          }}
+          onFailed={() => void gifts.load()}
           onClose={() => setQuestion(null)}
         />
       )}

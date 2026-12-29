@@ -69,6 +69,7 @@ Başlık dosyası hangi maillerin var olduğunu (şablon adları) ve dört fonks
 | `kSecurityChanged` | `security_changed` | Bir oyunun oyuncularının giriş yapma veya token saklama biçimi değişti (deploy anahtarları ve bir oyunun mail hesapları da dahil). |
 | `kPlanChanged` | `plan_changed` | Bir hesabın planı değişti. |
 | `kJamEnding` | `jam_ending` | Bir game jam'in bir hesaba verdikleri birkaç gün içinde bitiyor. |
+| `kJamGift` | `jam_gift` | Admin bir game jam'in katılımcılarına plan ya da bakiye verdi. |
 | `kPlanRequested` | `plan_requested` | Bir hesap plan istedi; yöneticilere gönderilir. |
 | `kPlanRequestRejected` | `plan_request_rejected` | Yönetici isteği reddetti. |
 | `kPaymentsChanged` | `payments_changed` | Ödemeler veya fiyatlar değişti (üç biçim, bkz. `content_of`). |
@@ -156,6 +157,7 @@ Metnin kalbi. Parametreler: şablon adı, dil (`tr` Türkçe demektir, başka he
 - `security_changed`: `change` değerini okur: `deploy_key` (eylem `created`, `scopes`, yoksa silindi; Key ve Scopes bilgileri ", " ile birleştirilir), `mail_account` (eylem `saved`, `deleted` veya `main`; bir kayıt adres söylediyse Address bilgisi), `auth_method` (`method` değeri `email_password`, `guest`, `google` veya ham değer; `enabled` bool), `google_clients` (`clientIds` listesi, boşsa "None"), `guest_cleanup` (`days`, 0 = Off) ve başka her değer token ayarları olarak ele alınır (`type`, `days`, 0 = Forever). Daldan sonra konuyu, başlığı ayarlar, `Game` bilgisini en başa ekler, bir not ve dashboard'a düğme ekler.
 - `plan_changed`: `plan` içeren başlık.
 - `jam_ending`: `jam`, `date` ve `game`. `game` doluysa o günden sonra bu oyunun plandan sayıldığını, planın limitleriyle devam ettiğini ve hiçbir şeyin silinmediğini söyler. `game` boşsa yalnızca bir oyunluk fazladan yer biter. Game jam, Game (verilmişse) ve Ends bilgileri; düğme `dashboard + "/plans"` adresine. [backend-jams](../backend-jams/part-1.md#settle_soon-runstop) thread'i gönderir.
+- `jam_gift`: `jam`, planda `plan`, `months` ve `until`, bakiyede `amount`. Ne olduğunu, ücretsiz olduğunu ve sonrasını söyler. Game jam, Gift ve Until ya da Lasts bilgileri; düğme panele ya da `dashboard + "/balance"` adresine. Hediyeyle ilgili tek mail budur, yanında `plan_changed` gitmez. [backend-jams](../backend-jams/part-1.md#hediyeler) gönderir.
 - `plan_requested`: yöneticilere; Account (`account`, hesabın e-postası), Kind (`kind`), Plan bilgileri. Başvuruda yazılanlar (ad, şirket) admin tarafındaki Plan başvuruları sayfasında kalır.
 - `plan_request_rejected`: `plan` adını belirtir; dashboard'a düğme.
 - `account_held`: `status` değeri `banned` ise "banned", değilse "suspended"; Until bilgisi (`until`, boşsa "For good"), verilmişse Reason.

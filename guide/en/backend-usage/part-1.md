@@ -209,7 +209,7 @@ Asks PostgreSQL for the current UTC month as `YYYY-MM`.
 Sends the "overage limit" mail once per account, game and month. A node does nothing, so only the main sends mail. It inserts into `overage_notices` with `ON CONFLICT DO NOTHING RETURNING`; if no row came back, the mail was already sent. The game name is looked up (empty for an account-level notice). Sends with `mail::send_to_user` and template `kOverageLimit`.
 
 #### `void check_limits(Database &)`
-The core of limit enforcement. Steps:
+The core of limit enforcement. The work for one account (steps 3 to 7) is in `compare`, called through `unless_gone`: an account that is deleted at that very moment is left out, and the others still have their turn. Any other error ends the round. Steps:
 1. Read this server's name and the month.
 2. Select owners that have a game that is not deleted, whose home is empty or this server, and whose `spend_rules` has `enforced: true`.
 3. For each owner: parse rules, find the plan, call `month_spend`, turn the total to cents, and compute `overage = max(used - credit, 0)`. No overage means skip.
@@ -218,7 +218,7 @@ The core of limit enforcement. Steps:
 6. A game is blocked if the account is reached, or its share is at least its own limit (0 if not listed). It is stopped if the account is stopped, or share is at least its limit plus `hard - account`.
 7. If the account is reached, `tell_once` with an empty game id.
 8. Under a unique lock, compute newly blocked (`started`) and newly stopped (`ended`) sets with `set_difference`, then replace the sets.
-9. Outside the lock: for each `ended` game call `loops::stop_game(game_id, "the overage limit is reached")`, and for each `started` game send `tell_once` to its owner.
+9. Outside the lock: for each `ended` game call `loops::stop_game(game_id, "the overage limit is reached")`, and for each `started` game send `tell_once` to its owner, through `unless_gone` too.
 
 Edge cases: games that are blocked only get unblocked when a later check no longer lists them (the sets are rebuilt from scratch each time). Stopped loops are not restarted automatically; the developer starts them. Throws on database errors; the caller catches.
 

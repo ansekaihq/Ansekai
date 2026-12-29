@@ -184,7 +184,10 @@ Admin bir jam oluşturur ve içindeki her yanlış reddedilir. Sonra tek giriş 
 Aynı anda, limitleri ayrı üç jam. Bir oyun bir yere girer, doğrudan bir jam'den diğerine ve plana geçer ve hemen bulunduğu yerin limitlerini alır: fazla loop'lar durur. Planda bir oyun fazla bırakacak olan, oyunun adıyla reddedilir ve hiçbir şey değişmez. Bir yere giren kilitli oyun açılır, silinen yeri boş bırakır. Aynı anda açılan sekiz oyun bir yeri bir kez doldurur, aynı anda plana dönen iki oyun orada tek yer bulur.
 
 #### `test_jam_sign_up(admin, path)`
-Ön kayıt açıkken: jam'in kodu hesabı hemen açar, e-postayla da Google'la da. Kod yoksa, yanlışsa, jam doluysa ya da admin e-postayı reddettiyse hiçbir şey değişmez. Bir kod yer sayısı kadar hesap açar, yeni kod baştan sayar.
+Ön kayıt açıkken: jam'in kodu hesabı hemen açar, e-postayla da Google'la da, ve hesap Join'e basmadan jam'dedir. Kod yoksa, yanlışsa, jam doluysa ya da admin e-postayı reddettiyse hiçbir şey değişmez. Bir kod yer sayısı kadar hesap açar, üç yere aynı anda sekiz kişi kayıt olsa da. Birinin boşalttığı yer bir hesap daha demektir, yeni kod ise hiçbir şey katmaz. Ön kayıt kapalıyken herkes hesap açar, kod da yer oldukça yanında bir yer verir. Zaten hesabı olan yine kendisi katılır.
+
+#### `test_jam_gifts(admin, path)`
+Hediyenin her alanı denetlenir. Sonra herkese, jam'de oyunu olanlara, tek kişiye ve jam'in sonunda verilen hediyeler gelir, sonuncusu bitiş değiştikten sonra da. Daha iyi planı olan ve yasaklı bir hesap atlanır, çıkarılan bir şey almaz. Her hediye için bir mail gider, plan için ayrıca gitmez. Başlamamış bir hediye iptal edilir. Bakiye diğerleri gibi harcanır ve gelir olduğu gibi kalır. Test, sunucu verdikten hemen sonra durmuş gibi, bir hediye hakkında yazılanı geri alır: kimse iki kez almaz. Bir trigger tek kişinin hediyesini reddeder, diğerleri kendininkini alır, o da biraz sonra. 120 kişiye bir sayfa yetmez.
 
 #### `test_jam_nodes(admin, path)`
 Başka sunucuda bir jam için açılan oyunun limitleri orada ilk andan vardır ve ayarları jam'leri bilir. Başka jam'e geçiş, yer değiştirme ve sahibinin çıkarılması kilitlerle birlikte sunucuya hemen ulaşır. Main ortada yokken limitleri kendisi bitirir ve planın üstündeki loop'lar durur.

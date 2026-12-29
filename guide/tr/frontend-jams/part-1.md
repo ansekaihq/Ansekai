@@ -19,7 +19,7 @@ Bölüm `src/app/page.tsx` içinde üç adımın hemen ardındadır. Sadece admi
 ## Bir jam'in sayfası
 
 #### `JamStory({ params, searchParams })`
-`/jam/<ad>`: resim, logo, ad, ücretsiz planın yanında ne verdiği, nasıl katılınacağı ve ne zamana kadar. Bu sunucu üzerinden kaç kişinin katıldığını da söyler (`members`), sadece sayı, kim olduğu asla. Bütün yazılar resmin önündeki beyaz karttadır, böylece her resimde okunur. Adresteki kod kayda birlikte gider. `--accent`, sahnenin `deep` rengidir.
+`/jam/<ad>`: resim, logo, ad, ücretsiz planın yanında ne verdiği, nasıl katılınacağı ve ne zamana kadar. Bu sunucu üzerinden kaç kişinin katıldığını da söyler (`members`), sadece sayı, kim olduğu asla. Bütün yazılar resmin önündeki beyaz karttadır, böylece her resimde okunur. Adresteki kod kayda birlikte gider, son adım da o zaman yeni hesabın hemen jam'de olduğunu söyler. `--accent`, sahnenin `deep` rengidir.
 
 #### `generateMetadata`
 Jam'in başlığı ve önizleme resmi. Adreste kod varsa sayfa, arama motorlarından listelenmemeyi ister.
@@ -42,7 +42,7 @@ Jam'leri ve hesabın planını okur. `?jam=` birini açar, `?code=` alanı doldu
 Sahnede bir jam: resmi, adı, sayılarla ne verdiği ve yapılacak tek şeyin durduğu bant. Bu, katılmaktır ya da içinde olan için oyunlara giden yoldur. Diğer jam'ler aşağıda resimdir, basılan sahneye gelir ve odak adına gider. `bring` bunu bir view transition içinde yapar: resim kartından büyür, önceki kendi kartına döner, yazılar arkadan gelir. Kuralları `app/globals.css` dosyasının sonundadır, adlar sayfanın kendisinde durur, çünkü bir modülün stilleri kendi adlarını alır. Bunu bilmeyen bir tarayıcı ya da az hareket isteyen biri değişimi hemen görür. `first` başlangıçtakini seçer: hesabın içinde olduğu ya da katılabileceği bir jam. Oyun burada ne açılır ne atanır.
 
 #### `JamJoin`
-Giriş yolu: linkin yanında getirdiği jam kodu ve tek düğme. `ask.ts` onu yollar ve hatayı bir cümleye çevirir.
+Henüz içinde olmayan hesabın giriş yolu: linkin yanında getirdiği jam kodu ve tek düğme. Hesabını linkle açan zaten içindedir ve bunu hiç görmez, sahnede "You are in" yazar. `ask.ts` onu yollar ve hatayı bir cümleye çevirir.
 
 ## Bir oyun hangi jam için
 
@@ -68,7 +68,13 @@ Süren ve biten jam'lerin listesi ve `JamDetails` ile açılan biri.
 Çekmece. **Look up**, itch.io'daki bir sayfadan adı ve bitişi okur. itch.io sunucuyu sayfalarından uzak tutuyorsa adı adresten tahmin eder ve neyin yazılacağını söyler. Logo tarayıcıda küçültülür (`smallLogo`, en çok 640 x 320, WebP) ve jam kaydedildikten sonra yollanır, çünkü yeni bir jam'in ondan önce id'si yoktur. Sahne küçük resimlerden seçilir. **On the landing**, `shown` anahtarıdır.
 
 #### `JamDetails`
-Kodlu link, düzenleyen için kopyalanacak bir e-posta (`hostMail`), yeni kod, kimlerin içinde olduğu, çıkarma ve yeniden alma, silme.
+Kodlu link, düzenleyen için kopyalanacak bir e-posta (`hostMail`), yeni kod, kimlerin içinde olduğu, çıkarma ve yeniden alma, hediyeler, silme.
+
+#### `JamGive({ jam, person, balance, ask, words, onGiven, onFailed, onClose })`, `jam-give.tsx` içinde
+Listenin yanındaki **Hediye ver** ve satırdaki **Hediye** düğmelerinin açtığı pencere. Bir plan ve ayları ya da dolar, bütün jam içinse kime ve ne zaman. Bakiye sadece ödemeler açıkken sunulur. Hatadan sonra liste de yeniden okunur: cevabı kaybolsa da hediye orada olabilir.
+
+#### `useJamGifts(jam, ask)`, `JamGifts`, `jam-gifts.tsx` içinde
+Jam'in hediyeleri kendi kartında durur, hiç yoksa kart da yoktur: ne, kime, ne kadarı dağıtıldı, kaç kişi aldı ve kaçı atlandı. Biri dağıtılırken liste 3 saniyede bir yeniden okunur. Başlamamış olanın iptal düğmesi vardır.
 
 #### `jamServer(adminPath, words, language)`, `jam-tools.ts` içinde
 `ask(path, send)` döndürür. Bir `Blob` resim olarak, diğer her şey JSON olarak gider.

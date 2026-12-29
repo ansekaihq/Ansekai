@@ -170,6 +170,7 @@ PLAN = [
     Step(jams, jams.test_jams, needs="admin"),
     Step(jams, jams.test_jam_places, needs="admin"),
     Step(jams, jams.test_jam_sign_up, needs="admin"),
+    Step(jams, jams.test_jam_gifts, needs="admin"),  # After it the revenue is looked at, which has nothing of the balance given here
     Step(website, website.test_status, needs="admin"),
     Step(website, website.test_numbers, needs="admin"),
     Step(billing, billing.test_plan_ends, needs="admin"),

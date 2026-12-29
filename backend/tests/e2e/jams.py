@@ -75,6 +75,20 @@ class Desk:
     def members(self, jam):
         return json.loads(call("GET", f"/api/admin/jams/members?id={jam}", cookie=self.admin, extra=self.head)[2])["members"]
 
+    def gift(self, jam, **what):
+        """A gift to everybody unless it says something else. Its id, or why there is none."""
+        status, body = self.post("gift", {"id": jam, "audience": "all", **what})
+        return status, body.get("error") or body["gift"]["id"]
+
+    def gifts(self, jam):
+        return {gift["id"]: gift for gift in json.loads(call("GET", f"/api/admin/jams/gifts?id={jam}", cookie=self.admin, extra=self.head)[2])["gifts"]}
+
+    def handed_out(self, jam, gift):
+        """How many got a gift, were skipped and failed, once it is with everybody it is for."""
+        wait_for(lambda: self.gifts(jam)[gift]["doneAt"] is not None, "the gift is handed out", 40)
+        done = self.gifts(jam)[gift]
+        return done["given"], done["skipped"], done["failed"]
+
 
 def join(cookie, slug="winter", code=None):
     status, _, text = call("POST", "/api/jams/join", {"slug": slug, **({"code": code} if code is not None else {})}, cookie=cookie)
@@ -436,55 +450,231 @@ def test_jam_places(admin, path):
 
 
 def test_jam_sign_up(admin, path):
-    # With pre-registration on the code of a jam makes an account at once, nothing else does
+    """Who makes an account with the link of a jam is in it at once, with pre-registration on and off."""
     desk = Desk(admin, path)
     settings = {"language": "en", "public": True, "landing": True, "signIn": True, "signUp": True}
-    status, body = desk.save(slug="doors", name="Doors Jam", page="", seats=3)
+    doors = lambda **change: desk.save(**{"slug": "doors", "name": "Doors Jam", "page": "", **change})
+    status, body = doors(seats=3)
     check(status == 201, f"a jam, got {status} {body}")
-    code = body["jam"]["code"]
+    jam, code = body["jam"]["id"], body["jam"]["code"]
+    link = {"jam": "doors", "jamCode": code}
 
-    def register(email, **more):
+    def first_step(email):
+        """The ticket of a sign up and the code from its mail."""
         before = len(code_mails(email, "sign_up_code"))
         status, _, text = call("POST", "/api/auth/register", {"email": email, "password": "a good password", "acceptTerms": True})
-        ticket = json.loads(text)["code"]["ticket"]
-        status, headers, text = call("POST", "/api/auth/register/code", {"ticket": ticket, "code": new_code(email, "sign_up_code", before), **more})
+        return {"ticket": json.loads(text)["code"]["ticket"], "code": new_code(email, "sign_up_code", before)}
+
+    def register(email, **more):
+        status, headers, _ = call("POST", "/api/auth/register/code", {**first_step(email), **more})
         return status, session_cookie(headers)
 
+    def google(person, slug=None, jam_code=code):
+        """A sign in with Google that came from the page of a jam. Where it ends and the session."""
+        google_claims.clear()
+        google_claims.update(iss="https://accounts.google.com", aud=CLIENT_ID, exp=int(time.time()) + 600, sub=f"g-{person}", email=f"{person}@example.com", email_verified=True, name="Google Jammer")
+        status, headers, _ = call("GET", f"/api/auth/google?jam={slug}&jamCode={jam_code}" if slug else "/api/auth/google")
+        kept = "; ".join(line.split(";")[0] for line in headers.get_all("Set-Cookie"))
+        state = re.search(r"state=([0-9a-f]+)", headers["Location"]).group(1)
+        status, headers, _ = call("GET", f"/api/auth/google/callback?state={state}&code=good", cookie=kept)
+        return headers["Location"], session_cookie(headers)
+
+    def in_it(cookie, slug="doors"):
+        """Has the account a place in the jam, without having pressed Join."""
+        return next((item["joined"] is not None for item in mine(cookie)["jams"] if item["slug"] == slug), False)
+
+    members = lambda: json.loads(call("GET", "/api/jam?slug=doors")[2])["members"]
     check(call("POST", "/api/admin/settings", {**settings, "preRegistration": True}, cookie=admin, extra=desk.head)[0] == 200, "accounts wait for the admin")
 
     try:
         check(register("doors.wait@example.com")[0] == 202 and register("doors.wrong@example.com", jam="doors", jamCode="AAAA-AAAA-AAAA")[0] == 202 and register("doors.other@example.com", jam="none", jamCode=code)[0] == 202, "without the right code they wait")
-        status, cookie = register("doors.in@example.com", jam="doors", jamCode=code)
-        check(status == 201 and join(cookie, "doors", code) == (200, "in"), f"with it the account is there, got {status}")
-        status, cookie = register("doors.wait@example.com", jam="doors", jamCode=code)
+        status, cookie = register("doors.in@example.com", **link)
+        check(status == 201 and in_it(cookie) and members() == 1 and [place["slug"] for place in account(cookie)["jamPlaces"]] == ["doors"], f"with it the account is there and in the jam, got {status} {members()}")
+        check(join(cookie, "doors", code) == (200, "in") and members() == 1, "Join has nothing to add")
+        status, cookie = register("doors.wait@example.com", **link)
         waiting = json.loads(call("GET", "/api/admin/pre-registrations?status=pending", cookie=admin, extra=desk.head)[2])["requests"]
-        check(status == 201 and "doors.wait@example.com" not in [item["email"] for item in waiting], "one that waited comes in too, and waits no more")
+        check(status == 201 and in_it(cookie) and "doors.wait@example.com" not in [item["email"] for item in waiting], "one that waited comes in too, and waits no more")
         turned = next(item["id"] for item in waiting if item["email"] == "doors.wrong@example.com")
         call("POST", "/api/admin/pre-registrations/decide", {"id": turned, "decision": "reject"}, cookie=admin, extra=desk.head)
-        check(register("doors.wrong@example.com", jam="doors", jamCode=code)[0] == 403, "who was turned away stays out")
+        check(register("doors.wrong@example.com", **link)[0] == 403 and members() == 2, "who was turned away stays out")
 
         # Google the same way, back on the page of the jam
-        google_claims.clear()
-        google_claims.update(iss="https://accounts.google.com", aud=CLIENT_ID, exp=int(time.time()) + 600, sub="g-jam", email="doors.google@example.com", email_verified=True, name="Google Jammer")
-        status, headers, _ = call("GET", f"/api/auth/google?jam=doors&jamCode={code}")
+        check("pre_registration_pending" in google("doors.google")[0], "without the jam it waits")
+        where, cookie = google("doors.google", "doors")
+        check(where == f"{PUBLIC}/jam/doors?code={code}" and in_it(cookie) and members() == 3, f"with it the account is there and in the jam, got {where} {members()}")
+        status, headers, _ = call("GET", "/api/auth/google")
         state = re.search(r"state=([0-9a-f]+)", headers["Location"]).group(1)
-        kept = "; ".join(line.split(";")[0] for line in headers.get_all("Set-Cookie"))
-        status, headers, _ = call("GET", f"/api/auth/google/callback?state={state}&code=good", cookie=f"ansekai_oauth_state={state}")
-        check("pre_registration_pending" in headers["Location"], "without the jam it waits")
-        status, headers, _ = call("GET", f"/api/auth/google/callback?state={state}&code=good", cookie=kept)
-        check(headers["Location"] == f"{PUBLIC}/jam/doors?code={code}" and session_cookie(headers), f"with it the account is there, got {headers['Location']}")
         status, headers, _ = call("GET", f"/api/auth/google/callback?state={state}&code=good", cookie=f"ansekai_oauth_state={state}; ansekai_jam=https://evil.example.{code}")
         check(headers["Location"] == PUBLIC + "/dashboard", "a jam that looks like none leads nowhere else")
 
-        # Three places make three accounts, whether they joined or not
-        check(main_sql("SELECT let_in FROM jams WHERE slug = 'doors'") == "3" and register("doors.late@example.com", jam="doors", jamCode=code)[0] == 202, "the code makes as many accounts as there are places")
-        check(desk.save(id=body["jam"]["id"], slug="doors", name="Doors Jam", page="", seats=4)[0] == 200 and register("doors.late@example.com", jam="doors", jamCode=code)[0] == 201, "with another place it makes one more")
-        made = next(item for item in desk.jams()["jams"] if item["slug"] == "doors")
-        check(made["letIn"] == 4 and "letIn" not in call("GET", "/api/jam?slug=doors")[2] and register("doors.last@example.com", jam="doors", jamCode=code)[0] == 202, f"the admin sees that it is used up, got {made}")
-        fresh = desk.post("code", {"id": made["id"]})[1]["jam"]
-        check(fresh["letIn"] == 0 and fresh["code"] != code and register("doors.last@example.com", jam="doors", jamCode=fresh["code"])[0] == 201, "a new code starts over")
+        # Three places are three accounts. Another place, or one that somebody left, is one more, and a new code is none
+        check(register("doors.late@example.com", **link)[0] == 202 and "pre_registration_pending" in google("doors.full", "doors")[0] and members() == 3, "the code makes as many accounts as there are places")
+        check(doors(id=jam, seats=4)[0] == 200 and register("doors.late@example.com", **link)[0] == 201 and members() == 4, "with another place it makes one more")
+        link["jamCode"] = desk.post("code", {"id": jam})[1]["jam"]["code"]
+        check("letIn" not in desk.jams()["jams"][0] and register("doors.last@example.com", jam="doors", jamCode=code)[0] == 202 and register("doors.last@example.com", **link)[0] == 202, "a new code ends the old one and opens no place")
+        gone = next(member["userId"] for member in desk.members(jam) if member["email"] == "doors.late@example.com")
+        check(desk.post("member", {"id": jam, "userId": gone, "removed": True})[0] == 200 and register("doors.last@example.com", **link)[0] == 201 and members() == 4, "somebody else has the place of one that was taken out")
+
+        # Eight at the same moment and three places: three accounts, each with its place, and the others wait
+        check(doors(id=jam, seats=7)[0] == 200, "three more places")
+        crowd = [f"doors.crowd{number}@example.com" for number in range(8)]
+        steps = [first_step(email) for email in crowd]
+        results = [None] * len(crowd)
+
+        def finish(index):
+            results[index] = call("POST", "/api/auth/register/code", {**steps[index], **link})[0]
+
+        threads = [threading.Thread(target=finish, args=(index,)) for index in range(len(crowd))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        made = main_sql(f"SELECT count(*) || ' ' || count(m.user_id) FROM users u LEFT JOIN jam_members m ON m.user_id = u.id AND m.jam_id = '{jam}' WHERE u.email LIKE 'doors.crowd%'")
+        check(sorted(results) == [201] * 3 + [202] * 5 and made == "3 3" and members() == 7, f"as many accounts as places, and none without one, got {results} {made} {members()}")
     finally:
         check(call("POST", "/api/admin/settings", {**settings, "preRegistration": False}, cookie=admin, extra=desk.head)[0] == 200, "everybody again")
+
+    # Without pre-registration everybody gets an account, and the link gives its place with it as long as there is one
+    status, cookie = register("doors.none@example.com", **link)
+    check(status == 201 and not in_it(cookie) and members() == 7, "a full jam keeps nobody from an account")
+    check(doors(id=jam, seats=20)[0] == 200 and join(cookie, "doors", link["jamCode"]) == (200, "in"), "and later there is room")
+    status, cookie = register("doors.off@example.com", **link)
+    check(status == 201 and in_it(cookie) and members() == 9, f"in at once, got {status} {members()}")
+    check(not in_it(register("doors.old@example.com", jam="doors", jamCode=code)[1]) and not in_it(register("doors.plain@example.com")[1]) and members() == 9, "not with an old code, and not without one")
+    where, cookie = google("doors.off.google", "doors", link["jamCode"])
+    check(where == f"{PUBLIC}/jam/doors?code={link['jamCode']}" and in_it(cookie) and members() == 10, f"with Google too, got {where} {members()}")
+
+    # Who has an account already comes to the page of the jam and presses Join
+    other = desk.save(slug="windows", name="Windows Jam", page="")[1]["jam"]["code"]
+    where, cookie = google("doors.off.google", "windows", other)
+    check(where == f"{PUBLIC}/jam/windows?code={other}" and not in_it(cookie, "windows") and join(cookie, "windows", other) == (200, "in"), f"an account that was there before joins by itself, got {where}")
+
+
+def test_jam_gifts(admin, path):
+    """What the admin gives the people of a jam: to each of them once, whatever happens in between, with one mail about it."""
+    desk = Desk(admin, path)
+    save = lambda **change: desk.save(**{"slug": "gifts", "name": "Gift Jam", "page": "", "seats": 50, "endsAt": ends_in(30), **change})
+    status, body = save()
+    check(status == 201, f"a jam, got {status} {body}")
+    jam, code = body["jam"]["id"], body["jam"]["code"]
+    email = lambda name: f"gifts.{name}@example.com"
+    people = {name: new_account(email(name)) for name in ("ann", "ben", "cem", "dan", "eve", "fay")}
+    ids = {name: account(cookie)["id"] for name, cookie in people.items()}
+
+    def hold(name, status):
+        return call("POST", "/api/admin/users/hold", {"userId": ids[name], "status": status}, cookie=admin, extra=desk.head)[0]
+
+    def mails_about(name):
+        """Every mail about a plan or a gift, sent or in line."""
+        return main_sql(f"SELECT COALESCE(string_agg(template, ',' ORDER BY id), '') FROM mail_outbox WHERE to_address = '{email(name)}' AND template IN ('jam_gift', 'plan_changed')")
+
+    # Ann has a game in the jam, Cem a better plan already, Dan is banned, Eve was taken out and Fay never came
+    for name in ("ann", "ben", "cem", "dan", "eve"):
+        check(join(people[name], "gifts", code) == (200, "in"), f"{name} is in")
+    check(make(people["ann"], "Gift Game", "gifts")[0] == 201, "a game in the jam")
+    give_plan(people["cem"], "live")
+    check(hold("dan", "banned") == 200 and desk.post("member", {"id": jam, "userId": ids["eve"], "removed": True})[0] == 200, "one is banned, one is out")
+    plans = lambda: [account(people[name])["plan"] for name in ("ann", "ben", "cem", "eve")]
+
+    # Only the admin, and every field is looked at
+    month = {"plan": "studio", "months": 1}
+    check(call("GET", f"/api/admin/jams/gifts?id={jam}", cookie=admin)[0] == 404 and desk.post("gift", {"id": jam, "audience": "all", **month}, extra={})[0] == 404
+          and desk.post("gift", {"id": jam, "audience": "all", **month}, cookie=people["ann"])[0] == 404 and desk.post("gift/cancel", {}, cookie=people["ann"])[0] == 404, "only the admin")
+    one = {"audience": "one", **month}
+    wrong = [(400, "invalid_gift", {}), (400, "invalid_gift", {**month, "cents": 500}), (400, "invalid_gift", {"plan": "solo", "months": 1}), (400, "invalid_gift", {"plan": "unlimited", "months": 1}), (400, "invalid_gift", {"plan": "gold", "months": 1}),
+             (400, "invalid_gift", {"plan": "studio"}), (400, "invalid_gift", {"plan": "studio", "months": 0}), (400, "invalid_gift", {"plan": "studio", "months": 25}), (400, "invalid_gift", {"plan": "studio", "months": "3"}), (400, "invalid_gift", {"plan": "studio", "months": 1.5}),
+             (400, "invalid_amount", {"cents": 99}), (400, "invalid_amount", {"cents": 100001}), (400, "invalid_amount", {"cents": "500"}), (400, "invalid_amount", {"cents": -500}),
+             (400, "invalid_audience", {**month, "audience": "nobody"}), (400, "invalid_audience", one), (400, "invalid_audience", {**month, "userId": ids["ann"]}), (400, "invalid_audience", {**one, "userId": ids["ann"], "atEnd": True}),
+             (400, "invalid_request", {**month, "atEnd": "yes"}), (404, "unknown_member", {**one, "userId": ids["fay"]}), (404, "unknown_member", {**one, "userId": ids["eve"]}), (404, "unknown_member", {**one, "userId": "x"})]
+    for status, error, what in wrong:
+        got = desk.gift(jam, **what)
+        check(got == (status, error), f"{what} is {error}, got {got}")
+    check(desk.gift(ids["ann"], **month) == (404, "unknown_jam") and desk.gifts(jam) == {} and plans() == ["solo", "solo", "live", "solo"], "nothing of that gave anything")
+
+    # Everybody: a plan that isn't above the one somebody has is no gift, and a banned account gets none
+    status, first = desk.gift(jam, **month)
+    check(status == 201 and desk.handed_out(jam, first) == (2, 2, 0) and plans() == ["studio", "studio", "live", "solo"], f"two get it, got {status} {desk.gifts(jam)} {plans()}")
+    until = main_sql(f"SELECT to_char(ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM plan_gifts WHERE user_id = '{ids['ben']}'")
+    mail = mail_to(email("ben"), "jam_gift")
+    check(mail is not None and mail["subject"] == "A gift for Gift Jam" and "1 month of Studio" in mail_text(mail) and until in mail_text(mail), f"the mail says what and until when, got {mail and mail_text(mail)}")
+    check([mails_about(name) for name in people] == ["jam_gift", "jam_gift", "", "", "", ""], f"one mail each and none to the others, got {[mails_about(name) for name in people]}")
+    check(desk.gift(jam, **month) == (409, "same_gift") and len(desk.gifts(jam)) == 1, "the same once more at the same moment is a button that was pressed twice")
+
+    # Only who has a game in the jam, then one person: a gift of the plan that runs goes on after it
+    check(desk.handed_out(jam, desk.gift(jam, plan="live", months=1, audience="game")[1]) == (1, 0, 0) and plans() == ["live", "studio", "live", "solo"], f"only Ann made something, got {plans()}")
+    alone = desk.gift(jam, plan="studio", months=3, audience="one", userId=ids["ben"])[1]
+    check(desk.handed_out(jam, alone) == (1, 0, 0) and desk.gifts(jam)[alone]["person"]["email"] == email("ben") and desk.gifts(jam)[first]["person"] is None, "one person")
+    check(main_sql(f"SELECT count(*) || ' ' || (max(ends_at) = min(starts_at) + interval '1 month' + interval '3 months') FROM plan_gifts WHERE user_id = '{ids['ben']}'") == "2 true", "three months more")
+
+    # At the end of the jam: until then it waits, also when the end moves, and it can be cancelled
+    later = desk.gift(jam, plan="live", months=2, atEnd=True)[1]
+    dropped = desk.gift(jam, plan="live", months=5, atEnd=True)[1]
+    status, body = desk.post("gift/cancel", {"giftId": dropped})
+    check(status == 200 and body["gift"]["cancelledAt"] and desk.post("gift/cancel", {"giftId": first}) == (409, {"error": "gift_begun"}) and desk.post("gift/cancel", {"giftId": ids["ann"]}) == (404, {"error": "unknown_gift"}), f"one that hasn't begun is taken back, got {status} {body}")
+    check(save(id=jam, endsAt=ends_in(40))[0] == 200, "the end moves")
+    time.sleep(2)
+    check(desk.gifts(jam)[later]["begunAt"] is None and plans() == ["live", "studio", "live", "solo"], "it waits for the new one")
+
+    # Balance is spent like any other. Nobody paid it, so it is no revenue, isn't held for anybody and stands apart from the top-ups
+    money = lambda: json.loads(call("GET", "/api/admin/revenue", cookie=admin, extra=desk.head)[2])
+    before = money()
+    gil = new_account(email("gil"))
+    gil_id = account(gil)["id"]
+    gil_game = make(gil, "Gil's Game")[1]
+    balance = lambda: json.loads(call("GET", "/api/billing", cookie=gil)[2])["balance"]
+    check(join(gil, "gifts", code) == (200, "in"), "one more in the jam")
+    small = desk.gift(jam, cents=300, audience="one", userId=gil_id)[1]
+    check(desk.handed_out(jam, small) == (1, 0, 0) and balance()["cents"] == 300 and [gift["cents"] for gift in balance()["gifts"]] == [300] and balance()["topups"] == [], f"three dollars, got {balance()}")
+    mail = mail_to(email("gil"), "jam_gift")
+    check(mail is not None and "$3.00" in mail_text(mail) and "Gift Jam" in mail_text(mail), "with a mail")
+    time.sleep(5)
+    check(main_sql(f"SELECT count(*) FROM notices_told WHERE user_id = '{gil_id}'") == "0", "a small gift isn't a balance that ran low")
+    check(desk.handed_out(jam, desk.gift(jam, cents=1200)[1]) == (4, 1, 0) and balance()["cents"] == 1500, f"twelve more for everybody but who is banned, got {balance()}")
+    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{gil_game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 31000000)")
+    wait_for(lambda: balance()["cents"] == 1100, f"four dollars above the credit are taken from it, got {balance()}", 30)
+    check(main_sql(f"SELECT sum(cents) || ' ' || count(topup_id) FROM balance_entries WHERE kind = 'use' AND user_id = '{gil_id}'") == "-400 0", "and from no top-up")
+    after = money()
+    given = after["balance"].pop("giftCents") - before["balance"].pop("giftCents")
+    check(given == 300 + 4 * 1200 and after["balance"] == before["balance"] and after["total"] == before["total"], f"the revenue is what it was, got {before} {after}")
+
+    # As if the server had stopped right after it gave something: it writes down the rest, and nobody gets anything twice
+    sources = lambda: main_sql("SELECT (SELECT count(*) FROM plan_gifts WHERE source LIKE 'jam:%') || ' ' || (SELECT count(*) FROM balance_entries WHERE source LIKE 'jam:%')")
+    once = sources()
+    main_sql(f"DELETE FROM jam_gift_people WHERE gift_id IN ('{first}', '{small}')")
+    main_sql(f"UPDATE jam_gifts SET done_at = NULL WHERE id IN ('{first}', '{small}')")
+    check(save(id=jam, endsAt=ends_in(40))[0] == 200, "it looks again")
+    check(desk.handed_out(jam, first) == (2, 2, 0) and desk.handed_out(jam, small) == (1, 0, 0) and sources() == once and balance()["cents"] == 1100, f"a second run gives nothing, got {once} and {sources()}, {balance()}")
+
+    # One that fails keeps nobody else back, and is tried again
+    main_sql("CREATE FUNCTION refuse_gift() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'not now'; END $$ LANGUAGE plpgsql")
+    main_sql(f"CREATE TRIGGER refuse_gift BEFORE INSERT ON plan_gifts FOR EACH ROW WHEN (NEW.user_id = '{ids['ann']}') EXECUTE FUNCTION refuse_gift()")
+    try:
+        hard = desk.gift(jam, plan="live", months=3)[1]
+        wait_for(lambda: desk.gifts(jam)[hard]["given"] == 2 and main_sql(f"SELECT count(*) FROM jam_gift_people WHERE gift_id = '{hard}' AND outcome = 'failed'") == "1", "the others get it")
+        check(desk.gifts(jam)[hard]["doneAt"] is None and desk.gifts(jam)[hard]["skipped"] == 2, f"and it isn't done, got {desk.gifts(jam)[hard]}")
+    finally:
+        main_sql("DROP TRIGGER refuse_gift ON plan_gifts")
+        main_sql("DROP FUNCTION refuse_gift()")
+    main_sql(f"UPDATE jam_gift_people SET at = now() - interval '2 minutes' WHERE gift_id = '{hard}' AND outcome = 'failed'")
+    check(save(id=jam, endsAt=ends_in(40))[0] == 200 and desk.handed_out(jam, hard) == (3, 2, 0), "a little later she has it too")
+
+    # The jam ends and what waited for it goes out, to those who are in it then
+    main_sql(f"UPDATE jams SET ends_at = date_trunc('second', now()) - interval '1 second' WHERE id = '{jam}'")
+    ended = next(item["endsAt"] for item in desk.jams()["jams"] if item["id"] == jam)
+    check(save(id=jam, endsAt=ended)[0] == 200 and desk.handed_out(jam, later) == (3, 2, 0), f"three get it at the end, got {desk.gifts(jam)[later]}")
+    check(main_sql(f"SELECT count(*) FROM plan_gifts WHERE source LIKE 'jam:{dropped}:%' OR user_id IN ('{ids['cem']}', '{ids['dan']}', '{ids['eve']}', '{ids['fay']}')") == "0" and desk.gifts(jam)[dropped]["begunAt"] is None, "the cancelled one gave nothing, and nobody got what wasn't for them")
+    check(desk.gift(jam, plan="live", months=6, atEnd=True) == (409, "jam_over") and desk.gift(jam, plan="live", months=6, audience="one", userId=ids["ann"])[0] == 201, "after the end there is only now")
+    check(hold("dan", "active") == 200, "Dan is back")  # The tests after this one count who is held
+
+    # More people than one page
+    crowd = desk.save(slug="crowd", name="Crowd Jam", page="", seats=500)[1]["jam"]["id"]
+    main_sql("INSERT INTO users (email, display_name) SELECT 'gifts.crowd' || n || '@example.com', 'Crowd' FROM generate_series(1, 120) n")
+    main_sql(f"INSERT INTO jam_members (jam_id, user_id, way) SELECT '{crowd}', id, 'code' FROM users WHERE email LIKE 'gifts.crowd%@example.com'")
+    big = desk.gift(crowd, **month)[1]
+    check(desk.handed_out(crowd, big) == (120, 0, 0), f"every one of them, got {desk.gifts(crowd)[big]}")
+    check(main_sql(f"SELECT count(*) || ' ' || count(DISTINCT user_id) FROM plan_gifts WHERE source LIKE 'jam:{big}:%'") == "120 120", "once")
+    main_sql("DELETE FROM users WHERE email LIKE 'gifts.crowd%@example.com'")
+    check(desk.post("delete", {"id": crowd})[0] == 200, "clean up")
 
 
 def test_jam_nodes(admin, path):

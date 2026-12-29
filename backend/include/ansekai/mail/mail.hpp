@@ -33,6 +33,7 @@ namespace ansekai::mail
         inline constexpr const char *kSecurityChanged = "security_changed";  // How players of a game sign in or keep their tokens
         inline constexpr const char *kPlanChanged = "plan_changed";
         inline constexpr const char *kJamEnding = "jam_ending";              // What a game jam gave an account ends in some days
+        inline constexpr const char *kJamGift = "jam_gift";                  // The admin gave the people of a game jam a plan or balance
         inline constexpr const char *kPlanRequested = "plan_requested";      // An account asked for a plan, to the admins
         inline constexpr const char *kPlanRequestRejected = "plan_request_rejected"; // The admin turned the request away
         inline constexpr const char *kPaymentsChanged = "payments_changed";

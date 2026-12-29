@@ -221,7 +221,7 @@ Yükleme hatası metni ve iki yedek yalnızca İngilizcedir ve çevrilmemiştir.
 Paddle ödeme sağlayıcısıdır. Bu kart geliri ve ön ödemeli bakiyeyi gösterir. Operations sekmesinde `Operations`'ın üstünde durur.
 
 #### Tipler
-`Kind`, `"plan" | "overage" | "balance" | "other"` değerlerinden biridir (bir ödemenin ne için olduğu). `Sum`, `{ currency, payments, grossCents, feeCents, earningsCents, refundedCents }`'dir. `Revenue` şunlara sahiptir: `environment` (`"sandbox"` ya da `"production"`), `since`, `total` ve `month` (kind başına `Sum` listeleri), `expected` (`renewalsCents`, `usageCents`) ve `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`). `kinds`, türlerin sabit sırasıdır.
+`Kind`, `"plan" | "overage" | "balance" | "other"` değerlerinden biridir (bir ödemenin ne için olduğu). `Sum`, `{ currency, payments, grossCents, feeCents, earningsCents, refundedCents }`'dir. `Revenue` şunlara sahiptir: `environment` (`"sandbox"` ya da `"production"`), `since`, `total` ve `month` (kind başına `Sum` listeleri), `expected` (`renewalsCents`, `usageCents`) ve `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`, `giftCents`). Sonuncusu ödeme olmadan verilendir, varsa kendi satırında durur. `kinds`, türlerin sabit sırasıdır.
 
 #### `Revenue({ adminPath, words, language })`
 `/api/admin/revenue`'yu bir kez çeker. Başarısız olursa ya da hâlâ yükleniyorsa hiçbir şey çizmez (hata metni yok). `fetch`'in `.catch`'i yoktur, bu yüzden ağ hatası yakalanmamış bir promise reddine (unhandled promise rejection) dönüşür ve kart gizli kalır. İç yardımcılar:

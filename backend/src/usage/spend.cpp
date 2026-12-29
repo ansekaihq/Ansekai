@@ -19,6 +19,7 @@
  * Usings
  */
 using ansekai::db::Database;
+using ansekai::db::DatabaseError;
 using ansekai::usage::SpendRules;
 using ansekai::usage::Standing;
 using json = nlohmann::json;
@@ -130,31 +131,18 @@ namespace
 
         ansekai::mail::send_to_user(database, user_id, ansekai::mail::templates::kOverageLimit, {{"game", name.empty() ? "" : *name.front()[0]}});
     }
-} // namespace
 
-/**
- * Compare the use of the games of this server with their limits
- */
-void ansekai::usage::check_limits(Database &database)
-{
-    std::string self = ansekai::site::settings()->node_name;
-    std::string month = this_month(database);
-    std::set<std::string> now_blocked;
-    std::set<std::string> now_stopped;
-
-    for (const auto &owner : database.query("SELECT DISTINCT u.id, u.spend_rules::text FROM games g JOIN users u ON u.id = g.owner_id "
-                                            "WHERE g.deleted_at IS NULL AND (g.home = '' OR g.home = $1) AND u.spend_rules @> '{\"enforced\": true}'",
-                                            {self}))
+    // The games of one account that are over their limits now, and those that are past the hard one
+    void compare(Database &database, const std::string &user_id, const SpendRules &rules, const std::string &month, const std::string &self, std::set<std::string> &now_blocked,
+                 std::set<std::string> &now_stopped)
     {
-        const std::string &user_id = *owner[0];
-        SpendRules rules = parse_rules(*owner[1]);
         ansekai::usage::MonthSpend spend;
         int64_t used = used_under(database, user_id, month, rules, spend);
         int64_t overage = std::max<int64_t>(used - rules.credit, 0);
 
         if (overage == 0)
         {
-            continue;
+            return;
         }
 
         bool account_reached = overage >= rules.account;
@@ -195,6 +183,41 @@ void ansekai::usage::check_limits(Database &database)
         }
     }
 
+    // Work for one account, which may be deleted while it runs. Then there is nothing left to do for it, and the others still have their turn
+    template <typename Work> void unless_gone(Work &&work)
+    {
+        try
+        {
+            work();
+        }
+        catch (const DatabaseError &error)
+        {
+            // A row that is gone, or one that would name the account that is
+            if (error.state() != "02000" && error.state() != "23503")
+            {
+                throw;
+            }
+        }
+    }
+} // namespace
+
+/**
+ * Compare the use of the games of this server with their limits
+ */
+void ansekai::usage::check_limits(Database &database)
+{
+    std::string self = ansekai::site::settings()->node_name;
+    std::string month = this_month(database);
+    std::set<std::string> now_blocked;
+    std::set<std::string> now_stopped;
+
+    for (const auto &owner : database.query("SELECT DISTINCT u.id, u.spend_rules::text FROM games g JOIN users u ON u.id = g.owner_id "
+                                            "WHERE g.deleted_at IS NULL AND (g.home = '' OR g.home = $1) AND u.spend_rules @> '{\"enforced\": true}'",
+                                            {self}))
+    {
+        unless_gone([&] { compare(database, *owner[0], parse_rules(*owner[1]), month, self, now_blocked, now_stopped); });
+    }
+
     std::set<std::string> started;
     std::set<std::string> ended;
 
@@ -219,7 +242,7 @@ void ansekai::usage::check_limits(Database &database)
 
         if (!owner.empty())
         {
-            tell_once(database, *owner.front()[0], game_id, month);
+            unless_gone([&] { tell_once(database, *owner.front()[0], game_id, month); });
         }
     }
 }

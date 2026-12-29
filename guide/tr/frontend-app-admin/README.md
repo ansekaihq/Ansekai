@@ -50,7 +50,7 @@ Mimari: [ARCHITECTURE.tr.md](../../../frontend/src/app/%5Badmin%5D/ARCHITECTURE.
 | `[admin]/incidents.tsx` | Herkese açık durum için kesinti, bakım, duyuru | [bölüm](part-2.md#ansekaifrontendsrcappadminincidentstsx--herkese-açık-durum-status-için-kesintiler-bakımlar-ve-duyurular) |
 | `[admin]/operations.tsx` | SDK mağaza sürümleri, AWS maliyetleri, ücretli sunucular, `StoresBehind` | [bölüm](part-2.md#ansekaifrontendsrcappadminoperationstsx--sdk-mağaza-sürümleri-aws-maliyetleri-ve-ücretli-sunucular) |
 | `[admin]/plan-requests.tsx` | Plan isteklerine karar verme | [bölüm](part-2.md#ansekaifrontendsrcappadminplan-requeststsx--bir-plan-isteğine-karar-ver) |
-| `[admin]/jams.tsx`, `jam-details.tsx`, `jam-editor.tsx`, `jam-parts.tsx`, `jam-tools.ts`, `copy-button.tsx` | Game Jams sayfası: ekleme, düzenleme, link, üyeler | [frontend-jams](../frontend-jams/part-1.md#adminin-sayfası) |
+| `[admin]/jams.tsx`, `jam-details.tsx`, `jam-editor.tsx`, `jam-give.tsx`, `jam-gifts.tsx`, `jam-parts.tsx`, `jam-tools.ts`, `copy-button.tsx` | Game Jams sayfası: ekleme, düzenleme, link, üyeler, hediyeler | [frontend-jams](../frontend-jams/part-1.md#adminin-sayfası) |
 | `[admin]/pre-registrations.tsx` | Kayıt kapalıyken insanları içeri alma | [bölüm](part-2.md#ansekaifrontendsrcappadminpre-registrationstsx--kayıt-kapalıyken-insanları-içeri-al) |
 | `[admin]/revenue.tsx` | Paddle ile alınan para | [bölüm](part-2.md#ansekaifrontendsrcappadminrevenuetsx--paddle-ile-alınan-para) |
 | `[admin]/*/page.tsx` | On üç ince `page.tsx` dosyası (sekme başına bir URL) | [bölüm](part-2.md#ince-sekme-sayfaları-pagetsx) |

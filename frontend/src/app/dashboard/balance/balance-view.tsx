@@ -142,6 +142,7 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
 
   const history = [
     ...balance.topups.map((topup) => ({ at: topup.at, text: "Added", cents: topup.cents, note: topup.refundedCents > 0 ? `${dollars(topup.refundedCents)} refunded` : "" })),
+    ...(balance.gifts ?? []).map((gift) => ({ at: gift.at, text: "Gift", cents: gift.cents, note: "" })),
     ...charges.map((charge) => ({ at: charge.at, text: solo ? "Use above the credit" : `Use above ${planName(plan)}`, cents: -charge.cents, note: "" })),
   ].sort((a, b) => b.at.localeCompare(a.at));
 

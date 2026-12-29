@@ -1178,6 +1178,8 @@ def test_payments_switched(admin, path):
 
     # Payments are off and everybody goes on, this month and with what the last one still has
     payments({"enabled": False})
+    status, _, text = call("POST", "/api/admin/jams/gift", {"id": solo_id, "audience": "all", "cents": 500}, cookie=admin, extra=head)
+    check((status, json.loads(text)) == (409, {"error": "payments_off"}), f"without them the people of a game jam get no balance, got {status} {text}")
     runs(payer_game, 300)
     runs(solo_game, 400)
     runs(solo_game, 500, months_back=1)

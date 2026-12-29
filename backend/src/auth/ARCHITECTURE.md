@@ -64,7 +64,7 @@ POST /api/auth/register/code
    |<-- 201 {user} + Set-Cookie ansekai_session + ansekai_device
 ```
 
-If the site setting `pre_registration` is on, `register_code` hands the data to `site::pre_register` and no account is made until the admin lets it in. The code of a game jam is the one way around that: with `jam` and `jamCode` in the body, or in the cookie `ansekai_jam` on the way over Google, the account is made at once when `jams::lets_in` says yes and `site::turned_away` says no. After that `site::close_request` closes a request that still waited and `jams::came_in` counts one more, see [the codes of jams](../../../guide/en/backend-jams/part-1.md#codes).
+If the site setting `pre_registration` is on, `register_code` hands the data to `site::pre_register` and no account is made until the admin lets it in. The code of a game jam is the one way around that: with `jam` and `jamCode` in the body, or in the cookie `ansekai_jam` on the way over Google, the account is made at once when `jams::opened_by` finds a free place and `site::turned_away` says no. With pre-registration on or off, an account made that way is in the jam at once (`jams::enter`). The jam is held from the look at its places until account and place are both written, one transaction, so requests at the same time never make more accounts than there are places. After that `site::close_request` closes a request that still waited, see [the codes of jams](../../../guide/en/backend-jams/part-1.md#codes).
 
 ### 2.2 Sign in
 

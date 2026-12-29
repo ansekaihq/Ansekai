@@ -84,6 +84,7 @@ export type Balance = {
   minCents: number; // Any amount between these can be typed
   maxCents: number;
   topups: { at: string; cents: number; refundedCents: number }[];
+  gifts?: { at: string; cents: number }[]; // Given by the admin, nobody paid for it
 };
 
 // A year costs ten months, two months come free

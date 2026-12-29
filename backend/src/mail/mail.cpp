@@ -580,6 +580,41 @@ namespace
             content.button = tr ? "Planları gör" : "See the plans";
             content.link = dashboard + "/plans";
         }
+        else if (template_name == ansekai::mail::templates::kJamGift)
+        {
+            std::string jam = text_of(values, "jam");
+            std::string plan = text_of(values, "plan");
+            std::string amount = text_of(values, "amount");
+            std::string until = text_of(values, "until");
+            int months = values.value("months", 0);
+
+            content.subject = tr ? jam + " için hediyen var" : "A gift for " + jam;
+
+            if (plan.empty())
+            {
+                content.title = tr ? "Bakiyene " + amount + " eklendi" : amount + " was added to your balance";
+                content.lines.push_back(tr ? "Bu, " + jam + " katılımcılarına bizden. Bakiyene " + amount + " ekledik, senden ücret alınmadı."
+                                           : "This one is from us, for the people of " + jam + ". We added " + amount + " to your balance and you pay nothing for it.");
+                content.lines.push_back(tr ? "Planının üstündeki kullanımı öder ve harcanana kadar durur. Paraya çevrilemez."
+                                           : "It pays for use above your plan and stays there until it is spent. It can't be paid out.");
+                content.facts = {{"Game jam", jam}, {tr ? "Hediye" : "Gift", amount}, {tr ? "Süre" : "Lasts", tr ? "Harcanana kadar" : "Until it is spent"}};
+                content.button = tr ? "Bakiyeye git" : "Open the balance";
+                content.link = dashboard + "/balance";
+            }
+            else
+            {
+                std::string length = std::to_string(months) + (tr ? " ay" : months == 1 ? " month" : " months");
+
+                content.title = tr ? length + "lık " + plan + " hediyen" : length + " of " + plan + " for you";
+                content.lines.push_back(tr ? "Bu, " + jam + " katılımcılarına bizden: hesabın " + until + " tarihine kadar ücretsiz " + plan + "."
+                                           : "This one is from us, for the people of " + jam + ": your account has " + plan + " until " + until + ", for free.");
+                content.lines.push_back(tr ? "O gün kendiliğinden biter ve senden ücret alınmaz. Hesabın sonra hediyesiz planına döner. O planda bütün oyunlarına yer yoksa hangisinin açık kalacağını sen seçersin, hiçbir şey silinmez."
+                                           : "It ends that day by itself and nothing is charged. Then your account goes back to the plan it has without the gift. If that one has no room for all your games, you pick which ones stay open, and nothing is deleted.");
+                content.facts = {{"Game jam", jam}, {tr ? "Hediye" : "Gift", plan + ", " + length}, {tr ? "Bitiş" : "Until", until}};
+                content.button = tr ? "Panele git" : "Open the panel";
+                content.link = dashboard;
+            }
+        }
         else if (template_name == ansekai::mail::templates::kPlanRequested)
         {
             std::string plan = text_of(values, "plan");

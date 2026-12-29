@@ -221,7 +221,7 @@ The load-failure text and two fallbacks are English only and are not translated.
 Paddle is the payment provider. This card shows income and the prepaid balance. It sits above `Operations` in the operations tab.
 
 #### Types
-`Kind` is `"plan" | "overage" | "balance" | "other"` (what a payment was for). `Sum` is `{ currency, payments, grossCents, feeCents, earningsCents, refundedCents }`. `Revenue` has `environment` (`"sandbox"` or `"production"`), `since`, `total` and `month` (lists of `Sum` per kind), `expected` (`renewalsCents`, `usageCents`) and `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`). `kinds` is the fixed order of kinds.
+`Kind` is `"plan" | "overage" | "balance" | "other"` (what a payment was for). `Sum` is `{ currency, payments, grossCents, feeCents, earningsCents, refundedCents }`. `Revenue` has `environment` (`"sandbox"` or `"production"`), `since`, `total` and `month` (lists of `Sum` per kind), `expected` (`renewalsCents`, `usageCents`) and `balance` (`addedCents`, `spentCents`, `refundedCents`, `heldCents`, `accounts`, `giftCents`). The last one is what was given without a payment, it has a line of its own once there is any. `kinds` is the fixed order of kinds.
 
 #### `Revenue({ adminPath, words, language })`
 Fetches `/api/admin/revenue` once. If it fails or is still loading it draws nothing (no error text). The `fetch` has no `.catch`, so a network error becomes an unhandled promise rejection and the card stays hidden. Inner helpers:
