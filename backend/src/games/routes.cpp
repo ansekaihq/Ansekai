@@ -124,16 +124,6 @@ namespace
         ansekai::mail::send_to_user(database, user_id, ansekai::mail::templates::kSecurityChanged, values);
     }
 
-    std::string plan_name(std::string id)
-    {
-        if (!id.empty())
-        {
-            id[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(id[0])));
-        }
-
-        return id;
-    }
-
     Response create(const Request &request)
     {
         json body = ansekai::core::parse_json(request.body);
@@ -877,7 +867,8 @@ namespace
 
         std::string plan = text_field(body, "plan");
 
-        if (!ansekai::auth::choosable_plan(plan))
+        // One that isn't sold is a gift of the admin, whatever it costs
+        if (!ansekai::auth::sellable_plan(plan))
         {
             return error_response(400, "invalid_plan");
         }
@@ -895,12 +886,17 @@ namespace
         }
 
         // A plan that costs more is bought on the payment page, only a cheaper one changes here
-        if (ansekai::auth::find_plan(plan)->dollars > ansekai::auth::find_plan(user->plan)->dollars)
+        if (ansekai::auth::plan_or_free(plan).cents > ansekai::auth::plan_or_free(user->plan).cents)
         {
             return error_response(402, "payment_required");
         }
 
         ChangePlan result = ansekai::games::change_plan(ansekai::db::thread_connection(), user->id, plan);
+
+        if (result == ChangePlan::UnknownPlan)
+        {
+            return error_response(400, "invalid_plan");
+        }
 
         if (result != ChangePlan::Done)
         {
@@ -910,7 +906,7 @@ namespace
         ansekai::loops::apply_plan(user->id);
         ansekai::billing::refresh_limits(ansekai::db::thread_connection(), user->id);
         ansekai::network::homes::push_user(ansekai::db::thread_connection(), user->id);
-        ansekai::mail::send_to_user(ansekai::db::thread_connection(), user->id, ansekai::mail::templates::kPlanChanged, {{"plan", plan_name(plan)}});
+        ansekai::mail::send_to_user(ansekai::db::thread_connection(), user->id, ansekai::mail::templates::kPlanChanged, {{"plan", ansekai::auth::plan_label(plan)}});
 
         return {.body = json{{"plan", plan}}.dump()};
     }

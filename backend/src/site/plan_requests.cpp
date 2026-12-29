@@ -1,5 +1,6 @@
 #include "ansekai/site/site.hpp"
 
+#include "ansekai/auth/plan_store.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/billing/billing.hpp"
@@ -61,25 +62,12 @@ namespace
     }
 
     // A plan someone can ask for: one an account could buy, the free plan needs no asking
-    // Only a plan above the one the account has: a request for the same or a cheaper one would only give the admin work, or take a plan away
+    // Only a plan above the one the account has: a request for the same or a cheaper one would only give the admin work, or take a plan away. Without limits
+    // nobody needs one
     bool askable(const std::string &plan, const std::string &current)
     {
-        auto wanted = ansekai::auth::find_plan(plan);
-        auto now = ansekai::auth::find_plan(current);
-
-        return ansekai::auth::choosable_plan(plan) && plan != "solo" && current != ansekai::auth::kUnlimited && wanted &&
-               (!now || wanted->dollars > now->dollars);
-    }
-
-    // The name of a plan in a mail: studio is Studio
-    std::string plan_name(std::string id)
-    {
-        if (!id.empty())
-        {
-            id[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(id[0])));
-        }
-
-        return id;
+        return ansekai::auth::sellable_plan(plan) && ansekai::auth::paid_plan(plan) && current != ansekai::auth::kUnlimited && !ansekai::auth::everyone_unlimited() &&
+               ansekai::auth::plan_rank(plan) > ansekai::auth::plan_rank(current);
     }
 
     // A request from its columns, starting at the column it begins in
@@ -167,10 +155,21 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
+        ansekai::db::Transaction transaction(database);
+
+        // Held until the request is there: a delete of the plan finds it, or it finds no plan any more
+        if (!ansekai::auth::plan_store::hold(database, plan))
+        {
+            return error_response(400, "invalid_plan");
+        }
+
         auto rows = database.query("INSERT INTO plan_requests AS r (user_id, kind, name, company, plan, purpose, message) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7) "
                                    "ON CONFLICT (user_id) WHERE status = 'pending' DO UPDATE SET kind = $2, name = $3, company = $4, plan = $5, purpose = $6, message = $7 "
                                    "RETURNING (xmax = 0), " ANSEKAI_REQUEST_ROW,
                                    {user->id, kind, name, company, plan, purpose, message});
+
+        transaction.commit();
+
         // Only a new request tells the admins, a change of one that waits would fill their mail
         bool fresh = *rows.front()[0] == "t";
         if (fresh)
@@ -178,7 +177,7 @@ namespace
             // The name and the company are words of whoever asks, they stay on the page of the admin side: a mail of the site only says its own
             for (const Row &admin : database.query("SELECT id FROM users WHERE is_admin AND email IS NOT NULL"))
             {
-                ansekai::mail::send_to_user(database, *admin[0], ansekai::mail::templates::kPlanRequested, {{"account", user->email}, {"kind", kind}, {"plan", plan_name(plan)}});
+                ansekai::mail::send_to_user(database, *admin[0], ansekai::mail::templates::kPlanRequested, {{"account", user->email}, {"kind", kind}, {"plan", ansekai::auth::plan_label(plan)}});
             }
         }
 
@@ -275,7 +274,7 @@ namespace
         if (decision == "reject")
         {
             database.query("UPDATE plan_requests SET status = 'rejected', decided_at = now() WHERE id = $1", {text_field(body, "id")});
-            ansekai::mail::send_to_user(database, *row[0], ansekai::mail::templates::kPlanRequestRejected, {{"plan", plan_name(*row[1])}});
+            ansekai::mail::send_to_user(database, *row[0], ansekai::mail::templates::kPlanRequestRejected, {{"plan", ansekai::auth::plan_label(*row[1])}});
 
             return {.body = "{}"};
         }
@@ -284,8 +283,8 @@ namespace
         std::string plan = text_field(body, "plan").empty() ? *row[1] : text_field(body, "plan");
         auto months = body.contains("months") && body["months"].is_number_integer() ? body["months"].get<long long>() : 0;
 
-        // give_plan refuses a plan that isn't above the one the account has now
-        if (!askable(plan, "") || months < 1 || months > ansekai::billing::kMaxGiftMonths)
+        // It may also be one that isn't sold. give_plan refuses a plan that isn't above the one the account has now
+        if (!ansekai::auth::choosable_plan(plan) || !ansekai::auth::paid_plan(plan) || months < 1 || months > ansekai::billing::kMaxGiftMonths)
         {
             return error_response(400, "invalid_gift");
         }

@@ -1,5 +1,6 @@
 #include "ansekai/billing/billing.hpp"
 
+#include "ansekai/auth/plan_store.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/billing/counted.hpp"
@@ -42,7 +43,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -195,21 +195,9 @@ namespace
     }
 
     // What a plan costs a month decides which way a change goes, a plan that isn't known is below every plan
-    int rank(const std::string &plan)
+    std::pair<int64_t, std::string> rank(const std::string &plan)
     {
-        auto found = ansekai::auth::find_plan(plan);
-
-        return found ? found->dollars : -1;
-    }
-
-    std::string plan_name(std::string id)
-    {
-        if (!id.empty())
-        {
-            id[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(id[0])));
-        }
-
-        return id;
+        return ansekai::auth::plan_rank(plan);
     }
 
     // Prices as they are kept in the settings, an entry that isn't one is left
@@ -349,7 +337,7 @@ namespace
             Price price{entry.substr(0, first), entry.substr(first + 1, second - first - 1), entry.substr(second + 1, third == std::string::npos ? std::string::npos : third - second - 1),
                         third == std::string::npos ? "" : entry.substr(third + 1)};
 
-            if (!ansekai::auth::choosable_plan(price.plan) || rank(price.plan) <= 0 || (price.interval != "month" && price.interval != "year") || !price.id.starts_with("pri_") ||
+            if (!ansekai::auth::choosable_plan(price.plan) || !ansekai::auth::paid_plan(price.plan) || (price.interval != "month" && price.interval != "year") || !price.id.starts_with("pri_") ||
                 (!price.again.empty() && !price.again.starts_with("pri_")))
             {
                 throw std::runtime_error("ANSEKAI_PADDLE_PRICES has " + entry + ", a paid plan with month or year and a price id of Paddle is wanted");
@@ -421,9 +409,9 @@ namespace
         std::ranges::stable_sort(running,
                                  [](const Subscription &one, const Subscription &other)
                                  {
-                                     auto order = [](const Subscription &item) { return std::tuple(item.status != "active", !item.cancel_at.empty(), -rank(item.plan)); };
+                                     auto order = [](const Subscription &item) { return std::pair(item.status != "active", !item.cancel_at.empty()); };
 
-                                     return order(one) < order(other);
+                                     return order(one) != order(other) ? order(one) < order(other) : rank(one.plan) > rank(other.plan);
                                  });
 
         return running;
@@ -522,7 +510,7 @@ namespace
 
             if (by_mail)
             {
-                ansekai::mail::send_to_user(database, user_id, ansekai::mail::templates::kPlanChanged, {{"plan", plan_name(plan)}});
+                ansekai::mail::send_to_user(database, user_id, ansekai::mail::templates::kPlanChanged, {{"plan", ansekai::auth::plan_label(plan)}});
             }
         }
     }
@@ -598,6 +586,10 @@ namespace
                 return std::nullopt;
             }
         }
+
+        // A delete of the plan waits until this is kept and then counts it. One that came first changes nothing here: what somebody pays for is kept, a deleted plan
+        // has its limits too
+        static_cast<void>(ansekai::auth::plan_store::hold(database, price->plan));
 
         const json period = subscription.value("current_billing_period", json(nullptr));
         const json scheduled = subscription.value("scheduled_change", json(nullptr));
@@ -2180,7 +2172,7 @@ namespace
         std::string month = month_now(database);
 
         // A better plan that ended within the month counts until the end of it, like on the bill: its credit, its runs, and rooms elsewhere without the multiplier of Solo
-        auto best = ansekai::auth::find_plan(ansekai::billing::plan_of_month(database, user_id, month, std::string(plan->id)));
+        auto best = ansekai::auth::find_plan(ansekai::billing::plan_of_month(database, user_id, month, plan->id));
         const auto &counts = best && best->id != ansekai::auth::kUnlimited ? *best : *plan;
         double multiplier = multiplier_of(database, user_id, counts.id);
         auto rest = counted::rest(database, *span, user_id, month);
@@ -2573,7 +2565,7 @@ namespace
         for (const auto &[month, cents] : months.items())
         {
             int month_number = std::stoi(month.substr(5, 2));
-            std::string description = "Use above the " + plan_name(subscription->plan) + " plan in " + std::string(kMonthNames[month_number - 1]) + " " + month.substr(0, 4);
+            std::string description = "Use above the " + ansekai::auth::plan_label(subscription->plan) + " plan in " + std::string(kMonthNames[month_number - 1]) + " " + month.substr(0, 4);
 
             items.push_back({{"quantity", 1},
                              {"price", {{"description", description},
@@ -3303,7 +3295,7 @@ namespace
 
         for (const auto &[plan, on] : wanted.items())
         {
-            if (!ansekai::auth::choosable_plan(plan) || rank(plan) <= 0 || !on.is_boolean())
+            if (!ansekai::auth::choosable_plan(plan) || !ansekai::auth::paid_plan(plan) || !on.is_boolean())
             {
                 return error_response(400, "invalid_trials");
             }
@@ -3324,12 +3316,12 @@ namespace
     {
         std::vector<std::pair<std::string, std::string>> places;
 
-        for (std::string_view plan : {"studio", "live"})
+        for (const auto &plan : ansekai::auth::living_plans())
         {
-            if (ansekai::auth::choosable_plan(plan) && rank(std::string(plan)) > 0)
+            if (plan.cents > 0)
             {
-                places.emplace_back(plan, "month");
-                places.emplace_back(plan, "year");
+                places.emplace_back(plan.id, "month");
+                places.emplace_back(plan.id, "year");
             }
         }
 
@@ -3710,7 +3702,7 @@ void ansekai::billing::refresh_limits(Database &database, const std::string &use
 
 ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by, const std::string &source)
 {
-    if (!ansekai::auth::choosable_plan(plan) || rank(plan) <= 0 || months < 1 || months > kMaxGiftMonths)
+    if (!ansekai::auth::choosable_plan(plan) || !ansekai::auth::paid_plan(plan) || months < 1 || months > kMaxGiftMonths)
     {
         return Gift::Invalid;
     }
@@ -3719,6 +3711,13 @@ ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std
 
     {
         Transaction transaction(database);
+
+        // Held before the account, a delete of the plan at the same moment finds this gift or this finds no plan
+        if (!ansekai::auth::plan_store::hold(database, plan))
+        {
+            return Gift::Invalid;
+        }
+
         auto current = database.query("SELECT plan FROM users WHERE id = $1 FOR NO KEY UPDATE", {ansekai::db::id(user_id)});
 
         if (current.empty())
@@ -3797,7 +3796,7 @@ ansekai::billing::Cancel ansekai::billing::cancel_plan(Database &database, const
     const std::string &id = user_id;
     bool known = !database.query("SELECT 1 FROM billing_subscriptions WHERE user_id = $1 UNION ALL SELECT 1 FROM plan_gifts WHERE user_id = $1 LIMIT 1", {id}).empty();
 
-    if (rank(*current.front()[0]) <= 0 && !running_subscription(database, id))
+    if (!ansekai::auth::paid_plan(*current.front()[0]) && !running_subscription(database, id))
     {
         return Cancel::NothingToCancel;
     }
@@ -3848,7 +3847,7 @@ ansekai::billing::Cancel ansekai::billing::cancel_plan(Database &database, const
         {
             changed.emplace_back(id, *settled);
         }
-        else if (!known && rank(*database.query("SELECT plan FROM users WHERE id = $1 FOR NO KEY UPDATE", {id}).front()[0]) > 0)
+        else if (!known && ansekai::auth::paid_plan(*database.query("SELECT plan FROM users WHERE id = $1 FOR NO KEY UPDATE", {id}).front()[0]))
         {
             // A plan from before gifts, nothing else holds it
             database.query("UPDATE users SET plan = 'solo', account_revision = account_revision + 1 WHERE id = $1", {id});

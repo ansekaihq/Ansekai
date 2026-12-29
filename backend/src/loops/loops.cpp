@@ -847,7 +847,7 @@ namespace
         return loop;
     }
 
-    json plan_json(const ansekai::auth::Plan &plan)
+    json limits_json(const ansekai::auth::Plan &plan)
     {
         return {{"maxLoops", plan.max_loops}, {"maxTickRate", plan.max_tick_rate}, {"budgetMs", plan.loop_budget_ms}};
     }
@@ -878,7 +878,7 @@ namespace
             logs.push_back(std::move(line));
         }
 
-        return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", plan_json(ansekai::jams::plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
+        return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", limits_json(ansekai::jams::plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
     }
 
     Response panel_detail(const Request &request)
@@ -916,7 +916,7 @@ namespace
 
         loop["versions"] = versions;
 
-        return {.body = json{{"loop", loop}, {"plan", plan_json(ansekai::jams::plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
+        return {.body = json{{"loop", loop}, {"plan", limits_json(ansekai::jams::plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
     }
 
     struct PanelCall
@@ -1399,6 +1399,12 @@ void ansekai::loops::resume(Database &database)
 void ansekai::loops::apply_plan(const std::string &owner_id)
 {
     auto &database = ansekai::db::thread_connection();
+
+    // What is stopped and dropped here doesn't come back by itself, so not for a plan this server doesn't know
+    if (auto rows = database.query("SELECT plan FROM users WHERE id = $1", {ansekai::db::id(owner_id)}); rows.empty() || !ansekai::auth::find_plan(*rows.front()[0]))
+    {
+        return;
+    }
 
     for (const Row &game : database.query("SELECT id FROM games WHERE owner_id = $1", {owner_id}))
     {

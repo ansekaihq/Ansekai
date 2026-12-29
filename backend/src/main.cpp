@@ -1,4 +1,5 @@
 #include "ansekai/auth/deploy_keys.hpp"
+#include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/auth/second_factor.hpp"
 #include "ansekai/billing/billing.hpp"
@@ -217,6 +218,7 @@ int main(int argc, char **argv)
         // PostgreSQL may restart with the server, like after an update of it, the start waits for it instead of failing at once
         ansekai::db::wait_for_database(std::chrono::seconds(config.database_wait_seconds));
         ansekai::db::run_migrations(ansekai::db::thread_connection(), ANSEKAI_SOURCE_DIR "/migrations", kMigrationsWait);
+        ansekai::auth::load_plans(ansekai::db::thread_connection()); // First of all, the settings and the payments look plans up while they are read
         ansekai::site::set_second_step_required(config.admin_second_step);
         ansekai::site::secrets::configure(config.secret_key_path);
         ansekai::site::secrets::seal_stored(ansekai::db::thread_connection());

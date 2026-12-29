@@ -1,6 +1,7 @@
 #include "ansekai/network/homes.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/auth/plan_store.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/cache/cache.hpp"
@@ -325,11 +326,55 @@ namespace
             jam_games[*game[0]] = json::parse(*game[1]);
         }
 
+        // Everybody has the unlimited plan while the site says so, only the main knows that. A node of an older build knows three plans and gets the largest for every
+        // other one: too much for the days of an update harms nobody, and with too little it would stop loops and drop saves that nothing brings back.
+        // A plan nobody knows here goes as it is: a node doesn't know it either, refuses the account and keeps what it had
+        auto known = ansekai::auth::find_plan(*row[4]);
+        std::string plan = known ? known->id : *row[4];
+
         // The hold goes along, a node stops the games of a held account by itself; so do the overage limits, a node holds back its games by itself
-        return {{"id", *row[0]},         {"email", text(row[1])},       {"displayName", *row[2]}, {"username", text(row[3])},
-                {"plan", std::string(ansekai::auth::find_plan(*row[4])->id)}, {"status", *row[5]},           {"statusUntil", text(row[6])}, {"statusReason", *row[7]},
-                {"spendRules", json::parse(*row[8])}, {"jamGames", jam_games}, {"lockedGames", locked_games(database, user_id)},
-                {"mail", {{"limit", std::stoi(*row[9])}, {"plan", *row[10]}, {"stopped", *row[11]}}}};
+        json user = {{"id", *row[0]},         {"email", text(row[1])},       {"displayName", *row[2]}, {"username", text(row[3])},
+                     {"plan", ansekai::auth::part_of_the_build(plan) ? plan : "live"}, {"planId", plan}, {"status", *row[5]},           {"statusUntil", text(row[6])}, {"statusReason", *row[7]},
+                     {"spendRules", json::parse(*row[8])}, {"jamGames", jam_games}, {"lockedGames", locked_games(database, user_id)},
+                     {"mail", {{"limit", std::stoi(*row[9])}, {"plan", *row[10]}, {"stopped", *row[11]}}}};
+
+        if (auto limits = ansekai::auth::plan_store::definition(plan))
+        {
+            user["planLimits"] = *limits;
+        }
+
+        // A number of mails counts while the plan isn't smaller than the one it was approved on, so the node needs that one too
+        if (auto limits = ansekai::auth::plan_store::definition(*row[10]))
+        {
+            user["mail"]["planLimits"] = *limits;
+        }
+
+        return user;
+    }
+
+    // The plan of an account as the main says it, a main of an older build only knows the three of the build
+    std::string plan_of(const json &user)
+    {
+        std::string plan = text_field(user, "planId");
+
+        return plan.empty() ? text_field(user, "plan") : plan;
+    }
+
+    // The plans of an account come before the account: with a plan nobody knows here its loops would stop and its cache would go. False when one is missing, then nothing
+    // of the account is stored and the main sends it again. It is no part of a transaction, memory shows a plan only once the database keeps it
+    bool learn_plans(Database &database, const json &user)
+    {
+        if (user.contains("mail") && user["mail"].is_object() && user["mail"].contains("planLimits"))
+        {
+            static_cast<void>(ansekai::auth::plan_store::learn(database, user["mail"]["planLimits"]));
+        }
+
+        if (user.contains("planLimits") && !ansekai::auth::plan_store::learn(database, user["planLimits"]))
+        {
+            return false;
+        }
+
+        return ansekai::auth::find_plan(plan_of(user)).has_value();
     }
 
     void store_user(Database &database, const json &user)
@@ -344,7 +389,7 @@ namespace
                        "VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, COALESCE($8, ''), $9::jsonb) "
                        "ON CONFLICT (id) DO UPDATE SET email = $2, display_name = $3, username = $4, plan = $5, status = $6, status_until = $7::timestamptz, "
                        "status_reason = COALESCE($8, ''), spend_rules = $9::jsonb",
-                       {text("id"), text("email"), text("displayName"), text("username"), text("plan"),
+                       {text("id"), text("email"), text("displayName"), text("username"), plan_of(user),
                         status == "suspended" || status == "banned" ? status : "active", text("statusUntil"), text("statusReason"), rules});
     }
 
@@ -376,8 +421,8 @@ namespace
         }
     }
 
-    // An older node answers without saying that it took the limits of the jams or of the mails. Its account counts as not delivered, so it hears them once it is
-    // updated
+    // An older node answers without saying that it took the limits of the jams, of the mails or of a plan that isn't one of its own. Its account counts as not
+    // delivered, so it hears them once it is updated
     bool took_everything(const json &user, const Answer &answer)
     {
         auto games = user.find("jamGames");
@@ -386,8 +431,9 @@ namespace
         auto took = [&said](const char *what) { return said.is_object() && said.value(what, json(false)) == json(true); };
         auto mail = user.find("mail");
         bool plain = mail == user.end() || (mail->value("limit", 0) == 0 && mail->value("stopped", std::string()).empty());
+        bool own_plan = ansekai::auth::part_of_the_build(text_field(user, "planId"));
 
-        return (games == user.end() || games->empty() || took("jamGames")) && (plain || took("mail"));
+        return (games == user.end() || games->empty() || took("jamGames")) && (plain || took("mail")) && (own_plan || took("plans"));
     }
 
     // The main calls these on a node, each with a ticket for exactly what it does
@@ -410,6 +456,12 @@ namespace
 
         const json &game = body["game"];
         auto &database = ansekai::db::thread_connection();
+
+        if (!learn_plans(database, body["owner"]))
+        {
+            return error_response(409, "unknown_plan");
+        }
+
         ansekai::db::Transaction transaction(database);
 
         store_user(database, body["owner"]);
@@ -423,7 +475,7 @@ namespace
         store_mail(database, ticket->user, body["owner"]);
         transaction.commit();
 
-        return {.status = 201, .body = json{{"jamGames", true}, {"mail", true}}.dump()};
+        return {.status = 201, .body = json{{"jamGames", true}, {"mail", true}, {"plans", true}}.dump()};
     }
 
     // A game the main gave up on, nobody ever saw it ready
@@ -506,6 +558,11 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
 
+        if (!learn_plans(database, body))
+        {
+            return error_response(409, "unknown_plan");
+        }
+
         store_user(database, body);
         store_jam_games(database, ticket->user, body);
         store_mail(database, ticket->user, body);
@@ -539,7 +596,7 @@ namespace
 
         ansekai::players::follow_hold(database, ticket->user);
 
-        return {.body = json{{"jamGames", true}, {"mail", true}}.dump()};
+        return {.body = json{{"jamGames", true}, {"mail", true}, {"plans", true}}.dump()};
     }
 
     // Every region with its servers, the panel offers them when a game is created

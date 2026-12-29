@@ -177,7 +177,7 @@ int ansekai::game_mail::mail_day(const Standing &standing)
     int own = plan ? plan->mail_day : 0;
 
     // Who asked for more on a large plan and left it would keep what came with it
-    bool counts = standing.approved > 0 && plan && (!before || plan->dollars >= before->dollars || plan->id == ansekai::auth::kUnlimited);
+    bool counts = standing.approved > 0 && plan && (!before || plan->cents >= before->cents || plan->id == ansekai::auth::kUnlimited);
 
     return std::max(own, counts ? standing.approved : 0);
 }

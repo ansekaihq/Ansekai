@@ -811,17 +811,18 @@ namespace
         }
     }
 
-    // How many accounts of a game each plan lets send, as SQL
+    // How many accounts of a game each plan lets send, as SQL. The database takes no id with anything but small letters, digits and dashes, so one can stand in the text
     std::string places_of_plans()
     {
-        std::string text = "CASE u.plan";
+        const std::string unlimited(ansekai::auth::kUnlimited);
+        std::string text = std::format("CASE u.plan WHEN '{}' THEN {}", unlimited, ansekai::game_mail::most_accounts(unlimited));
 
-        for (const char *plan : {"solo", "studio", "live"})
+        for (const auto &plan : ansekai::auth::all_plans())
         {
-            text += std::format(" WHEN '{}' THEN {}", plan, ansekai::game_mail::most_accounts(plan));
+            text += std::format(" WHEN '{}' THEN {}", plan.id, ansekai::game_mail::most_accounts(plan.id));
         }
 
-        return text + std::format(" ELSE {} END", ansekai::game_mail::most_accounts("unlimited"));
+        return text + std::format(" ELSE {} END", ansekai::game_mail::most_accounts(std::string(ansekai::auth::kSolo)));
     }
 
     // Accounts with mails that wait, whoever was served longest ago first and codes before everything else. What can't send now is left out by the query: the

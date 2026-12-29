@@ -114,9 +114,9 @@ namespace
         return rows.empty() ? std::nullopt : std::optional(jam_from(rows.front()));
     }
 
-    json limits_of(const std::optional<ansekai::auth::Plan> &plan)
+    json limits_of(const ansekai::auth::Plan &plan)
     {
-        return {{"loops", plan ? plan->max_loops : 0}, {"loopTicks", plan ? plan->max_tick_rate : 0}, {"roomTicks", plan ? plan->max_room_tick_rate : 0}, {"rooms", plan ? plan->max_rooms : 0}};
+        return {{"loops", plan.max_loops}, {"loopTicks", plan.max_tick_rate}, {"roomTicks", plan.max_room_tick_rate}, {"rooms", plan.max_rooms}};
     }
 
     json logo_of(const Jam &jam)
@@ -277,7 +277,7 @@ namespace
 
         json body = public_json(*jam);
 
-        body["free"] = limits_of(ansekai::auth::find_plan("solo"));
+        body["free"] = limits_of(ansekai::auth::plan_or_free(ansekai::auth::kSolo));
         body["shown"] = jam->shown;
         body["members"] = jam->members; // How many joined with this server, never who
 
@@ -320,7 +320,7 @@ namespace
             jams.push_back(public_json(jam_from(row)));
         }
 
-        return {.body = json{{"jams", jams}, {"free", limits_of(ansekai::auth::find_plan("solo"))}}.dump()};
+        return {.body = json{{"jams", jams}, {"free", limits_of(ansekai::auth::plan_or_free(ansekai::auth::kSolo))}}.dump()};
     }
 
     Response show_mine(const Request &request)
@@ -346,10 +346,10 @@ namespace
             jams.push_back(std::move(jam));
         }
 
-        auto plan = ansekai::auth::find_plan(user->plan);
+        auto plan = ansekai::auth::plan_or_free(user->plan);
 
         return {.body = json{{"jams", jams},
-                             {"gameLimit", plan && plan->game_limit ? json(*plan->game_limit) : json(nullptr)},
+                             {"gameLimit", plan.game_limit ? json(*plan.game_limit) : json(nullptr)},
                              {"plan", limits_of(plan)}}
                             .dump()};
     }
@@ -485,7 +485,7 @@ namespace
             ansekai::jams::put(database, user->id, place ? place->jam_id : "", id);
 
             // One more for the plan needs room in it, nothing is stopped without its owner knowing. Leaving here undoes the move
-            auto limit = ansekai::auth::find_plan(plan)->game_limit;
+            auto limit = ansekai::auth::plan_or_free(plan).game_limit;
             int after = ansekai::games::locked_game_count(database, user->id, plan);
 
             if (limit && after > *limit && after > before)
@@ -516,7 +516,7 @@ namespace
             jams.push_back(admin_json(jam_from(row)));
         }
 
-        return {.body = json{{"jams", jams}, {"free", limits_of(ansekai::auth::find_plan("solo"))}}.dump()};
+        return {.body = json{{"jams", jams}, {"free", limits_of(ansekai::auth::plan_or_free(ansekai::auth::kSolo))}}.dump()};
     }
 
     // The body of a request of the admin, or what is wrong with it
@@ -915,7 +915,7 @@ namespace
  */
 json ansekai::jams::standing_of(Database &database, const std::string &user_id, const std::string &plan)
 {
-    auto own = *ansekai::auth::find_plan(plan);
+    auto own = ansekai::auth::plan_or_free(plan);
     json free = json::array();
     json jams = json::array();
     std::string ends_at;
@@ -950,7 +950,7 @@ json ansekai::jams::standing_of(Database &database, const std::string &user_id, 
  */
 json ansekai::jams::choice_of(Database &database, const std::string &user_id, const std::string &plan, const std::string &game_id)
 {
-    auto own = *ansekai::auth::find_plan(plan);
+    auto own = ansekai::auth::plan_or_free(plan);
     std::string game = ansekai::db::id(game_id);
     json jam = nullptr;
     json jams = json::array();

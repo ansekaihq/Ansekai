@@ -118,7 +118,7 @@ Plan ansekai::jams::plan_of(Database &database, const std::string &game_id)
 {
     auto rows = database.query("SELECT u.plan, g.extra_limits::text FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id});
 
-    return lifted(*ansekai::auth::find_plan(*rows.front()[0]), *rows.front()[1]);
+    return lifted(ansekai::auth::plan_or_free(*rows.front()[0]), *rows.front()[1]);
 }
 
 /**

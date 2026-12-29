@@ -96,14 +96,20 @@ namespace
     json user_json(const User &user)
     {
         auto &database = ansekai::db::thread_connection();
-        auto limit = ansekai::auth::find_plan(user.plan)->game_limit;
+        auto plan = ansekai::auth::plan_or_free(user.plan);
+        auto limit = plan.game_limit;
 
         // Each game jam it is in gives it a place for one more game. The panel then calls what it has custom
         json standing = ansekai::jams::standing_of(database, user.id, user.plan);
 
-        json body = {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}, {"plan", std::string(ansekai::auth::find_plan(user.plan)->id)},
+        json body = {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}, {"plan", plan.id},
                      {"gameLimit", limit ? json(*limit + standing["places"].get<int>()) : json(nullptr)}, {"jamPlaces", standing["free"]}, {"custom", standing["custom"]}, {"isAdmin", user.is_admin},
                      {"hold", user.hold.empty() ? json(nullptr) : json{{"status", user.hold}, {"until", user.hold_until.empty() ? json(nullptr) : json(user.hold_until)}}}};
+
+        // What the panel says about the own plan on every page. A dearer one is offered only while there is one to buy, on a server without limits nobody needs any
+        bool dearer = plan.id != ansekai::auth::kUnlimited && ansekai::auth::sold_plans().back().cents > plan.cents;
+
+        body["planInfo"] = {{"id", plan.id}, {"name", plan.name}, {"cents", plan.cents}, {"dearer", dearer}};
 
         // Games locked for the game limit of the plan and a payment that failed, the panel warns about both at the top
         body["lockedGames"] = std::stoll(*database.query("SELECT count(*) FROM games WHERE owner_id = $1 AND locked_at IS NOT NULL AND deleted_at IS NULL", {user.id}).front()[0]);

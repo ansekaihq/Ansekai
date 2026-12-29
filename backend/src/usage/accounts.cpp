@@ -268,7 +268,7 @@ namespace
  */
 int64_t ansekai::usage::account_limit(Database &, const std::string &user_id, std::string_view plan_id)
 {
-    const auto plan = *ansekai::auth::find_plan(plan_id);
+    const auto plan = ansekai::auth::plan_or_free(plan_id);
     std::scoped_lock lock(mutex);
     auto found = elsewhere.find(user_id);
 

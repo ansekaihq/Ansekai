@@ -110,7 +110,8 @@ namespace
                 {"docsUrl", settings.docs_url},
                 {"legal", ansekai::core::parse_json(settings.legal)},
                 {"content", ansekai::core::parse_json(settings.content)},
-                {"hero", ansekai::site::hero::shown()}};
+                {"hero", ansekai::site::hero::shown()},
+                {"plans", ansekai::auth::plans_json(ansekai::auth::sold_plans())}};
     }
 
     // The regions of the network for the landing: how many servers and how many of them answer
@@ -264,6 +265,7 @@ namespace
         body["secondStep"] = !second_step_required.load() || ansekai::auth::second_factor::required(ansekai::db::thread_connection(), admin->id);
 
         body["adminPath"] = settings->admin_path;
+        body["plans"] = ansekai::auth::plans_json(ansekai::auth::living_plans()); // The admin gives those too that nobody can buy
         body["region"] = settings->region;
         body["nodeName"] = settings->node_name;
         body["heartbeatUrl"] = settings->heartbeat_url;

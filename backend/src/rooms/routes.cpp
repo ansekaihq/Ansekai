@@ -136,7 +136,7 @@ namespace
         return game_id;
     }
 
-    json plan_json(const ansekai::auth::Plan &plan)
+    json limits_json(const ansekai::auth::Plan &plan)
     {
         return {{"maxTickRate", plan.max_room_tick_rate}, {"maxRooms", plan.max_rooms}};
     }
@@ -379,7 +379,7 @@ namespace
                              {"logs", logs},
                              {"tickRates", ansekai::rooms::kTickRates},
                              {"regions", ansekai::rooms::regions_of(database, *game)},
-                             {"plan", plan_json(ansekai::jams::plan_of(database, *game))},
+                             {"plan", limits_json(ansekai::jams::plan_of(database, *game))},
                              {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute},
                              {"dollarsPerMillionTicks", ansekai::usage::kDollarsPerMillionTicks}}
                             .dump()};
@@ -492,7 +492,7 @@ namespace
         item["interestRadius"] = bound[5] ? json(std::stod(*bound[5])) : json(nullptr);
         item["syncObjects"] = ansekai::core::parse_json(*bound[6]);
 
-        return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", plan_json(ansekai::jams::plan_of(database, *game))}}.dump()};
+        return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", limits_json(ansekai::jams::plan_of(database, *game))}}.dump()};
     }
 
     struct PanelCall

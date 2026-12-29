@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
+#include <tuple>
 
 /**
  * What a month owes
@@ -19,7 +21,8 @@ int64_t ansekai::billing::money::owed_for_month(int64_t used_cents, int64_t incl
 std::string ansekai::billing::money::plan_of_month(const std::vector<std::string> &plans, const std::string &now)
 {
     std::string best;
-    int64_t most = -1;
+    auto weight = [](const auth::Plan &plan) { return std::tuple(plan.included_cents, plan.included_runs, plan.cents, plan.id); };
+    std::optional<decltype(weight(auth::Plan()))> most;
 
     for (const std::string &plan : plans)
     {
@@ -31,10 +34,11 @@ std::string ansekai::billing::money::plan_of_month(const std::vector<std::string
             return plan;
         }
 
-        if (found && found->included_cents > most)
+        // Two with the same credit give the same bill whatever order their rows come in: the one with more runs, then the dearer one
+        if (found && (!most || weight(*found) > *most))
         {
             best = plan;
-            most = found->included_cents;
+            most = weight(*found);
         }
     }
 

@@ -2038,7 +2038,7 @@ std::vector<std::string> ansekai::rooms::regions_of(Database &database, const st
     }
 
     json picked = ansekai::core::parse_json(*rows.front()[0]);
-    auto plan = *ansekai::auth::find_plan(*rows.front()[1]);
+    auto plan = ansekai::auth::plan_or_free(*rows.front()[1]);
     bool every = ansekai::usage::rules_of(database, *rows.front()[2]).extra_regions.contains(game_id);
     std::vector<std::string> regions;
 
@@ -2611,7 +2611,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
         return std::unexpected("template_not_published");
     }
 
-    auto plan = ansekai::jams::lifted(*ansekai::auth::find_plan(*row[6]), *row[15]);
+    auto plan = ansekai::jams::lifted(ansekai::auth::plan_or_free(*row[6]), *row[15]);
     auto settings = ansekai::site::settings();
     auto regions = regions_of(database, game_id);
     std::string region = options.region.empty() ? regions.front() : options.region;

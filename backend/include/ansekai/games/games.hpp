@@ -48,6 +48,7 @@ namespace ansekai::games
     enum class ChangePlan
     {
         Done,
+        UnknownPlan,  // There is no such plan, or the admin deleted it a moment ago
         TooManyGames, // The account has more games than the new plan allows, those of its jams aren't counted
         TooMuchData   // The saved values are bigger than the new plan allows
     };
@@ -84,6 +85,6 @@ namespace ansekai::games
     // Nothing new goes into a game its plan has no room for or whose account is held, empty means that it may
     std::optional<http::Response> refuse_stopped(db::Database &database, const std::string &game_id);
 
-    // Move an account to a plan, the plan must exist
+    // Move an account to a plan
     ChangePlan change_plan(db::Database &database, const std::string &owner_id, std::string_view plan_id);
 } // namespace ansekai::games

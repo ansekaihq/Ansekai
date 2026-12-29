@@ -1,5 +1,6 @@
 #include "ansekai/jams/gifts.hpp"
 
+#include "ansekai/auth/plan_store.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/billing/billing.hpp"
@@ -11,7 +12,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include <cctype>
 #include <format>
 #include <iostream>
 #include <optional>
@@ -80,10 +80,7 @@ namespace
         }
         else
         {
-            std::string name = gift.plan;
-
-            name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
-            values["plan"] = name;
+            values["plan"] = ansekai::auth::plan_label(gift.plan);
             values["months"] = gift.months;
             values["until"] = *database.query("SELECT to_char(ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM plan_gifts WHERE source = $1", {source}).front()[0];
         }
@@ -292,7 +289,7 @@ namespace
         bool balance = body.contains("cents");
 
         // One of the two, a plan or balance
-        if (balance == body.contains("plan") || (!balance && (!ansekai::auth::choosable_plan(plan) || ansekai::auth::find_plan(plan)->dollars <= 0 || !months)))
+        if (balance == body.contains("plan") || (!balance && (!ansekai::auth::choosable_plan(plan) || !ansekai::auth::paid_plan(plan) || !months)))
         {
             return error_response(400, "invalid_gift");
         }
@@ -318,6 +315,12 @@ namespace
 
         {
             Transaction transaction(database);
+
+            // A gift that waits for the end of a jam keeps its plan from being deleted, so the plan is held until the gift is there
+            if (!balance && !ansekai::auth::plan_store::hold(database, plan))
+            {
+                return error_response(400, "invalid_gift");
+            }
 
             // Held, so two presses of the same button come one after the other
             auto rows = is_uuid(jam) ? database.query("SELECT ends_at <= now() FROM jams WHERE id = $1 FOR NO KEY UPDATE", {jam}) : ansekai::db::Rows();

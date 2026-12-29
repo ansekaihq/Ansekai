@@ -400,7 +400,7 @@ int64_t ansekai::storage::max_file_size(Database &database, const std::string &g
         return 0;
     }
 
-    return std::min(settings.max_file_size, ansekai::auth::find_plan(*rows.front()[0])->max_file_size);
+    return std::min(settings.max_file_size, ansekai::auth::plan_or_free(*rows.front()[0]).max_file_size);
 }
 
 /**
@@ -620,7 +620,7 @@ Commit ansekai::storage::commit_file(Database &database, const NewFile &file, in
     {
         auto count = database.query("SELECT COALESCE(sum(s.files), 0) FROM games g JOIN game_storage s ON s.game_id = g.id WHERE g.owner_id = $1 AND g.purged_at IS NULL", {*used[2]});
 
-        if (std::stoll(*count.front()[0]) > std::max(kMinFiles, ansekai::auth::find_plan(*used[1])->storage_bytes / kBytesForFile))
+        if (std::stoll(*count.front()[0]) > std::max(kMinFiles, ansekai::auth::plan_or_free(*used[1]).storage_bytes / kBytesForFile))
         {
             return Commit::TooManyFiles;
         }

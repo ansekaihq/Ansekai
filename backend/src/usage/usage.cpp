@@ -342,7 +342,7 @@ namespace
                                         {id})
                              .front();
 
-        const auto plan = *ansekai::auth::find_plan(*row[3]);
+        const auto plan = ansekai::auth::plan_or_free(*row[3]);
         Traffic pending = ansekai::usage::meter().pending(id);
         held.unlock();
         Month game = month_from(row, 10, pending);
@@ -392,7 +392,7 @@ namespace
                        {"cache", cache.disk},
                        {"accountUsed", account.total()},
                        {"accountLimit", plan.storage_bytes},
-                       {"plan", std::string(plan.id)}}},
+                       {"plan", plan.id}}},
                      {"live",
                       {{"loops", live.running},
                        {"loopMemory", live.memory},
@@ -402,7 +402,7 @@ namespace
                        {"cpuPercent", ansekai::usage::cpu::percent(id)}, // Everything the game made the server do, loops are only a part
                        {"budgetPercent", plan.loop_budget_ms > 0 ? static_cast<double>(live.micros) / (plan.loop_budget_ms * 10.0) : 0.0}}},
                      {"bill",
-                      {{"planDollars", plan.dollars},
+                      {{"planDollars", static_cast<double>(plan.cents) / 100.0},
                        {"gameDollars", spent.total()},
                        {"spentDollars", spent_account.total()},
                        {"estimatedDollars", estimate.total()}, // Use only, the plan is shown on its own

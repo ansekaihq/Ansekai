@@ -264,7 +264,7 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        auto plan = ansekai::auth::find_plan(user->plan);
+        auto plan = ansekai::auth::plan_or_free(user->plan);
         auto usage = ansekai::cache::game_usage(game);
         auto own = game_disk_limit(ansekai::db::thread_connection(), game);
 
@@ -272,9 +272,9 @@ namespace
                              {"disk", usage.disk},
                              {"keys", usage.keys},
                              {"accountDisk", ansekai::cache::disk_bytes(user->id)},
-                             {"memoryLimit", plan->cache_memory},
-                             {"diskLimit", plan->cache_disk},
-                             {"gameDiskLimit", own ? std::min(*own, plan->cache_disk) : plan->cache_disk},
+                             {"memoryLimit", plan.cache_memory},
+                             {"diskLimit", plan.cache_disk},
+                             {"gameDiskLimit", own ? std::min(*own, plan.cache_disk) : plan.cache_disk},
                              {"ownDiskLimit", own.has_value()}}
                             .dump()};
     }
@@ -305,13 +305,13 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        auto plan = ansekai::auth::find_plan(user->plan);
+        auto plan = ansekai::auth::plan_or_free(user->plan);
         auto limit = body.find("maxDisk");
         json settings = json::object();
 
         if (limit != body.end() && !limit->is_null())
         {
-            if (!limit->is_number_integer() || limit->get<int64_t>() < 0 || limit->get<int64_t>() > plan->cache_disk)
+            if (!limit->is_number_integer() || limit->get<int64_t>() < 0 || limit->get<int64_t>() > plan.cache_disk)
             {
                 return error_response(400, "invalid_limit");
             }
@@ -367,8 +367,8 @@ namespace
 Owner ansekai::cache::owner_of(db::Database &database, const std::string &game_id, Tier tier)
 {
     const auto row = database.query("SELECT u.id, u.plan, u.storage_bytes + u.file_bytes FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
-    auto plan = ansekai::auth::find_plan(*row[1]);
-    Owner owner = {*row[0], plan->cache_memory, plan->cache_disk, 0};
+    auto plan = ansekai::auth::plan_or_free(*row[1]);
+    Owner owner = {*row[0], plan.cache_memory, plan.cache_disk, 0};
 
     // Player Data, the Realtime Database and files come first, the cache on disk takes what they leave
     if (tier == Tier::Disk)

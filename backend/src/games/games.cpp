@@ -1,5 +1,6 @@
 #include "ansekai/games/games.hpp"
 
+#include "ansekai/auth/plan_store.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/jams/jams.hpp"
 #include "ansekai/usage/usage.hpp"
@@ -90,7 +91,7 @@ CreateGame ansekai::games::create_game(Database &database, const std::string &ow
 
     std::string plan_id;
     int count = locked_game_count(database, owner_id, plan_id);
-    auto limit = ansekai::auth::find_plan(plan_id)->game_limit;
+    auto limit = ansekai::auth::plan_or_free(plan_id).game_limit;
 
     auto place = jam.empty() ? std::nullopt : ansekai::jams::place_of(database, owner_id, jam);
 
@@ -145,11 +146,17 @@ ChangePlan ansekai::games::change_plan(Database &database, const std::string &ow
 {
     Transaction transaction(database);
 
+    // Held before the account, so the admin can't delete it while somebody moves to it
+    if (!ansekai::auth::plan_store::hold(database, std::string(plan_id)))
+    {
+        return ChangePlan::UnknownPlan;
+    }
+
     std::string current;
     int count = locked_game_count(database, owner_id, current);
-    auto limit = ansekai::auth::find_plan(plan_id)->game_limit;
+    const auto plan = ansekai::auth::plan_or_free(plan_id);
 
-    if (limit && count > *limit)
+    if (plan.game_limit && count > *plan.game_limit)
     {
         return ChangePlan::TooManyGames;
     }
@@ -157,7 +164,6 @@ ChangePlan ansekai::games::change_plan(Database &database, const std::string &ow
     // The row of the account is locked, no write can slip in here
     // Games on other servers count too, with what their servers reported last
     const auto used = ansekai::usage::account_totals(database, owner_id);
-    const auto plan = *ansekai::auth::find_plan(plan_id);
 
     if (used.total() > plan.storage_bytes)
     {
@@ -181,7 +187,15 @@ bool ansekai::games::apply_game_limit(Database &database, const std::string &own
 
     locked_game_count(database, owner_id, plan_id);
 
-    auto limit = ansekai::auth::find_plan(plan_id)->game_limit;
+    auto plan = ansekai::auth::find_plan(plan_id);
+
+    // Nothing is locked for a plan this server doesn't know, that is a mistake of the server and not of the account
+    if (!plan)
+    {
+        return false;
+    }
+
+    auto limit = plan->game_limit;
     bool changed = false;
     int index = 0;
 

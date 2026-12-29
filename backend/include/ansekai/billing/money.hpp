@@ -13,7 +13,8 @@ namespace ansekai::billing::money
     int64_t owed_for_month(int64_t used_cents, int64_t included_cents, int64_t limit_cents, int64_t charged_cents);
 
     // The plan whose credit counts for a month: the one with the most credit of the plans the account had in it,
-    // so a month that began on a dearer plan isn't charged against a cheaper one taken later; without any, the plan of now
+    // so a month that began on a dearer plan isn't charged against a cheaper one taken later; without any, the plan of now.
+    // Plans with the same credit go by their runs, then by their price
     std::string plan_of_month(const std::vector<std::string> &plans, const std::string &now);
 
     // The first moment of a month written YYYY-MM and of the one after it, as UTC timestamps PostgreSQL reads
