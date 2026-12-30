@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.25.1
+
+- Fixed: the first mail of a developer from an address from Ansekai could wait forever, a test stood at "Sending the test...". When Amazon didn't finish making the tenant of that developer in one go, the server never went on with it. It finishes it with the next mail now, and the log says when Amazon sends nothing for a tenant.
+- Fixed: `deploy/ses.sh` stopped in the middle in an account that had none of it yet. Running it again goes on where it was.
+
 ## 1.25.0
 
 - Admin: the admin side opens with the password, a code of the authenticator app and a code by mail, and stays open for eight hours or until it is locked. Right after a sign in with the password and the app only the mail is missing. Critical actions, like removing a server, holding an account, giving a plan, switching payments or turning sign ups off, ask for all three again: the mail names the action, its code opens this one and nothing else, and every admin hears of it afterwards. An action whose answer got lost on the way isn't done twice, the panel says that it was sent before. When somebody else moved a switch of the settings after the mail went out, it is asked anew. When mails don't arrive, `ansekai --admin-code` on the server prints a code. An admin that moves its email gives a code of the app too, and one without an email finds the field for it on every page. `ANSEKAI_ADMIN_SECOND_STEP=false`, for a server at home, turns all of it off.
