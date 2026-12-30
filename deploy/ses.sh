@@ -79,7 +79,7 @@ SUBSCRIPTION=$(aws sns subscribe --topic-arn "$TOPIC_ARN" --protocol sqs --notif
 aws sns set-subscription-attributes --subscription-arn "$SUBSCRIPTION" --attribute-name RawMessageDelivery --attribute-value true
 
 events="{\"Enabled\": true, \"MatchingEventTypes\": [\"BOUNCE\", \"COMPLAINT\", \"REJECT\"], \"SnsDestination\": {\"TopicArn\": \"$TOPIC_ARN\"}}"
-if [[ $(aws sesv2 get-configuration-set-event-destinations --configuration-set-name "$NAME" --query "length(EventDestinations[?Name=='$NAME'])" --output text) == 0 ]]; then
+if [[ $(aws sesv2 get-configuration-set-event-destinations --configuration-set-name "$NAME" --query "length(not_null(EventDestinations[?Name=='$NAME'], ''))" --output text) == 0 ]]; then
     aws sesv2 create-configuration-set-event-destination --configuration-set-name "$NAME" --event-destination-name "$NAME" --event-destination "$events"
 else
     aws sesv2 update-configuration-set-event-destination --configuration-set-name "$NAME" --event-destination-name "$NAME" --event-destination "$events"
