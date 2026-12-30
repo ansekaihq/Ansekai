@@ -31,6 +31,7 @@ using json = nlohmann::json;
  */
 constexpr long kConnectSeconds = 2;
 constexpr long kSeconds = 5;       // Of a mail, whoever waits for the main waits longer
+constexpr long kMakeSeconds = 20;  // Of a tenant, Amazon takes its time to make one and nobody stands there and waits
 constexpr long kPollSeconds = 20;  // The longest a queue holds an answer back
 constexpr int kEventsAtOnce = 10;
 constexpr std::size_t kMaxAnswer = 4 * 1024 * 1024;
@@ -52,6 +53,7 @@ namespace
     {
         long status = 0; // Nobody answered
         bool sent = false; // The other side may have read the whole call
+        std::string error; // The name of what went wrong, SES tells it in a header alone
         std::string body;
     };
 
@@ -102,8 +104,11 @@ namespace
 
         if (code == CURLE_OK)
         {
+            curl_header *error = nullptr;
+
             curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &fetched.status);
             fetched.body = std::move(collected.body);
+            fetched.error = curl_easy_header(curl.get(), "x-amzn-errortype", 0, CURLH_HEADER, -1, &error) == CURLHE_OK ? error->value : "";
         }
 
         return fetched;
@@ -131,7 +136,7 @@ namespace
         return body.is_object() && field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
-    // The name of an error stands in a header or in the body, with more behind a colon or in front of a sign. The words are for people
+    // The name of an error stands in a header (SES) or in the body (SQS), with more behind a colon or in front of a sign. The words are for people
     struct Trouble
     {
         std::string name;
@@ -141,7 +146,7 @@ namespace
     Trouble trouble_in(const Fetched &fetched)
     {
         json body = ansekai::core::parse_json(fetched.body);
-        std::string name = text_in(body, "__type").empty() ? text_in(body, "code") : text_in(body, "__type");
+        std::string name = !fetched.error.empty() ? fetched.error : text_in(body, "__type").empty() ? text_in(body, "code") : text_in(body, "__type");
         std::string words = text_in(body, "message").empty() ? text_in(body, "Message") : text_in(body, "message");
 
         name = name.substr(name.find('#') == std::string::npos ? 0 : name.find('#') + 1);
@@ -296,8 +301,8 @@ std::string ansekai::game_mail::ses::make_tenant(const std::string &tenant, int 
     }
 
     std::string wanted = step == 1 ? arn_of(arn, "identity/" + settings.domain) : step == 2 ? arn_of(arn, "configuration-set/" + settings.set) : "";
-    Fetched fetched = step == 0 ? ask("POST", mail_call("/v2/email/tenants", {{"TenantName", tenant}}), kSeconds)
-                                : ask("POST", mail_call("/v2/email/tenants/resources", {{"TenantName", tenant}, {"ResourceArn", wanted}}), kSeconds);
+    Fetched fetched = step == 0 ? ask("POST", mail_call("/v2/email/tenants", {{"TenantName", tenant}}), kMakeSeconds)
+                                : ask("POST", mail_call("/v2/email/tenants/resources", {{"TenantName", tenant}, {"ResourceArn", wanted}}), kMakeSeconds);
 
     if (fetched.status == 200)
     {

@@ -520,10 +520,12 @@ def test_ready_mail_trouble(admin, path):
     calm()
     wait_for(lambda: got(5), "and goes", 20)
 
-    # The tenant is gone: it is made again
+    # The tenant is gone: it is made again. The first try stops halfway, the next one finds a tenant that is there already and finishes it
     amazon["tenants"].clear()
+    amazon.update(halfway=1)
     gift(6)
     wait_for(lambda: got(6), f"made again, got {game.last()} {amazon['tenants']}", 25)
+    check(amazon["halfway"] == 0 and len(amazon["tenants"][f"u-{game.owner}"]["resources"]) == 2, "with everything that belongs to it")
 
     # Amazon stops the developer. Everybody else goes on, and it is over once Amazon says so
     other = Ours("ready.trouble.other@example.com", "calm-moon")

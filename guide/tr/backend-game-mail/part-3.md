@@ -390,13 +390,13 @@ Sayfa tarayıcı gibi Türkçe ya da İngilizce konuşur.
 Her fonksiyon Amazon'a bir ya da birkaç çağrı yapar ve ne döndüğünü söyler. Bunun bir mail ya da bir geliştirici için ne demek olduğuna `post.cpp` karar verir.
 
 #### Sabitler
-`kConnectSeconds` 2, bir çağrı için `kSeconds` 5, kuyruk için `kPollSeconds` 20, `kEventsAtOnce` 10, `kMaxAnswer` 4 MB, bir hatanın `kMaxWords` 300 harfi.
+`kConnectSeconds` 2, bir çağrı için `kSeconds` 5, tenant yapmanın her adımı için `kMakeSeconds` 20, kuyruk için `kPollSeconds` 20, `kEventsAtOnce` 10, `kMaxAnswer` 4 MB, bir hatanın `kMaxWords` 300 harfi.
 
 #### `struct Settings`, `struct Fetched`, `end_early`, `ask(method, call, seconds, stop)` (özel)
 libcurl üzerinden tek bir HTTPS çağrısı, `site/aws.cpp` imzalar. `Fetched` karşı tarafın çağrının tamamını okumuş olup olamayacağını da söyler: `Away` ile `Unsure` arasındaki fark budur. Duran bir sunucu kuyruktaki beklemeyi hemen bitirir.
 
 #### `mail_call`, `queue_call`, `text_in`, `struct Trouble`, `trouble_in`, `says`, `base64`, `arn_of` (özel)
-SES'e ve kuyruğa (SQS) yapılan çağrılar, hiç fırlatmayan bir alan, bir hatanın adı ve sözleri, ve bir tenant'ın hesabındaki bir şeyin tam adı.
+SES'e ve kuyruğa (SQS) yapılan çağrılar, hiç fırlatmayan bir alan, bir hatanın adı ve sözleri, ve bir tenant'ın hesabındaki bir şeyin tam adı. SES bir hatanın adını yalnız `x-amzn-ErrorType` başlığında, SQS ise gövdede söyler.
 
 #### `enum class Result`, `struct Answer`
 Verilen bir maile ne olduğu. Özel `meaning(fetched)` bunu önce hatanın adından, sonra sözlerinden bulur.

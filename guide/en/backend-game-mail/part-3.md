@@ -390,13 +390,13 @@ The page speaks Turkish or English like the browser.
 Every function is one call to Amazon or a few, and says what came back. What that means for a mail or a developer is decided in `post.cpp`.
 
 #### Constants
-`kConnectSeconds` 2, `kSeconds` 5 for a call, `kPollSeconds` 20 for the queue, `kEventsAtOnce` 10, `kMaxAnswer` 4 MB, `kMaxWords` 300 letters of an error.
+`kConnectSeconds` 2, `kSeconds` 5 for a call, `kMakeSeconds` 20 for each step of making a tenant, `kPollSeconds` 20 for the queue, `kEventsAtOnce` 10, `kMaxAnswer` 4 MB, `kMaxWords` 300 letters of an error.
 
 #### `struct Settings`, `struct Fetched`, `end_early`, `ask(method, call, seconds, stop)` (private)
 One HTTPS call over libcurl, signed by `site/aws.cpp`. `Fetched` also says whether the other side may have read the whole call: that is the difference between `Away` and `Unsure`. A server that stops ends the wait at the queue at once.
 
 #### `mail_call`, `queue_call`, `text_in`, `struct Trouble`, `trouble_in`, `says`, `base64`, `arn_of` (private)
-The calls to SES and to the queue (SQS), a field that never throws, the name and the words of an error, and the full name of a thing in the account of a tenant.
+The calls to SES and to the queue (SQS), a field that never throws, the name and the words of an error, and the full name of a thing in the account of a tenant. SES names an error only in the header `x-amzn-ErrorType`, SQS in the body.
 
 #### `enum class Result`, `struct Answer`
 What became of a mail that was handed over. The private `meaning(fetched)` finds it from the name of the error first, then from its words.

@@ -602,6 +602,7 @@ namespace
             desk.full_until = now + std::chrono::minutes(5);
             return later(600, "total_full", text ? "texts" : "all");
         case ses::Result::Tenant:
+            std::cerr << "Amazon doesn't send for the tenant " << tenant << ": " << answer.words << std::endl;
             desk.strangers = desk.strangers && tenant != kStrangers;
             ask_for_tenant(tenant);
             ask_for_look(tenant); // It may be there and stopped, the words of Amazon don't tell

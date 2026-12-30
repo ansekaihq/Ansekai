@@ -18,8 +18,8 @@ ENVIRONMENT = {"ANSEKAI_SES_REGION": REGION, "ANSEKAI_SES_KEY_ID": KEY, "ANSEKAI
                "ANSEKAI_SES_URL": f"http://127.0.0.1:{AMAZON_PORT}"}
 
 # What it knows: the mails it took, tenants with what belongs to them, and events that wait. "answer" is what the next mails hear in place of a yes, "after" what
-# they hear although it took them, "off" are the tenants it stopped
-amazon = {"mails": [], "tenants": {}, "events": [], "taken": {}, "answer": None, "slow": 0, "calls": [], "wrong": [], "most": 50000, "rate": 100, "sent": 0, "standing": "HEALTHY", "queue": True, "simulate": True, "domain": "SUCCESS", "off": set(), "after": None}
+# they hear although it took them, "off" are the tenants it stopped, "halfway" is how often it refuses to give a tenant what belongs to it
+amazon = {"mails": [], "tenants": {}, "events": [], "taken": {}, "answer": None, "slow": 0, "calls": [], "wrong": [], "most": 50000, "rate": 100, "sent": 0, "standing": "HEALTHY", "queue": True, "simulate": True, "domain": "SUCCESS", "off": set(), "after": None, "halfway": 0}
 lock = threading.Lock()
 
 
@@ -49,16 +49,19 @@ def signed(handler, body):
 class FakeAmazon(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def answer(self, status, body):
+    def answer(self, status, body, error=None):
         body = json.dumps(body).encode()
         self.send_response(status)
+        if error:
+            self.send_header("x-amzn-ErrorType", error)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
+    # The queue names an error in the body, everything about mails only in a header
     def refuse(self, status, name, words):
-        self.answer(status, {"__type": name, "message": words})
+        self.answer(status, {"__type": name, "message": words}) if self.path == "/" else self.answer(status, {"message": words}, name)
 
     def handle_call(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -109,6 +112,9 @@ class FakeAmazon(http.server.BaseHTTPRequestHandler):
             return self.refuse(404, "NotFoundException", f"Tenant {name} not found.")
         if path == "/get":
             return self.answer(200, {"Tenant": {"TenantName": name, "TenantId": "tn-1", "TenantArn": arn, "SendingStatus": "DISABLED" if name in amazon["off"] else "ENABLED"}})
+        if path == "/resources" and amazon["halfway"]:
+            amazon["halfway"] -= 1
+            return self.refuse(404, "NotFoundException", f"Tenant {name} not found.")
         if path == "/resources":
             if asked["ResourceArn"] in amazon["tenants"][name]["resources"]:
                 return self.refuse(400, "AlreadyExistsException", "Resource already associated.")
