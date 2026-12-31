@@ -175,6 +175,8 @@ run_wave() {
             echo "  ${names[$index]}: done"
             # What a new server needs next, with the code its setup page asks for
             ! $new || sed '1,/== Done/d' "$logs/${names[$index]//[^a-zA-Z0-9.]/_}.log"
+            # Nobody but the owner may say whose copies are kept where, not this main either
+            ! $new || [[ ! -e $ETC/backup.pub ]] || echo "No other server keeps its copies yet: once it joined, run restore.sh keys ${names[$index]} on your computer, the others of your list stay"
         else
             failed+=("${names[$index]}")
             echo "  ${names[$index]}: failed, the last lines:"

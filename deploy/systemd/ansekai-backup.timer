@@ -3,7 +3,9 @@ Description=Back up the database of Ansekai every night
 
 [Timer]
 OnCalendar=*-*-* 04:00:00
+# A minute of its own for each server and the same every night: who keeps its copies waits 26 hours for the next one
 RandomizedDelaySec=30min
+FixedRandomDelay=true
 Persistent=true
 
 [Install]

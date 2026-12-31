@@ -9,7 +9,8 @@ name: Backend
 on:
   push:
     branches: [main]
-    paths: ["backend/**", "frontend/**", "deploy/install.sh", ".github/workflows/backend.yml", ".github/scripts/backend-ci.sh", ".github/scripts/e2e-requirements.txt"]
+    # The last three of deploy are read or run by the tests
+    paths: ["backend/**", "frontend/**", "deploy/install.sh", "deploy/release.sh", "deploy/README.md", "deploy/scripts/copies.py", ".github/workflows/backend.yml", ".github/scripts/backend-ci.sh", ".github/scripts/e2e-requirements.txt"]
   pull_request:
     paths: ["frontend/**", ".github/workflows/backend.yml"]
   schedule:

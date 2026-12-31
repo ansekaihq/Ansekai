@@ -26,6 +26,7 @@
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/mcp/mcp.hpp"
 #include "ansekai/metrics/metrics.hpp"
+#include "ansekai/network/copies.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
@@ -324,6 +325,7 @@ int main(int argc, char **argv)
         ansekai::site::add_observe_routes(server.router());
         ansekai::network::add_routes(server.router(), config);
         ansekai::network::releases::add_routes(server.router(), config);
+        ansekai::network::copies::add_routes(server.router(), config);
         ansekai::network::rollouts::add_routes(server.router());
         ansekai::network::homes::add_routes(server.router());
 

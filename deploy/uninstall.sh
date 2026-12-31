@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Takes Ansekai off this server: its services, the site of Caddy, the game ports of the firewall and /opt/ansekai
 # The database, files of players, backups and settings stay, install.sh brings everything back on them
-# --purge deletes those too, after asking
+# --purge deletes those too, after asking. The locked copies of other servers on this one it asks for apart, they may be the last ones there are;
+# with --yes it leaves them
 #
 #   uninstall.sh [--purge] [--yes]
 
@@ -10,6 +11,8 @@ set -euo pipefail
 ETC=/etc/ansekai
 DATA=/var/lib/ansekai
 BACKUPS=/var/backups/ansekai
+OUT=/var/backups/ansekai-out       # Locked copies of this server, waiting for the ones that keep them
+COPIES=/var/backups/ansekai-copies # Locked copies of other servers
 purge=false
 yes=false
 
@@ -45,16 +48,26 @@ if $purge && ! $yes; then
     [[ -n "$answer" && "$answer" == "${domain:-delete}" ]] || fail "nothing was deleted"
 fi
 
+# Of whom copies are here, by the names of their folders
+others=$(find "$COPIES" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort | paste -sd' ' || true)
+drop_others=false
+
+if $purge && ! $yes && [[ -n $others ]]; then
+    printf '\n\033[31mThis server keeps copies of other servers:\033[0m %s\n' "$others"
+    read -r -p "When one of them is gone, these bring it back. Type the word copies to delete them as well, anything else keeps them: " answer
+    [[ $answer != copies ]] || drop_others=true
+fi
+
 say "Services"
 for unit in ansekai-backend.service ansekai-panel.service ansekai-docs.service ansekai-guard.service ansekai-certs.timer ansekai-backup.timer ansekai-certs.service ansekai-backup.service \
     ansekai-release-check.service ansekai-release-confirm.service ansekai-release-take.path ansekai-release-take.service ansekai-os-check.timer ansekai-os-check.service \
-    ansekai-firewall.timer ansekai-firewall.service; do
+    ansekai-firewall.timer ansekai-firewall.service ansekai-copies.timer ansekai-copies.service; do
     systemctl disable --now "$unit" 2>/dev/null || true
     rm -f "/etc/systemd/system/$unit"
 done
 
 systemctl daemon-reload
-rm -f /usr/local/sbin/ansekai-sync-certs /usr/local/sbin/ansekai-backup /usr/local/sbin/ansekai-firewall /usr/local/sbin/ansekai-os-check \
+rm -f /usr/local/sbin/ansekai-sync-certs /usr/local/sbin/ansekai-backup /usr/local/sbin/ansekai-copies /usr/local/sbin/ansekai-firewall /usr/local/sbin/ansekai-os-check \
     /usr/local/sbin/ansekai-release /etc/sysctl.d/90-ansekai.conf
 
 say "Caddy"
@@ -93,7 +106,7 @@ fi
 say "Program"
 rm -rf /opt/ansekai
 rm -f /etc/apt/sources.list.d/llvm.list /usr/share/keyrings/llvm.gpg
-echo "removed /opt/ansekai: the code, the libraries and Node.js"
+echo "removed /opt/ansekai: the code, the libraries, Node.js and age"
 
 if $purge; then
     say "Data"
@@ -102,16 +115,20 @@ if $purge; then
         runuser -u postgres -- dropuser --if-exists ansekai || echo "the role ansekai stays, another database here is its own"
     fi
 
-    rm -rf "$DATA" "$BACKUPS" "$ETC" /var/lib/ansekai-release
+    rm -rf "$DATA" "$BACKUPS" "$OUT" "$ETC" /var/lib/ansekai-release
+    ! $drop_others || rm -rf "$COPIES"
     for user in ansekai ansekai-web ansekai-docs; do
         userdel "$user" 2>/dev/null || true
     done
     echo "the database, $DATA, $BACKUPS and $ETC are gone"
+    [[ -z $others ]] || $drop_others || echo "the copies of other servers stay in $COPIES: $others"
 else
     say "Kept"
     echo "  the database ansekai"
     echo "  $DATA: files of players"
     echo "  $BACKUPS: backups"
+    [[ -z "$(ls -A "$OUT" 2>/dev/null)" ]] || echo "  $OUT: the last locked copies of this server"
+    [[ -z $others ]] || echo "  $COPIES: locked copies of other servers, $others"
     echo "  $ETC: settings"
     echo "install.sh sets Ansekai up again on them, $0 --purge deletes them"
 fi

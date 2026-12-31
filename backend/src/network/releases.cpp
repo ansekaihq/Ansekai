@@ -1,8 +1,8 @@
 #include "ansekai/network/releases.hpp"
 
 #include "ansekai/core/json.hpp"
-#include "ansekai/core/thread_pool.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/http/file_stream.hpp"
 #include "ansekai/http/stream.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
@@ -11,13 +11,10 @@
 #include "ansekai/network/rollouts.hpp"
 #include "ansekai/site/site.hpp"
 
-#include "tsunagi/tsunagi.hpp"
-
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <expected>
-#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -37,7 +34,6 @@ using json = nlohmann::json;
  * Constants
  */
 constexpr std::string_view kKeyHeader = "X-Ansekai-Network-Key";
-constexpr std::size_t kPieceBytes = 256 * 1024;
 
 namespace
 {
@@ -180,42 +176,6 @@ namespace
         return {.body = json{{"manifest", *manifest}, {"signature", hex_of(*signature)}, {"keys", *keys}, {"keysSignature", hex_of(*keys_signature)}}.dump()};
     }
 
-    // A package read in pieces on the thread pool, the loop only sends them
-    class Package : public Exchange, public std::enable_shared_from_this<Package>
-    {
-    public:
-        Package(StreamContext context, std::filesystem::path path, uint64_t size) : context_(context), path_(std::move(path)), size_(size), file_(path_, std::ios::binary) {}
-
-        void finish(std::function<void(Response)> answer) override
-        {
-            answer({.content_type = "application/gzip", .length = size_});
-        }
-
-        void read(std::function<void(std::string_view)> piece) override
-        {
-            bool accepted = context_.blocking.submit([returning = ansekai::http::Returning(context_.jobs), self = shared_from_this(), piece]
-            {
-                auto bytes = std::make_shared<std::string>(kPieceBytes, '\0');
-                self->file_.read(bytes->data(), static_cast<std::streamsize>(bytes->size()));
-                bytes->resize(static_cast<std::size_t>(std::max<std::streamsize>(0, self->file_.gcount())));
-
-                // An empty piece closes the connection, a file that ended early is a broken answer
-                self->context_.loop.post([bytes, piece] { piece(*bytes); });
-            });
-
-            if (!accepted)
-            {
-                piece({});
-            }
-        }
-
-    private:
-        StreamContext context_;
-        std::filesystem::path path_;
-        uint64_t size_;
-        std::ifstream file_;
-    };
-
     std::expected<std::shared_ptr<Exchange>, Response> package(const Request &request, StreamContext context, const ansekai::core::Config &config)
     {
         if (!ansekai::network::is_network_key(request.header(kKeyHeader)))
@@ -232,16 +192,9 @@ namespace
             return std::unexpected(error_response(400, "invalid_package"));
         }
 
-        std::filesystem::path path = std::filesystem::path(config.releases_path) / name;
-        std::error_code error;
-        auto size = std::filesystem::file_size(path, error);
+        auto stream = ansekai::http::stream_file(context, std::filesystem::path(config.releases_path) / name, "application/gzip");
 
-        if (error)
-        {
-            return std::unexpected(error_response(404, "no_package"));
-        }
-
-        return std::make_shared<Package>(context, path, size);
+        return stream ? std::expected<std::shared_ptr<Exchange>, Response>(stream) : std::unexpected(error_response(404, "no_package"));
     }
 
     // Only the main asks a node to take a release, with a ticket of its own

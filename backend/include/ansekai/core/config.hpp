@@ -47,6 +47,7 @@ namespace ansekai::core
         int guest_sweep_seconds;    // How often idle guests are deleted, an hour, the tests make it a second
         std::string releases_path;     // The packages of releases this server has, members take them from here
         std::string release_state_path; // What release.sh installed here: its manifest and the sequences it saw
+        std::string copies_path;       // The locked copies of this server that ansekai-backup leaves for the members that keep them
         bool admin_second_step;         // An admin without a second step sets one up before anything else of the admin side opens, the tests of the panel turn it off
         std::string secret_key_path;    // The key that locks the secrets of site_settings, 64 hex letters, made at the first start when the folder lets it
         std::string release_keys_path;  // The list of release keys, signed with the root key

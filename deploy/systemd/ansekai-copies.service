@@ -1,0 +1,27 @@
+[Unit]
+Description=Take the locked copies of other servers and keep them
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ansekai-copies
+# Longer than the slowest download it allows, a run that hangs would keep every later one away
+TimeoutStartSec=6h
+# Root, because nobody else may reach the copies and the key of the network, but it reads what other servers send: it writes only where the copies and
+# its state are, not to the backups of this server, and needs no other right of root
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ReadWritePaths=/var/backups /var/lib/ansekai-release
+ReadOnlyPaths=-/var/backups/ansekai -/var/backups/ansekai-out

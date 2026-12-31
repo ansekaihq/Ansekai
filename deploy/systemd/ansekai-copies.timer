@@ -1,0 +1,10 @@
+[Unit]
+Description=Ask the other servers for a new locked copy every hour
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

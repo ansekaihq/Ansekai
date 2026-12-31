@@ -655,6 +655,34 @@ get_node() {
 }
 get_node
 
+# age locks the copies of this server that others keep (scripts/backup.sh). The systems come with one that is too old: its keys don't hold against a quantum
+# computer. The version and the sums are in age.sha256, restore.sh on the computer of the owner reads them there too
+get_age() {
+    local home=/opt/ansekai/age archive version sum part
+    read -r sum archive < <(grep -E -- "-linux-(${node_arch/x64/amd64})\.tar\.gz$" "${RELEASE%/*}/age.sha256")
+    version=${archive#age-}
+    version=${version%%-linux-*}
+    [[ ! -O $home/age || "$("$home/age" --version 2>/dev/null)" != "$version" ]] || return 0
+
+    install -d -m 755 /opt/ansekai/downloads "$home" || return 1
+    fetch "https://github.com/FiloSottile/age/releases/download/$version/$archive" -o "/opt/ansekai/downloads/$archive" || return 1
+    echo "$sum  /opt/ansekai/downloads/$archive" | sha256sum -c - || return 1
+
+    # Only the program that locks, tried before it gets its name
+    part=$(mktemp "$home/.part.XXXXXXXXXX") || return 1
+    if ! tar -xzOf "/opt/ansekai/downloads/$archive" age/age >"$part" || ! chmod 755 "$part" || [[ "$("$part" --version)" != "$version" ]] || ! sync "$part" ||
+        ! mv -T "$part" "$home/age"; then
+        rm -f "$part"
+        return 1
+    fi
+    echo "age $version"
+}
+
+if [[ $mode != build ]]; then
+    # A server goes on without it, and no install waits for it. Where copies are locked the next one fails and the admins hear it, here they read why
+    get_age || { [[ ! -e $ETC/backup.pub ]] || notes+="age isn't here, the copies of this server for others can't be locked: run this again"$'\n'; echo "age can't be brought here, the lines above say why"; }
+fi
+
 if [[ $mode == build ]]; then
     # Only the one this build uses stays in the folder of the main
     find "$NODES" -mindepth 1 -maxdepth 1 ! -name "v$NODE_VERSION" -exec rm -rf {} +
@@ -749,6 +777,17 @@ if [[ ! -s "$ETC/secret.key" ]]; then
 fi
 chown root:ansekai "$ETC/secret.key"
 chmod 640 "$ETC/secret.key"
+
+# The key this server signs its locked copies with. Who keeps them knows its public half from the owner, not from this server: a new one is a stranger to
+# them until restore.sh keys ran again, so an existing one stays
+if [[ ! -s "$ETC/backup-sign.key" ]]; then
+    openssl genpkey -algorithm ed25519 | put "$ETC/backup-sign.key" 600 root:root
+fi
+if openssl pkey -in "$ETC/backup-sign.key" -noout 2>/dev/null; then
+    openssl pkey -in "$ETC/backup-sign.key" -pubout | put "$ETC/backup-sign.pub" 644 root:root
+else
+    notes+="$ETC/backup-sign.key isn't a key, no copy of this server can be signed. Delete it, run this again, and then restore.sh keys on your computer"$'\n'
+fi
 
 if [[ $mode == release ]]; then
     say "Release"
@@ -893,6 +932,7 @@ for unit in "$DEPLOY"/systemd/*; do
 done
 put /usr/local/sbin/ansekai-sync-certs 755 root:root <"$DEPLOY/scripts/sync-certs.sh"
 put /usr/local/sbin/ansekai-backup 755 root:root <"$DEPLOY/scripts/backup.sh"
+put /usr/local/sbin/ansekai-copies 755 root:root <"$DEPLOY/scripts/copies.py"
 put /usr/local/sbin/ansekai-os-check 755 root:root <"$DEPLOY/scripts/os-check.sh"
 put /usr/local/sbin/ansekai-firewall 755 root:root <"$DEPLOY/scripts/firewall.sh"
 put "$ETC/domain" 644 root:root <<<"$domain"
@@ -935,7 +975,7 @@ sysctl -q --system >/dev/null || true
     { mkdir -p /var/lib/ansekai-release && printf '{"at": 0, "ok": true, "good": %s, "message": ""}\n' "$(date +%s)" | put /var/lib/ansekai-release/backup.json 644 root:root; }
 
 systemctl daemon-reload
-turn_on ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard ansekai-release-check
+turn_on ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-copies.timer ansekai-guard ansekai-release-check
 # The rollout of the main asks a node for its release through a file, a unit of root takes it
 systemctl reset-failed ansekai-release-take.service 2>/dev/null || true
 turn_on --now ansekai-release-take.path
@@ -1081,7 +1121,7 @@ done
 for unit in ansekai-backend ansekai-panel ${docs:+ansekai-docs}; do
     start_anew "$unit" || [[ $mode == release || $mode == package ]] || fail "$unit doesn't start, look at journalctl -u $unit"
 done
-turn_on --now ansekai-certs.timer ansekai-backup.timer
+turn_on --now ansekai-certs.timer ansekai-backup.timer ansekai-copies.timer
 
 # A release that doesn't answer goes back to the one before, the server never stays down on a bad release
 if [[ $mode == release || $mode == package ]]; then
@@ -1117,6 +1157,8 @@ from the Network page of the main for a server that joins its network.
 
 EOF
 fi
+
+[[ -e $ETC/backup.pub ]] || printf 'The backups stay on this server, a disk that dies takes them along. To keep locked copies on others: deploy/restore.sh keys on your computer\n\n'
 
 cat <<EOF
 Game clients reach HTTPS and WebTransport on ${game_domain:-$domain}:$tls_port, TCP on $tcp_port and UDP on $udp_port.

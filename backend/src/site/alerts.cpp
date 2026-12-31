@@ -53,6 +53,8 @@ constexpr double kDiskFull = 0.85;
 constexpr int64_t kSecurityWaits = 7 * 24 * 3600; // A security update of the system that waited this long for a release is a problem
 constexpr double kDiskBroken = 0.95; // The health of the server fails above this
 constexpr int64_t kBackupOld = 50 * 3600; // The backup runs every night, two nights without a good one are a problem
+constexpr int64_t kCopiesOld = 6 * 3600;  // ansekai-copies runs every hour, a long download may take a few of them
+constexpr int kCopiesNamed = 3;           // Servers one message about copies names
 constexpr uint64_t kFailedRequests = 10;  // 5xx in half a minute that make a problem, when they are 5 % of the requests or more
 constexpr uint64_t kSlowRequests = 15;    // Requests over a second in half a minute
 constexpr long kSendSeconds = 10;
@@ -91,6 +93,7 @@ namespace
     std::filesystem::path marker;
     std::filesystem::path os_updates; // What ansekai-os-check counted: the security updates that wait and since when
     std::filesystem::path backup;     // How the last backup of the database ended, ansekai-backup writes it
+    std::filesystem::path copies;     // How the copies of other servers stand that this one keeps, ansekai-copies writes it
 
     std::string server_name()
     {
@@ -428,6 +431,73 @@ namespace
         {
             ansekai::site::alerts::clear("backup");
         }
+
+        // The backup on this disk is good, but none of it left the machine. A server without a backup key makes no locked copy and says nothing of one
+        std::string copy = last.contains("copy") && last["copy"].is_string() ? start_of(last["copy"].get<std::string>(), 300) : "";
+
+        if (!copy.empty())
+        {
+            ansekai::site::alerts::raise("copy", "The locked copy of " + self + " for other servers failed", copy + ", see journalctl -u ansekai-backup");
+        }
+        else
+        {
+            ansekai::site::alerts::clear("copy");
+        }
+    }
+
+    // The locked copies of other servers this one keeps: what is wrong with one is told here, and by the silence at the outside address root may have set.
+    // A server that keeps none has no file
+    void check_copies(const std::string &self, int64_t now)
+    {
+        std::ifstream file(copies);
+
+        if (!file)
+        {
+            ansekai::site::alerts::clear("copies");
+            return;
+        }
+
+        json last = json::parse(file, nullptr, false);
+
+        if (!last.is_object() || !last.contains("at") || !last["at"].is_number_integer() || !last.contains("servers") || !last["servers"].is_array())
+        {
+            ansekai::site::alerts::raise("copies", "How the copies that " + self + " keeps stand can't be read", copies.string() + " isn't what ansekai-copies writes, see journalctl -u ansekai-copies");
+            return;
+        }
+
+        if (std::abs(now - last["at"].get<int64_t>()) >= kCopiesOld)
+        {
+            ansekai::site::alerts::raise("copies", self + " doesn't look for new copies of other servers", "It asks every hour, see systemctl status ansekai-copies.timer");
+            return;
+        }
+
+        std::string names;
+        std::string details;
+        int wrong = 0;
+
+        for (const auto &server : last["servers"])
+        {
+            auto text = [&server](const char *name) { return server.is_object() && server.contains(name) && server[name].is_string() ? server[name].get<std::string>() : std::string(); };
+            std::string problem = text("problem");
+
+            // The first few by their names, one message has to hold them
+            if (!problem.empty() && ++wrong <= kCopiesNamed)
+            {
+                std::string name = start_of(text("server"), 100);
+                names += (names.empty() ? "" : ", ") + name;
+                details += (details.empty() ? "" : ". ") + name + ": " + start_of(problem, 200);
+            }
+        }
+
+        if (wrong > 0)
+        {
+            ansekai::site::alerts::raise("copies", "The copies of " + names + (wrong > kCopiesNamed ? " and " + std::to_string(wrong - kCopiesNamed) + " more" : "") + " on " + self + " need a look",
+                                         details + ". See journalctl -u ansekai-copies on " + self);
+        }
+        else
+        {
+            ansekai::site::alerts::clear("copies");
+        }
     }
 
     // What this server looks at itself; the main also looks at the members gossip knows
@@ -476,6 +546,7 @@ namespace
         }
 
         check_backup(self, now);
+        check_copies(self, now);
 
         if (database_answers())
         {
@@ -798,6 +869,7 @@ void ansekai::site::alerts::configure(const core::Config &config)
     marker = (folders.empty() ? std::filesystem::path(".") : folders.front()) / ".running";
     os_updates = config.os_updates_path;
     backup = std::filesystem::path(config.release_state_path) / "backup.json";
+    copies = std::filesystem::path(config.release_state_path) / "copies.json";
 
     if (const char *api = std::getenv("ANSEKAI_TELEGRAM_API"); api != nullptr && *api != '\0')
     {

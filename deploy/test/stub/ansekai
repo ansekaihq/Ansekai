@@ -8,7 +8,7 @@ exec env PYTHONHOME=/usr "$here/python3" "$0" "$@"
 # A stand-in for the server in the test of the deploy: it answers health, keeps systemd's watchdog fed and plays the part of
 # an update like the real one: with a request it counts its rooms down and writes the status release.sh waits for
 # With --migrate it only says so in the database, and fails when its release brings a migration that doesn't run
-import http.server, json, os, socket, subprocess, sys, threading, time
+import http.server, json, os, socket, subprocess, sys, threading, time, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # A release the main built has only the program there, its marks are with the migrations
@@ -71,13 +71,55 @@ def update_loop():
         time.sleep(1)
 
 
+# The locked copies of this server like the real one gives them, for the key of the network. The test makes it lie with a file that says how
+COPIES = "/var/backups/ansekai-out"
+LIE = os.path.join(UPDATE, "..", "lie.json")
+KEY = "ansekai-net:test:secret"
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+
+        if url.path.startswith("/api/network/copies"):
+            return self.copies(url)
+
+        # An address outside that hears whether copies come, the test reads who called
+        if url.path.startswith("/api/ring/"):
+            with open(os.path.join(UPDATE, "..", "rung"), "a") as file:
+                file.write(url.path.removeprefix("/api/ring/") + "\n")
+
         self.send_response(200 if HEALTHY else 500)
         self.end_headers()
         # The docs learn whom the server takes them for, the test compares it with the secret
         told = {name: self.headers.get(f"X-Ansekai-{name}") for name in ("Client", "Frontend")}
         self.wfile.write(json.dumps(told if self.path == "/api/docs" else {"ok": True}).encode())
+
+    def copies(self, url):
+        lie = json.load(open(LIE)) if os.path.exists(LIE) else {}
+        status, body = 403, b"{}"
+
+        if self.headers.get("X-Ansekai-Network-Key") == KEY:
+            status = 200
+
+            if url.path.endswith("/file"):
+                body = open(lie.get("file") or f"{COPIES}/{int(urllib.parse.parse_qs(url.query)['number'][0])}.age", "rb").read()
+            else:
+                numbers = sorted((name[:-5] for name in os.listdir(COPIES) if name.endswith(".json") and name[0] != "."), reverse=True) if os.path.isdir(COPIES) else []
+                body = json.dumps({"copies": [{"copy": open(f"{COPIES}/{number}.json").read(), "signature": open(f"{COPIES}/{number}.json.sig", "rb").read().hex()} for number in numbers]})
+                body = lie.get("list", body).encode()
+
+        self.send_response(lie.get("status", status))
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in lie.get("headers", {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+
+        if not lie.get("drip"):
+            return self.wfile.write(body[:lie.get("cut", len(body))])
+        for index in range(len(body)):
+            self.wfile.write(body[index:index + 1])
+            time.sleep(1)
 
     def log_message(self, *args):
         pass

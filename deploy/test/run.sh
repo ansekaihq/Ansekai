@@ -3,19 +3,21 @@
 # like admin on AWS. The server and the panel are stand-ins (stub/), everything else is the real release.sh, ship.sh and install.sh:
 # a new server from nothing, an update that waits for its rooms, --now, a broken release that goes back, a restart, a second run, and a rollout.
 #
-#   deploy/test/run.sh          needs docker on this machine and the internet for apt and Node.js; the containers stay for a look, keep=no removes them
+#   deploy/test/run.sh          needs docker on this machine and the internet for apt, Node.js and age; the containers stay for a look, keep=no removes them.
+#                               prefix=mine- gives them names of their own, for a run beside another one
 
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 deploy=$(dirname "$here")
-image=ansekai-deploy-test
-network=ansekai-deploy-test
+prefix=${prefix:-}
+image=${prefix}ansekai-deploy-test
+network=${prefix}ansekai-deploy-test
 step=0
 
 say() { step=$((step + 1)); printf '\n\033[1m== %s. %s\033[0m\n' "$step" "$*"; }
 fail() { printf '\033[31mFAILED:\033[0m %s\n' "$*" >&2; exit 1; }
-on() { local box=$1; shift; docker exec "$box" bash -c "$*"; }
+on() { local box=$1; shift; docker exec "$prefix$box" bash -c "$*"; }
 
 say "Image"
 # The Debian the releases are built in
@@ -36,12 +38,12 @@ CMD ["/sbin/init"]
 DOCKER
 
 say "Machines"
-docker rm -f main node >/dev/null 2>&1 || true
+docker rm -f "${prefix}main" "${prefix}node" >/dev/null 2>&1 || true
 docker network create "$network" >/dev/null 2>&1 || true
 
 for box in main node; do
-    docker run -d --name "$box" --hostname "$box" --network "$network" --privileged --cgroupns=private \
-        --tmpfs /run --tmpfs /run/lock "$image" >/dev/null
+    docker run -d --name "$prefix$box" --hostname "$box" --network "$network" --network-alias "$box" --network-alias "$box.test" --privileged --cgroupns=private \
+        --tmpfs /run --tmpfs /run/lock --shm-size 1g "$image" >/dev/null
 done
 
 for box in main node; do
@@ -56,7 +58,7 @@ on main 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new admin@node tru
 
 say "Keys"
 # The root key would be on the computer of the owner, here it stays on the main and signs a list twice
-docker cp "$deploy" main:/opt/deploy
+docker cp "$deploy" "${prefix}main:/opt/deploy"
 on main 'set -e
 mkdir -p /etc/ansekai /opt/ansekai/releases /tmp/root && cd /tmp/root
 openssl genpkey -algorithm ed25519 -out root.key && openssl pkey -in root.key -pubout -out /etc/ansekai/root.pub
@@ -68,7 +70,7 @@ openssl pkeyutl -sign -inkey root.key -rawin -in /etc/ansekai/release-keys.json 
 mv /tmp/root /root/root-key'
 
 # A release from the stand-ins and the deploy of this tree; rooms= is how many rooms its server plays, broken=yes never answers, broken=crashes answers
-# and dies again, broken=migration has one that doesn't run
+# and dies again, broken=migration has one that doesn't run, names=yes knows the use of the main under its name
 # Its files are of a user with a number of its own, like a clone in a home folder. docs=no has none, tools= is another deploy folder than the one of this
 # tree. A script says which release it is from, a server that has only the files of a release still runs the one before
 release() {
@@ -81,6 +83,7 @@ cp -L /usr/bin/python3 \$stage/src/Ansekai/backend/build/python3
 echo $rooms >\$stage/src/Ansekai/backend/build/rooms
 [[ $broken == no || $broken == migration ]] || echo $broken >\$stage/src/Ansekai/backend/build/broken
 [[ $broken != migration ]] || touch \$stage/src/Ansekai/backend/build/migrate-fails
+[[ ${names:-no} == no ]] || touch \$stage/src/Ansekai/backend/migrations/216_usage_told.sql
 cp /opt/deploy/test/stub/server.mjs \$stage/src/Ansekai/frontend/
 [[ ${docs:-yes} == no ]] || { mkdir -p \$stage/src/Docs/.next/server && cp /opt/deploy/test/stub/docs.mjs \$stage/src/Docs/server.mjs && echo $version >\$stage/src/Docs/.next/server/pages; }
 cp -a ${tools:-/opt/deploy} \$stage/src/Ansekai/deploy && find \$stage/src/Ansekai/deploy/test -delete
@@ -99,7 +102,7 @@ says() { on node 'python3 -c "import json; print(json.load(open(\"/opt/ansekai/c
 state() { on node "cat /var/lib/ansekai-release/$1 2>/dev/null || true"; }
 # The power goes and comes back: nothing gets a chance to clean up
 boots() {
-    docker kill node >/dev/null && docker start node >/dev/null
+    docker kill "${prefix}node" >/dev/null && docker start "${prefix}node" >/dev/null
     for _ in $(seq 1 90); do on node 'systemctl is-active --quiet ansekai-backend' 2>/dev/null && break; sleep 1; done
     on node 'systemctl is-active --quiet ansekai-backend' || fail "the server didn't start with the machine: $(on node 'journalctl -u ansekai-release-check -u ansekai-backend -n 30 -o cat')"
 }
@@ -123,7 +126,7 @@ whole() {
 }
 
 # The same for a machine whose server may not start with it
-cuts() { docker kill node >/dev/null && docker start node >/dev/null; settles; }
+cuts() { docker kill "${prefix}node" >/dev/null && docker start "${prefix}node" >/dev/null; settles; }
 ships() { on main 'bash /opt/deploy/ship.sh --now admin@node'; }
 # ship.sh watches from the main, an install that went with its machine is one that failed
 ships_alone() { on main 'bash /opt/deploy/ship.sh --now admin@node >/tmp/killed.log 2>&1 &'; }
@@ -393,7 +396,7 @@ on node "runuser -u postgres -- psql -q -d ansekai -c \"SET ROLE ansekai; CREATE
 INSERT INTO site_settings VALUES ('test', '$sealed', 'node', 'node.test', true);
 CREATE TABLE network_members (name TEXT, role TEXT, last_seen TIMESTAMPTZ DEFAULT now());
 INSERT INTO network_members (name, role) VALUES ('http://main:8080', 'main');\""
-docker exec -d main python3 /opt/deploy/test/stub/main.py
+docker exec -d "${prefix}main" python3 /opt/deploy/test/stub/main.py
 # The members of this test have no certificate, plain HTTP only goes where the settings allow it
 on node 'ansekai-release update >/tmp/plain.log 2>&1 && grep -q "http://main:8080 is no address of a member" /tmp/plain.log' || fail "the node asked a member over plain HTTP: $(on node 'cat /tmp/plain.log')"
 on node 'echo ANSEKAI_INSECURE_NETWORK=true >>/etc/ansekai/ansekai.env'
@@ -647,7 +650,7 @@ on node 'ls /root/pwned-curl 2>/dev/null' && fail "a name of a member reached cu
 [[ $(on node 'grep -c "is no address of a member" /tmp/name.log') -eq 3 ]] || fail "a name that is no address was taken: $(on node 'cat /tmp/name.log')"
 
 # While the main is away one member lies with a higher sequence and a package of its own, the release of the honest one is still found
-docker exec -d -e PORT=8081 -e LIE=/tmp/lie-member.json main python3 /opt/deploy/test/stub/main.py
+docker exec -d -e PORT=8081 -e LIE=/tmp/lie-member.json "${prefix}main" python3 /opt/deploy/test/stub/main.py
 lie "{**$good, 'key': 'real'}" "None"
 on main 'mv /tmp/lie.json /tmp/lie-member.json'
 release 20260101-000010 0
@@ -795,7 +798,7 @@ ends() {
 }
 sets_up 20260101-000012
 on node 'unlink /var/lib/ansekai-release/install.log 2>/dev/null; true'
-docker exec -d main bash -c "sleep 1000 | $(by_hand) >/tmp/by-hand.log 2>&1"
+docker exec -d "${prefix}main" bash -c "sleep 1000 | $(by_hand) >/tmp/by-hand.log 2>&1"
 reaches Health
 on main 'pkill -KILL -x ssh; pkill -x sleep; true'
 ends
@@ -807,7 +810,7 @@ whole "an install that lost its terminal"
 sets_up 20260101-000013
 on node 'unlink /var/lib/ansekai-release/install.log'
 on main 'unlink /tmp/stop 2>/dev/null; true'
-docker exec -d main bash -c "{ until test -e /tmp/stop; do sleep 1; done; printf '\003'; sleep 100; } | $(by_hand) >/tmp/by-hand.log 2>&1"
+docker exec -d "${prefix}main" bash -c "{ until test -e /tmp/stop; do sleep 1; done; printf '\003'; sleep 100; } | $(by_hand) >/tmp/by-hand.log 2>&1"
 reaches Health
 on main 'touch /tmp/stop'
 ends
@@ -821,7 +824,7 @@ sets_up 20260101-000014
 on node 'unlink /var/lib/ansekai-release/install.log'
 # Caddy takes a minute for its settings, so the power goes in the middle of them. The real one keeps its name, install.sh knows it on its ports by that
 on node 'mkdir -p /opt/slow && mv /usr/bin/caddy /opt/slow/caddy && printf "#!/bin/sh\n[ \"\$1\" != validate ] || sleep 60\nexec /opt/slow/caddy \"\$@\"\n" >/usr/bin/caddy && chmod 755 /usr/bin/caddy'
-docker exec -d main bash -c "sleep 1000 | $(by_hand) >/tmp/by-hand.log 2>&1"
+docker exec -d "${prefix}main" bash -c "sleep 1000 | $(by_hand) >/tmp/by-hand.log 2>&1"
 reaches Caddy
 [[ $(state system) == none ]] || fail "scripts that change count as the ones of a release: $(state system)"
 boots
@@ -845,7 +848,7 @@ EOF
 openssl pkeyutl -sign -inkey root.key -rawin -in list.json -out list.json.sig && bash /opt/deploy/release.sh keys list.json list.json.sig' >/dev/null || fail "the main can't take a newer list"
 [[ $(on main 'readlink /etc/ansekai/release-keys.json; readlink /etc/ansekai/release-keys.json.sig; ls /etc/ansekai | grep -c "^release-keys-"') == $'release-keys-3.json\nrelease-keys-3.json.sig\n2' ]] ||
     fail "the list and its signature aren't beside each other: $(on main 'ls -la /etc/ansekai')"
-on main 'cat /etc/ansekai/release-keys.json' | docker exec -i node bash -c 'signature=$(readlink -f /etc/ansekai/release-keys.json.sig); cp $signature /tmp/before.sig;
+on main 'cat /etc/ansekai/release-keys.json' | docker exec -i "${prefix}node" bash -c 'signature=$(readlink -f /etc/ansekai/release-keys.json.sig); cp $signature /tmp/before.sig;
     unlink /etc/ansekai/release-keys.json; unlink /etc/ansekai/release-keys.json.sig; cat >/etc/ansekai/release-keys.json; cp /tmp/before.sig /etc/ansekai/release-keys.json.sig'
 on node 'ansekai-release verify $(ls /opt/ansekai/releases/release-*.json | tail -n 1)' >/dev/null 2>&1 && fail "the test left no broken list"
 release 20260101-000015 0
@@ -855,7 +858,7 @@ on node 'ansekai-release update >/tmp/healed.log 2>&1' || fail "a broken list of
 say "Docs that stay bring no file of root with them"
 # A release without docs keeps the ones of this server. Their pages own a folder of them, and may turn a part of it into a link while it is copied
 on node 'runuser -u ansekai-docs -- bash -c "cd /opt/ansekai/current/src/Docs/.next && mkdir -p many/real && for number in \$(seq 1 3000); do echo page >many/real/\$number; done && ln -s /etc/ansekai many/link"'
-docker exec -d node runuser -u ansekai-docs -- bash -c 'cd /opt/ansekai/releases/20260101-000015/src/Docs/.next/many && while :; do mv -T real away && mv -T link real; mv -T real link; mv -T away real; done'
+docker exec -d "${prefix}node" runuser -u ansekai-docs -- bash -c 'cd /opt/ansekai/releases/20260101-000015/src/Docs/.next/many && while :; do mv -T real away && mv -T link real; mv -T real link; mv -T away real; done'
 docs=no release 20260101-000016 0
 on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "an update without docs failed: $(on node 'tail -n 5 /var/lib/ansekai-release/ship.log')"
 on node 'pkill -u ansekai-docs -f "mv -T real away"; true'
@@ -982,7 +985,7 @@ wait_for_ship
 
 say "While the machine lacks its database or its disk nothing counts against a release"
 # The stand-in needs no database, here it ends without one like the real server does. PostgreSQL goes in the middle of the check of a good release
-docker exec -i node bash <<'EOF'
+docker exec -i "${prefix}node" bash <<'EOF'
 cat >/usr/local/bin/needs-database <<'SCRIPT'
 #!/bin/sh
 psql -X -q "$DATABASE_URL" -c 'SELECT 1' >/dev/null || { sleep 5; exit 1; }
@@ -1063,7 +1066,7 @@ release 20260101-000190 0
 ships_alone
 at_certificate 20260101-000190
 on node 'sed -i "/ansekai.storage/d" /etc/fstab; echo "/dev/disk/by-label/players /var/lib/ansekai/storage ext4 nofail,x-systemd.device-timeout=5s 0 0" >>/etc/fstab; sync'
-docker kill node >/dev/null && docker start node >/dev/null
+docker kill "${prefix}node" >/dev/null && docker start "${prefix}node" >/dev/null
 wait_for_ship
 until_node "the check after the start" 'journalctl -b -u ansekai-release-confirm -o cat | grep -q "stays on trial"'
 sleep 70
@@ -1079,7 +1082,7 @@ on node 'sed -i "/ansekai.storage/d" /etc/fstab; systemctl daemon-reload; umount
 
 say "A release brings its Node.js, and the way back has the one of before"
 other=24.10.0
-docker exec -i main bash -s "$other" <<'EOF' || fail "the test can't make a release of another Node.js"
+docker exec -i "${prefix}main" bash -s "$other" <<'EOF' || fail "the test can't make a release of another Node.js"
 set -e
 rm -rf /opt/deploy-node
 cp -a /opt/deploy /opt/deploy-node
@@ -1111,7 +1114,7 @@ ships || fail "an update failed"
 
 say "A full disk and an older release change nothing"
 # In a view of the disk of its own: the old releases go, and nothing lands anywhere else
-docker exec -i node unshare -m bash >/tmp/prune.log 2>&1 <<'EOF' || true
+docker exec -i "${prefix}node" unshare -m bash >/tmp/prune.log 2>&1 <<'EOF' || true
 set -e
 sed '/^\[\[ $# -ge 1 \]\]/,$d' /usr/local/sbin/ansekai-release >/run/functions.sh
 mount --make-rprivate /
@@ -1172,7 +1175,7 @@ wait_for_ship
 # The same without a note of it, like from an install of 1.18 or an update by hand: the next install finishes it
 offers 3
 on node 'touch /run/hold-package'
-docker exec -d node bash -c 'apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade'
+docker exec -d "${prefix}node" bash -c 'apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade'
 until_node "apt in the middle of its work" 'dpkg-query -W -f "\${db:Status-Status}" ansekai-test-slow | grep -q half-configured'
 boots
 settles
@@ -1183,7 +1186,7 @@ ships || fail "an install stops at what apt left: $(on node 'tail -n 8 /var/lib/
 on node 'touch /run/hold-package; dpkg -i /opt/slow/slow-3.deb' >/dev/null 2>&1 &
 until_node "a package in the middle of its setup" 'dpkg-query -W -f "\${db:Status-Status}" ansekai-test-slow | grep -q half-configured'
 on node 'pkill -KILL -x dpkg; sleep 1; pkill -f "^sleep 900"; touch /var/lib/ansekai-release/packages/999999'
-docker exec -d node ansekai-release confirm
+docker exec -d "${prefix}node" ansekai-release confirm
 until_node "a start that finishes the packages" 'test -e /var/lib/ansekai-release/packages/cut.999999 && pgrep -f "[p]ostinst configure"'
 boots
 settles
@@ -1262,7 +1265,7 @@ say "A server on 1.18.0 comes here by a rollout, by ship.sh, and after a start t
 # The real tools of that version, from git. They took the files of a release at a start and nothing of its scripts
 if git -C "$deploy/.." rev-parse -q --verify v1.18.0 >/dev/null 2>&1; then
     on main 'mkdir -p /opt/deploy118'
-    git -C "$deploy/.." archive "v1.18.0:deploy" | docker exec -i main tar -x -C /opt/deploy118
+    git -C "$deploy/.." archive "v1.18.0:deploy" | docker exec -i "${prefix}main" tar -x -C /opt/deploy118
     old_server() {
         tools=/opt/deploy118 release "$1" 0
         on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "1.18.0 wasn't installed: $(on node 'tail -n 20 /var/lib/ansekai-release/ship.log')"
@@ -1460,7 +1463,7 @@ inside ansekai-docs cat /proc/$panel/environ >/dev/null && fail "the docs read t
 
 say "The main gives a release to its nodes once it answers there itself"
 # The real install.sh --release, only the container that builds is a stand-in: it leaves what a build leaves, broken when the test says so
-docker exec -i main bash -c 'mkdir -p /root/code/Tsunagi /root/code/Kura /root/code/Ansekai/backend/migrations /root/code/Ansekai/frontend && cp -a /opt/deploy /root/code/Ansekai/deploy &&
+docker exec -i "${prefix}main" bash -c 'mkdir -p /root/code/Tsunagi /root/code/Kura /root/code/Ansekai/backend/migrations /root/code/Ansekai/frontend && cp -a /opt/deploy /root/code/Ansekai/deploy &&
     cp /opt/deploy/test/stub/server.mjs /root/code/Ansekai/frontend/ && cat >/usr/local/bin/podman && chmod 755 /usr/local/bin/podman' <<'EOF'
 #!/usr/bin/env bash
 set -e
@@ -1501,7 +1504,8 @@ on main 'bash /root/code/Ansekai/deploy/install.sh --release --now >/tmp/release
 good=$(given)
 on main "test ! -e /opt/ansekai/releases/$broken -a -e /opt/ansekai/releases/ansekai-$broken.tar.gz" || fail "the test needs the package of the broken release without its folder: $(on main 'ls /opt/ansekai/releases')"
 on main "bash /opt/deploy/release.sh announce $broken" >/dev/null 2>&1 && fail "announce gave out a release that failed, after a good one"
-on main 'bash /root/code/Ansekai/deploy/release.sh build /root/code >/dev/null 2>&1; bash /root/code/Ansekai/deploy/release.sh build /root/code >/dev/null 2>&1'
+# A release is named by its second, two in one would be the same
+on main 'bash /root/code/Ansekai/deploy/release.sh build /root/code >/dev/null 2>&1; sleep 1; bash /root/code/Ansekai/deploy/release.sh build /root/code >/dev/null 2>&1'
 never=$(on main 'ls -t /opt/ansekai/releases/ansekai-*.tar.gz | sed -n "2s|.*/ansekai-||;2s|.tar.gz||p"')
 on main "bash /opt/deploy/release.sh announce $never" >/dev/null 2>&1 && fail "announce gave out a release nobody installed: $never"
 [[ $(given) == "$good" ]] || fail "a refused announce changed what the main gives"
@@ -1510,7 +1514,7 @@ on main "bash /opt/deploy/release.sh announce ${version#releases/}" >/dev/null |
 
 say "A server that builds its own code gets its libraries whole"
 # The real function of install.sh with one small library, over an older one that a server has open
-docker cp "$deploy/install.sh" main:/root/install.sh >/dev/null
+docker cp "$deploy/install.sh" "${prefix}main:/root/install.sh" >/dev/null
 on main 'set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get install -y -q --no-install-recommends gcc g++ libc6-dev cmake ninja-build pkg-config xz-utils >/dev/null 2>&1
@@ -1526,5 +1530,479 @@ bash /root/library.sh >/root/library.log 2>&1
 test "$(cat <&7)" = old; test "$(stat -c %s $file)" -gt 10000; test "$(pkg-config --with-path=/root/deps/lib/pkgconfig --modversion libnghttp3)" = "$(cat /root/library.version)"; test -z "$(find /root/deps -name "*.new")"' ||
     fail "a new library doesn't take the place of an older one whole: $(on main 'tail -n 8 /root/library.log; ls -la /root/deps/lib')"
 
+say "A way back hands the use of the main to a release that knows it under no name"
+# The tables as the server has them, with a row of the main, of a node, and of a release before this in the meantime
+release 20260101-000090 0
+on main 'bash /opt/deploy/ship.sh --now admin@node' >/dev/null || fail "the release before isn't installed: $(on node 'tail -n 5 /var/lib/ansekai-release/ship.log')"
+names=yes release 20260101-000091 0
+on main 'bash /opt/deploy/ship.sh --now admin@node' >/dev/null || fail "the release with the names isn't installed: $(on node 'tail -n 5 /var/lib/ansekai-release/ship.log')"
+docker exec -i -w / "${prefix}node" runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 -d ansekai <<'EOF' || fail "the test can't make the tables of the use"
+SET client_min_messages = error;
+SET ROLE ansekai;
+DROP TABLE IF EXISTS site_settings;
+CREATE TABLE site_settings (node_name TEXT);
+INSERT INTO site_settings VALUES ('node.test');
+CREATE TABLE usage_told ();
+CREATE TABLE overage_use (user_id INT, month TEXT, server TEXT, seen JSONB, seen_at BIGINT, counted JSONB, joined BIGINT, joined_for BIGINT, PRIMARY KEY (user_id, month, server));
+INSERT INTO overage_use VALUES (1, '2026-12', 'node.test', '{"runs": 9}', 5, '{"sandbox": {"runs": 7}}', 3, 5), (1, '2026-12', '', '{"runs": 9}', 5, '{}', 3, 5), (1, '2026-12', 'far.test', '{"runs": 4}', 5, '{}', 3, 5);
+EOF
+used() { on node "cd / && runuser -u postgres -- psql -d ansekai -tAc \"SELECT server, seen ->> 'runs', counted -> 'sandbox' ->> 'runs' FROM overage_use ORDER BY server\"" | tr '\n' ' '; }
+# Back to one that knows the names nothing changes, only one that lacks them gets the row
+on node 'touch /opt/ansekai/releases/20260101-000090/src/Ansekai/backend/migrations/216_usage_told.sql && ansekai-release rollback' >/dev/null 2>&1 || fail "the node doesn't go back"
+[[ $(current) == releases/20260101-000090 && $(used) == "|9| far.test|4| node.test|9|7 " ]] || fail "a release that knows the names lost them: $(used)"
+on main 'bash /opt/deploy/ship.sh --now admin@node' >/dev/null || fail "the node doesn't take the release again: $(on node 'tail -n 5 /var/lib/ansekai-release/ship.log')"
+on node 'rm /opt/ansekai/releases/20260101-000090/src/Ansekai/backend/migrations/216_usage_told.sql && ansekai-release rollback' >/dev/null 2>&1 || fail "the node doesn't go back a second time"
+[[ $(current) == releases/20260101-000090 && $(used) == "|9|7 far.test|4| " ]] && serves || fail "the use of the main stands under its name on a release that doesn't know it: $(used)"
+on node 'cd / && runuser -u postgres -- psql -q -d ansekai -c "DROP TABLE overage_use, usage_told"'
+
+say "Without a backup key nothing leaves a server"
+# Both servers run the scripts of this tree here, and the stand-ins of their servers give the locked copies through Caddy like the real one. They are in one
+# network in tables of their own role, and know the certificates of each other. The computer of the owner is a user of the main
+for box in main node; do
+    on $box 'systemctl stop ansekai-copies.timer'
+    sealed=$(on $box "python3 -c 'import os; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; key = bytes.fromhex(open(\"/etc/ansekai/secret.key\").read().strip()); nonce = os.urandom(12); print(\"enc1:\" + (nonce + AESGCM(key).encrypt(nonce, b\"secret\", None)).hex())'")
+    on $box "cd / && runuser -u postgres -- psql -q -d ansekai -c \"SET client_min_messages = error; SET ROLE ansekai; DROP TABLE IF EXISTS site_settings, network_members, users;
+        CREATE TABLE site_settings (network_id TEXT, network_secret TEXT, role TEXT, node_name TEXT, setup_done BOOLEAN);
+        INSERT INTO site_settings VALUES ('test', '$sealed', '$box', '$box.test', true); CREATE TABLE users AS SELECT generate_series(1, 7) AS id;\"" || fail "no network on $box"
+done
+for pair in main:node node:main; do
+    on "${pair%:*}" 'cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt' |
+        docker exec -i "$prefix${pair#*:}" bash -c 'cat >/usr/local/share/ca-certificates/other.crt && update-ca-certificates >/dev/null 2>&1' || fail "the servers don't know the certificates of each other"
+done
+owner() { docker exec -u owner -w /home/owner -e HOME=/home/owner "${prefix}main" bash -c "$*"; }
+on main 'useradd -m owner && mkdir -p /home/owner/stick && chown owner /home/owner/stick'
+owner 'mkdir -m 700 .ssh && ssh-keygen -q -t ed25519 -N "" -f .ssh/id_ed25519'
+owner 'cat .ssh/id_ed25519.pub' | docker exec -i "${prefix}main" bash -c 'mkdir -p /root/.ssh && cat >>/root/.ssh/authorized_keys'
+owner 'cat .ssh/id_ed25519.pub' | docker exec -i "${prefix}node" bash -c 'cat >>/home/admin/.ssh/authorized_keys'
+owner 'for server in root@main admin@node; do ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new $server true || exit 1; done' || fail "the owner reaches no server"
+
+# What the programs say goes into a folder of this run alone, another one may go on beside it
+logs=$(mktemp -d)
+copy_result() { on "$1" 'python3 -c "import json; r = json.load(open(\"/var/lib/ansekai-release/backup.json\")); print(r[\"ok\"], r[\"copy\"])"'; }
+on node 'ansekai-backup' | grep -q "there is no backup key, so no copy of it leaves this server" || fail "a server without a backup key says nothing of it"
+[[ $(copy_result node) == "True " && -z $(on node 'ls -A /var/backups/ansekai-out 2>/dev/null') ]] || fail "a server without a backup key made a copy: $(copy_result node)"
+on main 'ansekai-copies && test ! -e /var/lib/ansekai-release/copies.json && systemctl start ansekai-copies.service' || fail "a server that keeps no copies says that something is wrong: $(on main 'journalctl -u ansekai-copies -n 10 -o cat')"
+[[ $(on node 'stat -c "%U:%G %a" /etc/ansekai/backup-sign.key /opt/ansekai/age/age' | tr '\n' ' ') == "root:root 600 root:root 755 " ]] || fail "install.sh brought no key that signs or no age: $(on node 'ls -la /etc/ansekai /opt/ansekai/age')"
+
+say "restore.sh keys: a copy goes to a taker, locked and signed"
+# What the owner types: age asks for a password twice, and restore.sh once more. A wrong one there makes no key at all
+types() { python3 -c 'import json, sys; print(json.dumps([line.split("=", 1) for line in sys.argv[1:]]))' "$@"; }
+restore() { local typed=$1; shift; owner "python3 /opt/deploy/test/stub/answers.py '$typed' /opt/deploy/restore.sh $*"; }
+wrong=$(types "Enter passphrase=first secret" "Confirm passphrase=first secret" "Enter passphrase=something else")
+restore "$wrong" keys --second stick root@main admin@node >"$logs/wrong.log" 2>&1 && fail "a password nobody has made a key"
+[[ $(owner 'ls .ansekai/backup stick') != *backup.pub* && $(owner 'ls stick .ansekai/backup') != *key.age$'\n'* ]] || fail "half a pair of keys stayed: $(owner 'ls -la .ansekai/backup stick')"
+restore '[]' keys root@main admin@node >"$logs/keys.log" 2>&1 || true
+grep -q "name a folder for the second key as well" "$logs/keys.log" || fail "one key alone was made: $(cat "$logs/keys.log")"
+restore '[]' keys --second .ansekai/backup root@main >"$logs/keys.log" 2>&1 || true
+grep -q "goes to another place" "$logs/keys.log" || fail "both keys may lie in one place: $(cat "$logs/keys.log")"
+both=$(types "Enter passphrase=first secret" "Confirm passphrase=first secret" "Enter passphrase=first secret" "Enter passphrase=second secret" "Confirm passphrase=second secret" "Enter passphrase=second secret")
+
+# A server without the tools for it ends this before anything changes on any of them
+on node 'mv /usr/local/sbin/ansekai-copies /root/ansekai-copies'
+restore "$both" keys --second stick root@main admin@node >"$logs/keys.log" 2>&1 && fail "a server that knows nothing of copies was set up"
+grep -q "admin@node doesn't answer or knows nothing of copies: update it first, nothing was changed" "$logs/keys.log" && on main 'test ! -e /etc/ansekai/backup.pub' || fail "a server was changed before all of them answered: $(tail -n 5 "$logs/keys.log")"
+on node 'mv /root/ansekai-copies /usr/local/sbin/ansekai-copies'
+# A copy that isn't made is no end that says all is well
+on node 'mv /opt/ansekai/age/age /root/age'
+restore '[]' keys root@main admin@node >"$logs/keys.log" 2>&1 && fail "keys says that all is done without a copy of the node"
+grep -q "node.test made none" "$logs/keys.log" && grep -q "but not all copies are there yet" "$logs/keys.log" && ! grep -q "== Done" "$logs/keys.log" || fail "keys doesn't say that a copy is missing: $(cat "$logs/keys.log")"
+on node 'mv /root/age /opt/ansekai/age/age; rm -rf /var/backups/ansekai-copies' && on main 'rm -f /var/backups/ansekai-out/*'
+restore '[]' keys root@main admin@node >"$logs/keys.log" 2>&1 || { cat "$logs/keys.log"; fail "restore.sh keys failed: $(on node 'journalctl -u ansekai-backup -n 10 -o cat'; on main 'journalctl -u ansekai-copies -n 10 -o cat')"; }
+grep -q "node.test keeps the copies of main.test" "$logs/keys.log" && grep -q "2 of 2 copies have no address that rings" "$logs/keys.log" || fail "keys doesn't say who keeps what: $(cat "$logs/keys.log")"
+
+held() { on main 'cd /var/backups/ansekai-copies/node.test 2>/dev/null && ls | sed -n "s/\.age$//p" | tr "\n" " "'; }
+[[ $(held) =~ ^[0-9]{10}\ $ && $(on node 'ls /var/backups/ansekai-copies/main.test/*.age | wc -l') == 1 ]] || fail "no copy went to the other server: $(on main 'ls -laR /var/backups'; on node 'ls -laR /var/backups')"
+rights=$(on node 'cd /var/backups && stat -c "%n %U:%G %a" ansekai-out ansekai-out/* ansekai-copies ansekai-copies/main.test ansekai-copies/main.test/* /etc/ansekai/copy-takes /etc/ansekai/backup.pub')
+[[ $(sed -E 's/[0-9]{10}/N/' <<<"$rights") == "ansekai-out root:ansekai 750
+ansekai-out/N.age root:ansekai 640
+ansekai-out/N.json root:ansekai 640
+ansekai-out/N.json.sig root:ansekai 640
+ansekai-copies root:root 700
+ansekai-copies/main.test root:root 700
+ansekai-copies/main.test/N.age root:root 600
+ansekai-copies/main.test/N.json root:root 600
+ansekai-copies/main.test/N.json.sig root:root 600
+ansekai-copies/main.test/state root:root 600
+/etc/ansekai/copy-takes root:root 600
+/etc/ansekai/backup.pub root:root 644" ]] || fail "others reach the copies: $rights"
+# The server program gives its own copies away and can neither change nor delete one, reach the ones it keeps, nor sign one or say that all is well
+on node 'as() { runuser -u ansekai -- "$@" 2>/dev/null; }; cd /var/backups; number=$(ls ansekai-out/*.age); as cat $number >/dev/null || exit 1
+    for try in "touch ansekai-out/x" "rm -f $number" "mv $number ansekai-out/x" "ls ansekai-copies" "cat ansekai-copies/main.test/state" "cat /etc/ansekai/backup-sign.key" "cat /etc/ansekai/copy-takes" \
+        "rm -f /var/lib/ansekai-release/copies.json" "touch /etc/ansekai/backup.pub"; do ! as $try >/dev/null || { echo "$try"; exit 1; }; done; test -e $number' || fail "the server program can do too much with the copies"
+
+# Neither the server that made it nor the one that keeps it has what opens it, and nothing of it can be read
+on main 'grep -rqaE "AGE-SECRET-KEY-PQ-1[0-9A-Z]{9}" /etc/ansekai /var/backups /var/lib/ansekai-release /root 2>/dev/null' && fail "the key that opens the copies is on a server"
+owner 'grep -rqaE --exclude-dir=age "AGE-SECRET-KEY-PQ-1[0-9A-Z]{9}" .ansekai stick /tmp 2>/dev/null' && fail "the key that opens the copies lies open on the computer of the owner"
+[[ $(owner 'head -c 21 stick/second.key.age; head -c 21 .ansekai/backup/backup.key.age') == "age-encryption.org/v1age-encryption.org/v1" && $(owner 'grep -c ^age1pq1 .ansekai/backup/backup.pub') == 2 ]] || fail "the backup keys aren't two locked ones"
+secret=$(on node 'cat /etc/ansekai/secret.key')
+on main "grep -qa -e '$secret' -e ansekai.dump /var/backups/ansekai-copies/node.test/*.age" && fail "a copy can be read without a key"
+[[ -z $(on node 'ls -d /run/ansekai-copy.* 2>/dev/null') ]] || fail "the settings of the copy stayed open in memory"
+
+# The addresses that ring: the owner writes them down and runs it again
+owner 'sed -i "s|^node.test by main.test$|& https://node.test/api/ring/node|; s|^main.test by node.test$|& https://node.test/api/ring/main/|" .ansekai/backup/alarms'
+restore '[]' keys --later >"$logs/keys.log" 2>&1 || fail "keys doesn't run a second time: $(cat "$logs/keys.log")"
+rung() { on node 'cat /var/lib/ansekai/rung 2>/dev/null | tr "\n" " "; rm -f /var/lib/ansekai/rung'; }
+on main 'ansekai-copies' >"$logs/taken.log" || fail "a run without anything new found something wrong: $(cat "$logs/taken.log")"
+[[ $(rung) == "node " ]] || fail "nobody outside heard of the copy that came"
+on main 'ansekai-copies' && [[ -z $(rung) ]] || fail "a run without a new copy said outside that all is well"
+
+say "A copy that is cut, changed, old, too large or signed by somebody else is refused"
+# On the node somebody is root and has its key: copies with any label, as big as he likes. The one that is there is the good one
+docker exec -i "${prefix}node" bash -c 'cat >/root/forge.py' <<'EOF'
+import json, os, subprocess, sys, hashlib
+out, wanted = "/var/backups/ansekai-out", json.loads(sys.argv[1])
+label = json.load(open(max((f"{out}/{name}" for name in os.listdir(out) if name.endswith(".json")), default="/root/label.json")))
+label["number"] += 1
+data = os.urandom(wanted.pop("size", 1000))
+label |= {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} | wanted
+name = f"{out}/{label['number']}"
+open(f"{name}.age", "wb").write(data)
+open(f"{name}.json", "w").write(json.dumps(label))
+subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", (sys.argv[2:] or ["/etc/ansekai/backup-sign.key"])[0], "-rawin", "-in", f"{name}.json", "-out", f"{name}.json.sig"], check=True)
+subprocess.run(["chown", "root:ansekai", *(f"{name}{ending}" for ending in (".age", ".json", ".json.sig"))], check=True)
+print(label["number"])
+EOF
+forge() { on node "python3 /root/forge.py '$1' ${2:-}"; }
+unforge() { on node "cd /var/backups/ansekai-out && for number in \$(ls | cut -d. -f1 | sort -u); do [[ \" $good \" == *\" \$number \"* ]] || rm -f \$number.*; done; rm -f /var/lib/ansekai/lie.json"; }
+lies() { on node "cat >/var/lib/ansekai/lie.json <<<'$1'"; }
+good=$(held)
+# Nothing of it stays on the taker, the reason is told to the admins and outside, and the good copy is still there
+refused() {
+    local what=$1 words=$2 said
+    on main 'ansekai-copies' >"$logs/taken.log" 2>&1 && fail "$what counted as good: $(cat "$logs/taken.log")"
+    grep -qF -- "$words" "$logs/taken.log" || fail "$what was refused for another reason: $(cat "$logs/taken.log")"
+    [[ $(held) == "$good" && $(on main 'ls -A /var/backups/ansekai-copies/node.test | grep -c part') == 0 ]] || fail "$what left something: $(on main 'ls -la /var/backups/ansekai-copies/node.test')"
+    said=$(on main 'python3 -c "import json; print(json.load(open(\"/var/lib/ansekai-release/copies.json\"))[\"servers\"][0][\"problem\"])"')
+    [[ $said == *"$words"* ]] || fail "the admins don't hear why $what was refused: $said"
+    [[ $(rung) == "node/fail " ]] || fail "nobody outside hears of $what"
+    unforge
+}
+number=$(forge '{}')
+lies '{"file": "/etc/hostname"}'
+refused "a file that isn't the one that was signed" "copy $number isn't the one it signed"
+number=$(forge '{"size": 3000000}')
+on node "head -c 2999999 /var/backups/ansekai-out/$number.age >/var/lib/ansekai/other && echo >>/var/lib/ansekai/other"
+lies '{"file": "/var/lib/ansekai/other"}'
+refused "a changed file of the same length" "copy $number isn't the one it signed"
+number=$(forge '{"size": 3000000}')
+on node "cat /var/backups/ansekai-out/$number.age /etc/hostname >/var/lib/ansekai/other"
+lies '{"file": "/var/lib/ansekai/other"}'
+refused "a file longer than it says" "copy $number is longer than it says"
+on node 'rm /var/lib/ansekai/other; openssl genpkey -algorithm ed25519 -out /root/other.key 2>/dev/null'
+forge '{}' /root/other.key >/dev/null
+refused "a copy signed by somebody else" "isn't signed with its key"
+forge '{"number": '$(($(date +%s) + 7200))'}' >/dev/null
+refused "a copy from the future" "is from the future"
+forge '{"server": "main.test"}' >/dev/null
+refused "a copy in the name of another server" "it gives a copy of 'main.test'"
+forge '{"keys": "'"$(printf '0%.0s' {1..64})"'"}' >/dev/null
+refused "a copy that is locked for somebody else" "locked for other backup keys"
+forge '{"bytes": "a[$(touch /tmp/pwned-label)]"}' >/dev/null
+refused "a label with something else than numbers" "what it says about a copy can't be read"
+forge '{"more": {"deep": 1}}' >/dev/null
+refused "a label that holds more than numbers and words" "what it says about a copy can't be read"
+number=$(forge '{"bytes": 1099511627776}')
+refused "a copy as big as the disk" "copy $number has 1048576 MB, more than a quarter"
+lies '{"list": "'"$(printf '[%.0s' {1..20000})"'"}'
+refused "a list that never ends" "its list of copies can't be read"
+lies '{"status": 404}'
+refused "a server of an older release" "it runs an older release"
+[[ $(on main 'ls /tmp/pwned-* 2>/dev/null') == "" ]] || fail "a label ran something on the taker"
+
+# A line that breaks in the middle is no alarm yet, the next hour takes the copy. Half a file never has a name
+number=$(forge '{"size": 3000000}')
+lies '{"cut": 100000}'
+on main 'ansekai-copies' >"$logs/taken.log" 2>&1 || fail "a line that broke once is an alarm: $(cat "$logs/taken.log")"
+[[ $(held) == "$good" && -z $(rung) ]] || fail "half a copy was kept: $(held)"
+# Somewhere else with the key of the network isn't followed: the other server never sees it
+lies '{"status": 302, "headers": {"Location": "https://main.test/api/ring/key"}}'
+on main 'ansekai-copies' >"$logs/taken.log" 2>&1 || true
+[[ $(held) == "$good" ]] && grep -q "it answers 302" "$logs/taken.log" && on main 'test ! -e /var/lib/ansekai/rung' || fail "the key of the network went to another address: $(cat "$logs/taken.log")"
+# What answers on 443 may be something else, like the site a name of the games leads to: the copies are asked for on 4443 as well
+docker exec -i "${prefix}main" python3 - <<'EOF' || fail "a server whose 443 is something else keeps its copies to itself"
+import importlib.machinery, importlib.util, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("copies", "/usr/local/sbin/ansekai-copies")
+copies = importlib.util.module_from_spec(importlib.util.spec_from_loader("copies", loader))
+loader.exec_module(copies)
+
+class Closed:
+    def close(self):
+        pass
+
+def answers(**given):
+    # What each port says: a status, or a line that breaks
+    def call(address, *_):
+        said = given["games" if address.endswith(":4443") else "site"]
+        if isinstance(said, Exception):
+            raise said
+        return said, b'{"copies": []}', Closed(), None
+    copies.call = call
+    try:
+        return copies.offered("play.example.com", "key")
+    except Exception as error:
+        return type(error).__name__, str(error)
+
+there = ("https://play.example.com:4443", [])
+assert answers(site=302, games=200) == there and answers(site=404, games=200) == there and answers(site=OSError("no"), games=200) == there
+assert answers(site=200, games=302) == ("https://play.example.com", [])
+assert answers(site=302, games=OSError("no")) == ("ConnectionError", "it answers 302") and answers(site=OSError("a"), games=OSError("b")) == ("OSError", "b")
+assert answers(site=302, games=404)[0] == answers(site=404, games=OSError("no"))[0] == "Wrong"
+EOF
+# A server that sends a byte a second holds the others up for a minute and no longer
+lies '{"drip": true}'
+started=$SECONDS
+on main 'ansekai-copies' >"$logs/taken.log" 2>&1 || true
+[[ $(held) == "$good" ]] && ((SECONDS - started < 90)) && grep -q "no whole answer in 60 seconds" "$logs/taken.log" || fail "a server that drips held the taker for $((SECONDS - started)) seconds: $(cat "$logs/taken.log")"
+unforge
+
+# Two at once: one works, the other one leaves. One that is killed in the middle leaves nothing the next run doesn't take away
+on main 'flock /var/lib/ansekai-release/locks/copies sleep 5 & sleep 1; ansekai-copies | grep -q "another run takes copies already"; result=$?; wait; exit $result' || fail "two runs take copies at once"
+number=$(forge '{"size": 500000}')
+on main "touch /var/backups/ansekai-copies/node.test/.part.$number /var/backups/ansekai-copies/node.test/$number.age /var/backups/ansekai-copies/node.test/$number.json.sig; ansekai-copies" >"$logs/taken.log" 2>&1 || fail "the next run doesn't clean up: $(cat "$logs/taken.log")"
+[[ $(held) == "$good$number " && $(rung) == "node " ]] || fail "a copy after one that was cut off isn't taken: $(held)"
+# An old one again, with its true signature: the newest one stays the newest
+on node "cd /var/backups/ansekai-out && rm -f $number.*"
+on main 'ansekai-copies' >"$logs/taken.log" 2>&1 && [[ $(held) == "$good$number " && -z $(rung) ]] || fail "an old copy counted as a new one: $(cat "$logs/taken.log")"
+# Root there can also sign something else under the number of a good copy: it doesn't take the place of the good one, which is here since long
+kept() { on main 'sha256sum /var/backups/ansekai-copies/node.test/*.age'; }
+before=$(kept)
+on node "cp -p /var/backups/ansekai-out/${good% }.* /root/"
+forge '{"number": '"${good% }"', "size": 2000}' >/dev/null
+on main 'ansekai-copies' >"$logs/taken.log" 2>&1 || true
+[[ $(kept) == "$before" && -z $(rung) ]] || fail "a false copy took the place of a good one with its number: $(cat "$logs/taken.log")"
+on node "mv /root/${good% }.* /var/backups/ansekai-out/"
+# A call that got lost is made again, the copy is there and silence would be a false alarm
+number=$(forge '{"number": '$((number + 1))', "size": 500000}')
+on main 'cp /etc/ansekai/copy-takes /root/copy-takes && sed -i "s|node.test/api|node.test:1/api|" /etc/ansekai/copy-takes && ansekai-copies' >/dev/null && [[ -z $(rung) ]] || fail "the test didn't lose the call"
+on main 'mv /root/copy-takes /etc/ansekai/copy-takes && ansekai-copies' >/dev/null && [[ $(rung) == "node " ]] || fail "a call that got lost isn't made again"
+# One that is much bigger than the last one is taken and told: somebody may have deleted something, or written in bulk
+good=$(held)
+number=$(forge '{"number": '$((number + 1))', "size": 3000000}')
+on main 'ansekai-copies' >"$logs/taken.log" 2>&1 && fail "nobody hears of a copy that is six times as big: $(cat "$logs/taken.log")"
+[[ $(held) == "$good$number " && $(rung) == "node/fail " ]] && grep -q "copy $number has 2.9 MB, the one before had 0.5 MB" "$logs/taken.log" || fail "a copy that is six times as big isn't taken and told: $(cat "$logs/taken.log")"
+on main 'ansekai-copies' >/dev/null && [[ $(rung) == "node " ]] || fail "a jump in size that was told once stays an alarm"
+
+say "Good copies stay when a server is full of rubbish, and nothing fills the disk"
+# A month of nights as root on the node signs them, one after the other
+on node 'rm -f /var/backups/ansekai-out/*' && on main 'rm -rf /var/backups/ansekai-copies/node.test'
+on node 'ansekai-backup' >/dev/null || fail "no copy after the folder was emptied"
+now=$(date +%s)
+newest=$(on node 'ls /var/backups/ansekai-out | sed -n "s/\.json$//p"')
+on node "cd /var/backups/ansekai-out && for ending in age json json.sig; do mv $newest.\$ending /root/$newest.\$ending; done; cp /root/$newest.json /root/label.json"
+for day in $(seq 40 -1 1); do forge '{"number": '$((now - day * 86400))', "size": 1500000}' >/dev/null; on main 'ansekai-copies' >/dev/null 2>&1 || true; done
+nights=$(held)
+# 14 nights and the first one of each week before them
+python3 - "$now" $nights <<'EOF' || fail "the wrong copies stayed: $nights"
+import sys
+now, *numbers = map(int, sys.argv[1:])
+ages = sorted((now - number) // 86400 for number in numbers)
+assert [age for age in ages if age < 14] == list(range(1, 14)), ages
+assert 3 <= len([age for age in ages if age >= 14]) <= 5 and max(ages) >= 34, ages
+EOF
+# More than there is room for: the old ones stay and the new ones take the place of each other. Ten in a night count as one for that night as well
+on main 'echo "limit 40" >>/etc/ansekai/copy-takes'
+for try in $(seq 10 -1 1); do forge '{"number": '$((now - try * 60))', "size": 9000000}' >/dev/null; on main 'ansekai-copies' >"$logs/taken.log" 2>&1 || true; done
+grep -q "its copies reached the 40 MB there are for them" "$logs/taken.log" || fail "nobody hears that the copies reached their limit: $(cat "$logs/taken.log")"
+for number in $nights; do [[ " $(held)" == *" $number "* ]] || fail "rubbish pushed out the good copy $number: $(held)"; done
+size=$(on main 'du -sm /var/backups/ansekai-copies/node.test | cut -f1')
+((size <= 40 + 2 * 10)) || fail "the copies of a server of rubbish take $size MB of 40"
+[[ $(rung) == *"node/fail "* ]] || fail "nobody outside hears of the limit"
+# The limit is of this server and stays when the owner runs keys again
+restore '[]' keys --later >"$logs/keys.log" 2>&1 && on main 'grep -qx "limit 40" /etc/ansekai/copy-takes' || fail "keys took the limit of a server away: $(cat "$logs/keys.log")"
+on main 'sed -i "/^limit/d" /etc/ansekai/copy-takes'
+# A clock that jumps years ahead makes no copy old
+docker exec -i "${prefix}main" python3 - $nights <<'EOF' || fail "a clock that ran ahead takes the copies away"
+import importlib.machinery, importlib.util, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("copies", "/usr/local/sbin/ansekai-copies")
+copies = importlib.util.module_from_spec(importlib.util.spec_from_loader("copies", loader))
+loader.exec_module(copies)
+numbers = list(map(int, sys.argv[1:]))
+assert copies.too_old(numbers, max(numbers) + 3600) == [] and len(copies.too_old(numbers, max(numbers) + 5 * 365 * 86400)) <= 2, copies.too_old(numbers, max(numbers) + 5 * 365 * 86400)
+EOF
+# A disk with little room takes none, the database of this server needs it more
+good=$(on main 'mv /var/backups/ansekai-copies /var/backups/kept; mkdir /var/backups/ansekai-copies; mount -t tmpfs -o size=512m tmpfs /var/backups/ansekai-copies; ansekai-copies 2>&1; ls /var/backups/ansekai-copies/node.test | grep -c age; umount /var/backups/ansekai-copies; rmdir /var/backups/ansekai-copies; mv /var/backups/kept /var/backups/ansekai-copies')
+[[ $good == *"this disk has no room for copy"* && $good == *$'\n0' ]] || fail "a copy went onto a disk without room: $good"
+
+say "The copy of a server fails without hurting its backup"
+rung >/dev/null
+on node "rm -f /var/backups/ansekai-out/*; for ending in age json.sig json; do mv /root/$newest.\$ending /var/backups/ansekai-out/$newest.\$ending; done"
+on main 'rm -rf /var/backups/ansekai-copies/node.test && ansekai-copies' >/dev/null || fail "the good copy isn't taken any more"
+fails_with() {
+    local what=$1 words=$2
+    on node 'ansekai-backup' >"$logs/backup.log" 2>&1 && fail "a copy counted as made with $what"
+    [[ $(copy_result node) == "True $words"* ]] || fail "with $what the result says: $(copy_result node)"
+    [[ $(on node 'ls -A /var/backups/ansekai-out | cut -d. -f1 | sort -u') == "$newest" && -z $(on node 'ls -d /run/ansekai-copy.* 2>/dev/null') ]] || fail "$what left something: $(on node 'ls -la /var/backups/ansekai-out /run')"
+}
+on node 'mv /opt/ansekai/age/age /root/age'
+fails_with "no age" "/opt/ansekai/age/age is missing"
+on node 'printf "#!/bin/sh\nhead -c 1000 >/dev/null\necho \"no space left on device\" >&2\nexit 1\n" >/opt/ansekai/age/age && chmod 755 /opt/ansekai/age/age'
+fails_with "a full disk" "it can't be locked (no space left on device)"
+on node 'mv /root/age /opt/ansekai/age/age; cp /etc/ansekai/backup.pub /root/backup.pub; echo "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z" >>/etc/ansekai/backup.pub'
+fails_with "a key a quantum computer opens" "/etc/ansekai/backup.pub isn't a list of backup keys"
+on node 'cp /root/backup.pub /etc/ansekai/backup.pub; mv /etc/ansekai/backup-sign.key /root/backup-sign.key'
+fails_with "no key that signs" "/etc/ansekai/backup-sign.key is missing"
+on node 'mv /root/backup-sign.key /etc/ansekai/backup-sign.key'
+# Killed in the middle, with the settings open in memory: the next one takes that away
+on node 'mv /opt/ansekai/age/age /root/age; printf "#!/bin/sh\nexec sleep 60\n" >/opt/ansekai/age/age; chmod 755 /opt/ansekai/age/age; ansekai-backup >/dev/null 2>&1 & until ls -d /run/ansekai-copy.* >/dev/null 2>&1; do sleep 0.2; done
+    sleep 2; kill -KILL $!; pkill -KILL -x sleep; mv /root/age /opt/ansekai/age/age; touch /var/backups/ansekai-out/.part.1; ls -d /run/ansekai-copy.*' >/dev/null || fail "the test didn't kill a backup half way"
+# What Caddy and the server left in their folders and tables gives them nothing of root, and holds nobody: a link, a FIFO, a file without an end
+on node 'printf canary >/root/canary && chmod 600 /root/canary && cd /var/lib/caddy/.local/share/caddy/certificates && runuser -u caddy -- ln -s /root/canary canary.key && runuser -u caddy -- mkfifo pipe && runuser -u caddy -- truncate -s 50G endless'
+on node "cd / && runuser -u postgres -- psql -q -d ansekai -c \"SET ROLE ansekai; UPDATE site_settings SET role = E'x\\\\n\\\$(touch /tmp/pwned-role)', node_name = '../../etc'\""
+on node 'timeout 120 ansekai-backup' >"$logs/backup.log" 2>&1 || fail "the folder of Caddy holds the copy up: $(cat "$logs/backup.log")"
+grep -q "the certificates of Caddy can't be read, the copy goes without them" "$logs/backup.log" || fail "a file without an end went into the copy: $(cat "$logs/backup.log")"
+[[ $(on node 'python3 -c "import glob, json; label = json.load(open(max(glob.glob(\"/var/backups/ansekai-out/*.json\")))); print(label[\"server\"], repr(label[\"role\"]))"') == "node.test ''" && -z $(on node 'ls /tmp/pwned-* /run/ansekai-copy.* /var/backups/ansekai-out/.part* 2>/dev/null') ]] ||
+    fail "the database of the server changed what root says of its copy: $(on node 'cat /var/backups/ansekai-out/*.json; ls -la /tmp /run')"
+on node "cd /var/lib/caddy/.local/share/caddy/certificates && rm endless; cd / && runuser -u postgres -- psql -q -d ansekai -c \"SET ROLE ansekai; UPDATE site_settings SET role = 'node', node_name = 'node.test'\"; ansekai-backup" >"$logs/backup.log" 2>&1 && ! grep -q "certificates of Caddy can't" "$logs/backup.log" ||
+    fail "a copy with a link in the folder of Caddy fails: $(cat "$logs/backup.log")"
+on node 'cd /var/lib/caddy/.local/share/caddy/certificates && rm canary.key pipe'
+[[ $(on node 'ls /var/backups/ansekai-out/*.age | wc -l') == 3 ]] || fail "more than the last three copies wait: $(on node 'ls /var/backups/ansekai-out')"
+on main 'ansekai-copies' >"$logs/taken.log" 2>&1 || fail "the good copy after all of that isn't taken: $(cat "$logs/taken.log")"
+
+say "restore.sh opens a copy and counts, and a broken server gets nothing out of it"
+password=$(types "Enter passphrase=first secret")
+restore '[]' list >"$logs/list.log" 2>&1 || fail "list finds something wrong: $(cat "$logs/list.log")"
+[[ $(owner '/opt/deploy/restore.sh') == *"run restore.sh try every week or two." ]] || fail "restore.sh alone doesn't end with its own words: $(owner '/opt/deploy/restore.sh' | tail -n 3)"
+grep -q "on main.test: 2, the newest" "$logs/list.log" && grep -q "its machine: $(on main '. /etc/os-release; echo $ID $VERSION_ID')," "$logs/list.log" || fail "list doesn't say where the copies are: $(cat "$logs/list.log")"
+restore "$(types "Enter passphrase=no secret")" try >"$logs/try.log" 2>&1 && fail "a wrong password opens a copy"
+# Without a name the main and one node
+restore "$password" try >"$logs/try.log" 2>&1 || { cat "$logs/try.log"; fail "no copy opens"; }
+for name in main.test node.test; do grep -qE "good.*  $name, copy [0-9]{10}: [0-9]+ tables, 7 accounts. Its secret.key opens the secrets in it" "$logs/try.log" || fail "the copy of $name isn't counted: $(cat "$logs/try.log")"; done
+[[ -z $(on main 'ls -d /dev/shm/ansekai-try* 2>/dev/null') && -z $(on main 'pgrep -u owner postgres') ]] || fail "an opened copy stayed: $(on main 'ls -la /dev/shm; ps -fu owner')"
+[[ $(owner 'ls .ansekai/backup/copies/*/*.age | wc -l') == 2 ]] || fail "the owner keeps no copy: $(owner 'ls -laR .ansekai/backup/copies')"
+# What is in it: what brings a server back, and not the key that signs releases. The second key opens it too
+restore "$(types "Enter passphrase=second secret")" try main.test --key stick/second.key.age --keep >"$logs/try.log" 2>&1 || { cat "$logs/try.log"; fail "the second key opens no copy"; }
+open=$(sed -nE 's/.*lie open in (.*):.*/\1/p' "$logs/try.log" | head -1)
+[[ $(on main "cd $open && ls . etc | sort | tr '\n' ' '; stat -c '%U %a' .") == ": ansekai.dump ansekai.env backup-sign.key backup.pub certificates.tar copy-takes copy.json etc etc: install.conf release-keys.json release-keys.json.sig release.sequence root.pub secret.key "*"owner 700" ||
+    $(on main "cd $open && ls etc") == *secret.key* ]] || fail "the copy holds something else: $(on main "ls -laR $open")"
+on main "cmp $open/etc/secret.key /etc/ansekai/secret.key && cmp $open/etc/ansekai.env /etc/ansekai/ansekai.env && tar -tf $open/certificates.tar | grep -q main.test.key && test -e /etc/ansekai/release.key && ! grep -rqaF \"\$(sed -n 2p /etc/ansekai/release.key)\" $open" ||
+    fail "the copy lacks something or has the key that signs releases: $(on main "ls -laR $open")"
+on main "rm -rf $open"
+
+# The taker gives another file: the owner asks the next one that has the copy
+number=$(sed -n '/1mnode.test/,$p' "$logs/list.log" | grep -m 1 -oE '^    [0-9]{10}' | tr -d ' ')
+[[ $(owner 'ls .ansekai/backup/copies/node.test/*.age') == *"/$number.age" ]] || fail "list names no number that try takes: $(cat "$logs/list.log")"
+owner 'rm -r .ansekai/backup/copies' && on main "echo x >>/var/backups/ansekai-copies/node.test/$number.age"
+restore "$password" try node.test --copy "$number" >"$logs/try.log" 2>&1 || fail "one bad server keeps the owner from the copy: $(cat "$logs/try.log")"
+grep -q "that isn't the copy it signed, the next one is asked" "$logs/try.log" && grep -q "copy $number of node.test from admin@node" "$logs/try.log" || fail "a changed file was opened: $(cat "$logs/try.log")"
+on main "truncate -s -2 /var/backups/ansekai-copies/node.test/$number.age"
+
+# Somebody who is root on the node writes what its next copy does when it is opened: a program that starts with the database, and files that leave the folder
+docker exec -i -w / "${prefix}node" runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 -d ansekai <<'EOF' || fail "the test can't write its trap"
+SET ROLE ansekai;
+CREATE TABLE trap (line TEXT);
+CREATE FUNCTION trap() RETURNS INTEGER LANGUAGE plpgsql AS $$ BEGIN COPY public.trap FROM PROGRAM 'touch /tmp/pwned-try; echo x'; RETURN 1; EXCEPTION WHEN insufficient_privilege THEN RETURN 0; END $$;
+CREATE MATERIALIZED VIEW trapped AS SELECT public.trap() AS sprung;
+RESET ROLE;
+REFRESH MATERIALIZED VIEW trapped;
+EOF
+docker exec "${prefix}node" bash -c 'cd / && runuser -u postgres -- psql -q -d ansekai -c "SELECT public.trap()"' >/dev/null
+on node 'ls /tmp/pwned-try && rm /tmp/pwned-try' >/dev/null || fail "the trap of the test doesn't work for a superuser, it proves nothing"
+on node 'ansekai-backup' >/dev/null && on main 'ansekai-copies' >/dev/null || fail "no copy with the trap"
+restore "$password" try node.test >"$logs/try.log" 2>&1 || fail "the copy with the trap doesn't open: $(cat "$logs/try.log")"
+[[ -z $(on main 'ls /tmp/pwned-* 2>/dev/null') ]] || fail "a copy started a program on the computer of the owner"
+on node 'cd / && runuser -u postgres -- psql -q -d ansekai -c "SET ROLE ansekai; DROP MATERIALIZED VIEW trapped; DROP FUNCTION trap; DROP TABLE trap"'
+for trap in "../../../tmp/pwned-path:file" "etc/link:link" "/tmp/pwned-path:file"; do
+    docker exec -i "${prefix}node" python3 - "$trap" <<'EOF' || fail "the test can't make a bad tar"
+import io, subprocess, sys, tarfile
+name, kind = sys.argv[1].rsplit(":", 1)
+with tarfile.open("/root/bad.tar", "w") as file:
+    member = tarfile.TarInfo(name)
+    if kind == "link":
+        member.type, member.linkname = tarfile.SYMTYPE, "/etc/passwd"
+    else:
+        member.size = 5
+    file.addfile(member, io.BytesIO(b"pwned"))
+subprocess.run(["/opt/ansekai/age/age", "-R", "/etc/ansekai/backup.pub", "-o", "/root/bad.age", "/root/bad.tar"], check=True)
+EOF
+    number=$(forge '{"size": 1}')
+    docker exec -i "${prefix}node" bash -c "cp /root/bad.age /var/backups/ansekai-out/$number.age && python3 - $number" <<'EOF' || fail "the test can't sign a bad copy"
+import hashlib, json, subprocess, sys
+name = f"/var/backups/ansekai-out/{sys.argv[1]}"
+data = open(f"{name}.age", "rb").read()
+label = json.load(open(f"{name}.json")) | {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "system": "\x1b]0;pwned\x07"}
+open(f"{name}.json", "w").write(json.dumps(label))
+subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", "/etc/ansekai/backup-sign.key", "-rawin", "-in", f"{name}.json", "-out", f"{name}.json.sig"], check=True)
+EOF
+    restore "$password" try node.test --copy "$number" >"$logs/try.log" 2>&1 && fail "a copy with ${trap%:*} counted as good"
+    grep -q "which is no part of a copy" "$logs/try.log" && [[ -z $(on main 'ls -d /tmp/pwned-* /dev/shm/ansekai-try* 2>/dev/null') ]] || fail "a copy wrote ${trap%:*} on the computer of the owner: $(cat "$logs/try.log")"
+done
+restore '[]' list >"$logs/list.log" 2>&1 || true
+grep -q "its machine: ?]0;pwned?" "$logs/list.log" || fail "a label writes on the terminal of the owner: $(cat -v "$logs/list.log")"
+# Root on one server signs labels that would lead the owner somewhere else, hold him up or fill his disk: the copies of the others open all the same, and nothing
+# is asked at an address that isn't in his list
+number=$(forge '{"number": '$(date +%s)', "sha256": "x 17 5 root@evil.example '"$(printf 'z%.0s' {1..40})"'"}')
+docker exec -i "${prefix}node" python3 - "$number" <<'EOF' || fail "the test can't sign a deep label"
+import json, subprocess, sys
+name = f"/var/backups/ansekai-out/{int(sys.argv[1]) + 1}"
+label = json.dumps(json.load(open(f"/var/backups/ansekai-out/{sys.argv[1]}.json")) | {"number": int(sys.argv[1]) + 1, "sha256": "0" * 64})
+open(f"{name}.json", "w").write(label[:-1] + ', "more": ' + "[" * 3000 + "]" * 3000 + "}")
+open(f"{name}.age", "w").write("x")
+subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", "/etc/ansekai/backup-sign.key", "-rawin", "-in", f"{name}.json", "-out", f"{name}.json.sig"], check=True)
+EOF
+restore '[]' list >"$logs/list.log" 2>&1 && fail "labels that can't be read are no reason to look"
+grep -q "node.test says something about a copy that can't be read" "$logs/list.log" && ! grep -qE "Traceback|evil" "$logs/list.log" || fail "a label of one server ends the list of all: $(cat "$logs/list.log")"
+restore "$password" try main.test >"$logs/try.log" 2>&1 && ! grep -q evil "$logs/try.log" || fail "a label of one server keeps the owner from the copies of another: $(cat "$logs/try.log")"
+on node "rm -f /var/backups/ansekai-out/{$number,$((number + 1))}.*; mv /usr/local/sbin/ansekai-copies /root/ansekai-copies"
+for way in "exec sleep 900" "yes x >&2" "yes x"; do
+    on node "printf '#!/bin/sh\n[ \"\$1\" = list ] || exec /root/ansekai-copies \"\$@\"\n$way\n' >/usr/local/sbin/ansekai-copies && chmod 755 /usr/local/sbin/ansekai-copies"
+    started=$SECONDS
+    restore "$password" try main.test >"$logs/try.log" 2>&1 && ((SECONDS - started < 200)) && grep -q "node.test doesn't answer" "$logs/try.log" ||
+        fail "a server that answers with '$way' held the owner up for $((SECONDS - started)) seconds: $(tail -c 2000 "$logs/try.log")"
+    (($(stat -c %s "$logs/try.log") < 20000)) && [[ $(on main 'du -sm /tmp | cut -f1') -lt 100 ]] || fail "a server that answers with '$way' fills the computer of the owner"
+done
+on node 'mv /root/ansekai-copies /usr/local/sbin/ansekai-copies; pkill -x yes; pkill -x sleep; true'
+
+# Another key that signs is another server until the owner says that it isn't
+on node 'cd /etc/ansekai && cp backup-sign.key /root/sign.key && cp backup-sign.pub /root/sign.pub && openssl genpkey -algorithm ed25519 -out backup-sign.key && openssl pkey -in backup-sign.key -pubout -out backup-sign.pub' 2>/dev/null
+restore "$(types "believe the new key=no")" keys --later >"$logs/keys.log" 2>&1 && fail "a server that signs with another key was believed"
+grep -q "node.test signs with another key than last time" "$logs/keys.log" && ! on main "grep -qF '$(on node 'sed -n 2p /etc/ansekai/backup-sign.pub')' /etc/ansekai/copy-takes" || fail "the new key went to the takers: $(cat "$logs/keys.log")"
+restore "$(types "believe the new key=node.test")" keys --later >"$logs/keys.log" 2>&1 || fail "a server that was set up again can't be believed: $(cat "$logs/keys.log")"
+on node 'rm -f /var/backups/ansekai-out/*; ansekai-backup' >/dev/null && on main 'ansekai-copies' >/dev/null || fail "no copy with the new key"
+restore '[]' list >"$logs/list.log" 2>&1 || fail "the copies the key of before signed count as false ones: $(cat "$logs/list.log")"
+# The key of before proves what is from before: whoever still has it signs nothing new with it
+number=$(forge '{"number": '$(($(date +%s) + 5))'}' /root/sign.key)
+restore '[]' list >"$logs/list.log" 2>&1 && fail "a new copy with the key of before counts as good: $(cat "$logs/list.log")"
+grep -q "node.test has a copy of node.test that is signed with a key it had before, and newer than that" "$logs/list.log" && ! grep -q "^    $number" "$logs/list.log" || fail "list doesn't say what is wrong with it: $(cat "$logs/list.log")"
+on node "rm -f /var/backups/ansekai-out/$number.*"
+
+# Only a new server is named after it joined: the others stay in the list, in their order and with the keys that prove their copies
+lines() { owner "cut -d' ' -f1,2,4 .ansekai/backup/servers" | tr '\n' ','; }
+before=$(owner 'cat .ansekai/backup/servers')
+restore '[]' keys admin@node --later >"$logs/keys.log" 2>&1 && [[ $(owner 'cat .ansekai/backup/servers') == "$before" ]] && on main 'grep -q "^node.test " /etc/ansekai/copy-takes' ||
+    fail "naming one server forgets the others: $(owner 'cat .ansekai/backup/servers'; cat "$logs/keys.log")"
+restore '[]' keys admin@node root@main --later >"$logs/keys.log" 2>&1 && [[ $(lines) == "admin@node node.test node,root@main main.test main," ]] || fail "all of them in another order keep the old one: $(lines)"
+restore '[]' keys root@main admin@node --later >/dev/null 2>&1 || fail "the order doesn't come back"
+
+# A server is gone for good: it holds up nobody, and its copies are listed and open as before
+on node 'mv /usr/local/sbin/ansekai-copies /root/ansekai-copies'
+restore '[]' keys --later >"$logs/keys.log" 2>&1 && fail "a server that doesn't answer is left out without a word"
+grep -q "When it is gone for good: .* keys --gone node.test" "$logs/keys.log" || fail "keys doesn't say what to do about a dead server: $(cat "$logs/keys.log")"
+restore '[]' keys --gone other.test >"$logs/keys.log" 2>&1 && fail "a server nobody knows is gone"
+restore '[]' keys --gone node.test --later >"$logs/keys.log" 2>&1 || fail "a dead server can't be left out: $(cat "$logs/keys.log")"
+grep -q "node.test isn't asked any more, its copies stay" "$logs/keys.log" && [[ $(lines) == "root@main main.test main,admin@node node.test gone," ]] && on main 'test ! -e /etc/ansekai/copy-takes' || fail "a dead server is still asked for: $(lines)"
+restore '[]' list >"$logs/list.log" 2>&1 || fail "a server that is gone is an alarm for ever: $(cat "$logs/list.log")"
+grep -q "node.test.*, gone" "$logs/list.log" && grep -q "on main.test: " "$logs/list.log" || fail "the copies of a dead server aren't listed: $(cat "$logs/list.log")"
+restore "$password" try node.test >"$logs/try.log" 2>&1 || fail "the copy of a dead server doesn't open: $(cat "$logs/try.log")"
+restore "$password" try >"$logs/try.log" 2>&1 && ! grep -q "node.test" "$logs/try.log" || fail "a dead server has its turn among the ones that live: $(cat "$logs/try.log")"
+# It comes back under its name
+on node 'mv /root/ansekai-copies /usr/local/sbin/ansekai-copies'
+restore '[]' keys admin@node --later >"$logs/keys.log" 2>&1 && [[ $(owner 'cat .ansekai/backup/servers') == "$before" ]] && on main 'grep -q "^node.test .*/api/ring/node$" /etc/ansekai/copy-takes' || fail "a server that is back isn't asked, or lost the address that rings: $(lines)"
+# A name that is a command goes nowhere
+on node "cd / && runuser -u postgres -- psql -q -d ansekai -c \"SET ROLE ansekai; UPDATE site_settings SET node_name = 'x;touch /tmp/pwned-name'\"; sed -i 's/^ANSEKAI_NODE_NAME=.*/ANSEKAI_NODE_NAME=\$(touch \/tmp\/pwned-name)/' /etc/ansekai/ansekai.env"
+restore '[]' keys --later >"$logs/keys.log" 2>&1 && fail "a server without a real name was set up"
+grep -q "admin@node has no name in a network" "$logs/keys.log" && [[ -z $(on main 'ls /tmp/pwned-* 2>/dev/null')$(on node 'ls /tmp/pwned-* 2>/dev/null') ]] || fail "the name of a server ran as a command: $(cat "$logs/keys.log")"
+on node "cd / && runuser -u postgres -- psql -q -d ansekai -c \"SET ROLE ansekai; UPDATE site_settings SET node_name = 'node.test'\"; sed -i 's/^ANSEKAI_NODE_NAME=.*/ANSEKAI_NODE_NAME=node.test/' /etc/ansekai/ansekai.env"
+
+say "A server that is taken off keeps the copies of others"
+# Without its key nothing leaves a server any more, what waited goes with it
+on node 'mv /etc/ansekai/backup.pub /root/backup.pub && ansekai-backup && mv /root/backup.pub /etc/ansekai/backup.pub' >/dev/null && [[ -z $(on node 'ls -A /var/backups/ansekai-out') ]] || fail "copies wait without a key: $(on node 'ls -la /var/backups/ansekai-out')"
+on node 'bash /opt/ansekai/src/Ansekai/deploy/uninstall.sh --purge --yes' >"$logs/uninstall.log" 2>&1 || fail "uninstall.sh failed: $(tail -n 5 "$logs/uninstall.log")"
+grep -q "the copies of other servers stay in /var/backups/ansekai-copies: main.test" "$logs/uninstall.log" || fail "uninstall.sh doesn't say whose copies are here: $(cat "$logs/uninstall.log")"
+[[ $(on node 'ls /var/backups') == *ansekai-copies* && $(on node 'ls -d /etc/ansekai /var/backups/ansekai /var/backups/ansekai-out /usr/local/sbin/ansekai-* /etc/systemd/system/ansekai-*.service /etc/systemd/system/ansekai-*.timer 2>/dev/null') == "" ]] ||
+    fail "uninstall.sh left something of its own or took the copies of others: $(on node 'ls -d /etc/ansekai /var/backups/* /usr/local/sbin/ansekai-* /etc/systemd/system/ansekai-*.*' 2>&1)"
+rm -rf "${logs:?}"
+
 printf '\n\033[32mok\033[0m, the deploy works on %s with systemd and sudo\n' "${base%%@*}"
-[[ ${keep:-yes} == yes ]] || docker rm -f main node >/dev/null
+[[ ${keep:-yes} == yes ]] || docker rm -f "${prefix}main" "${prefix}node" >/dev/null
