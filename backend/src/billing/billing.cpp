@@ -1009,7 +1009,7 @@ namespace
     }
 
     // A payment link of Paddle is for one transaction, also of a site that sells nothing at the moment: a renewal that failed has to be paid all the same
-    Response link(const Request &request)
+    Response link_page(const Request &request)
     {
         if (!ansekai::billing::enabled())
         {
@@ -3591,7 +3591,7 @@ void ansekai::billing::add_routes(Router &router)
 {
     router.add("GET", "/api/billing", state, RouteMode::Blocking);
     router.add("GET", "/api/billing/offers", public_offers, RouteMode::Blocking);
-    router.add("GET", "/api/billing/link", link, RouteMode::Blocking);
+    router.add("GET", "/api/billing/link", link_page, RouteMode::Blocking);
     router.add("POST", "/api/billing/checkout", checkout, RouteMode::Blocking);
     router.add("POST", "/api/billing/cancel", [](const Request &request) { return cancel(request, true); }, RouteMode::Blocking);
     router.add("POST", "/api/billing/resume", [](const Request &request) { return cancel(request, false); }, RouteMode::Blocking);
