@@ -31,6 +31,9 @@ namespace ansekai::auth
     // Make the text lower case and check that it looks like an email, empty means that it doesn't
     std::string normalize_email(std::string_view email);
 
+    // An email as somebody may see it who doesn't have to know it: o•••@example.com, empty when it isn't one
+    std::string masked_email(const std::string &email);
+
     // Create an account, empty means that the email is taken
     std::optional<User> create_user(db::Database &database, const std::string &email, const std::string &display_name,
                                     const std::string &password);

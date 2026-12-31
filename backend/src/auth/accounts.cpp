@@ -57,6 +57,22 @@ std::string ansekai::auth::normalize_email(std::string_view email)
 }
 
 /**
+ * An email without its name
+ */
+std::string ansekai::auth::masked_email(const std::string &email)
+{
+    std::size_t at = email.find('@');
+    std::size_t first = 1;
+
+    while (first < email.size() && (static_cast<unsigned char>(email[first]) & 0xC0) == 0x80)
+    {
+        first++;
+    }
+
+    return email.empty() || at == std::string::npos ? "" : email.substr(0, std::min(first, at)) + "•••" + email.substr(at);
+}
+
+/**
  * Create an account
  */
 std::optional<User> ansekai::auth::create_user(Database &database, const std::string &email,

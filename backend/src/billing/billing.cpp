@@ -6,6 +6,7 @@
 #include "ansekai/billing/counted.hpp"
 #include "ansekai/billing/money.hpp"
 #include "ansekai/billing/paddle.hpp"
+#include "ansekai/billing/payment_link.hpp"
 #include "ansekai/billing/plan_routes.hpp"
 #include "ansekai/billing/prices.hpp"
 #include "ansekai/auth/crypto.hpp"
@@ -1004,6 +1005,17 @@ namespace
         }
 
         return {.body = json{{"enabled", true}, {"intervals", intervals_json()}, {"offers", offers_for(false)}}.dump()};
+    }
+
+    // A payment link of Paddle is for one transaction, also of a site that sells nothing at the moment: a renewal that failed has to be paid all the same
+    Response link(const Request &request)
+    {
+        if (!ansekai::billing::enabled())
+        {
+            return error_response(404, "payments_off");
+        }
+
+        return ansekai::billing::payment_link::look(request, account().environment, account().client_token);
     }
 
     // What an account used above its plan and didn't pay
@@ -3577,6 +3589,7 @@ void ansekai::billing::add_routes(Router &router)
 {
     router.add("GET", "/api/billing", state, RouteMode::Blocking);
     router.add("GET", "/api/billing/offers", public_offers, RouteMode::Blocking);
+    router.add("GET", "/api/billing/link", link, RouteMode::Blocking);
     router.add("POST", "/api/billing/checkout", checkout, RouteMode::Blocking);
     router.add("POST", "/api/billing/cancel", [](const Request &request) { return cancel(request, true); }, RouteMode::Blocking);
     router.add("POST", "/api/billing/resume", [](const Request &request) { return cancel(request, false); }, RouteMode::Blocking);
