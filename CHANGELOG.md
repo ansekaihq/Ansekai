@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.26.0
+
+- Network: a network needs no ScyllaDB anymore for one bill and one plan over all its servers. Every server tells the main what accounts use there, and the main tells the servers that have a game of the same account. Until now every server without ScyllaDB gave each account the whole plan, and only what was used on the main was charged. With `ANSEKAI_SCYLLA_HOSTS` nothing changes.
+- Billing: what accounts used on the other servers before this update is never charged. Each server counts from its first whole round after its own update, the Network page says since when, and a server that isn't updated yet charges and holds back nothing.
+- Cloud saves: the space of a plan is one for all servers. An account that keeps more than that loses nothing, but can't save what takes more space. The home page of its games says so in one sentence, and the Network page of the admin lists these accounts and where their saves lie.
+- Network: the use of one account on one server may grow by 20 dollars an hour, `ANSEKAI_USAGE_DOLLARS_AN_HOUR` changes that. More than that waits on the Network page and is charged to nobody until the admin lets it through or throws it away. The admins hear of it, and of a server that tells use of accounts that have no game there. Use from before a server counted, or from while payments were off, stays free also when it waited.
+- Alerts: when the use on a server isn't counted, the alert names the server and its release and says what is missing: the update of that server, and no ScyllaDB. It comes also while payments are off, and in a network with ScyllaDB when a server stops telling it what accounts use.
+- Billing: the regions a game on another server picked for its rooms count on the bill, and a main that gets another name keeps the use of its months. Going back to the release before charges nothing twice and gives nothing twice, on the main use `ansekai-release rollback` for that.
+- Backups: every server can keep locked copies of two others now, so a machine that is gone for good no longer takes everything along. Each night a server locks its database, its settings and its certificates for a key only you have, and two other servers fetch it. They can keep it, not open it, and nobody can delete or read a copy on another server. Set it up once on your computer: `deploy/restore.sh keys --second <a USB stick> root@<main> admin@<node> ...`. Until you do, nothing changes and nothing leaves a server. The files of players are not in these copies.
+- Backups: a server that is gone for good is left out with `restore.sh keys --gone <server>`, its copies stay in the list and still open. After a new server joined it is enough to name that one.
+- Backups: `deploy/restore.sh list` shows which copies are where and how old, with the number `try --copy` takes, and `deploy/restore.sh try` opens one on your computer, starts PostgreSQL on it without a network and counts what is in it. Run it every week or two.
+- Backups: an address of your choice, like a check of Healthchecks.io, hears of each new copy and tells you when none came for a day, also when the server itself is gone. `deploy/README.md` says how.
+- Backups: a server that is broken into can't push good copies out. They leave by their age alone, 14 nights and 8 weeks, and never fill the disk of the server that keeps them.
+- Alerts: the admins hear when the locked copy of a server fails, and when copies of another server stop coming, aren't signed as they should be or reach their limit.
+- The nightly backup of a server runs at the same minute every night, between 4:00 and 4:30.
+- `uninstall.sh --purge` asks apart before it deletes the locked copies of other servers.
+- Docs: `deploy/README.md` names the right service to restart after the settings of Paddle changed, `ansekai-backend`.
+- Network: the admin picks which servers take new games, in the setup of a server and with a switch for each server on the Network page. A server that takes none goes on with the games that live there, and it still runs rooms of other games. The page says before it switches where new games go then: to the other servers of the region, or nowhere when it was the last one.
+- Panel and API: a game can only be made in a region with a server that takes new games. `POST /api/games` answers `409 region_closed` with the regions that are open, and `409 new_games_closed` when no server takes any. A call without a region goes to the region of the main while that one is open, and to the region of the oldest open server otherwise, `default` in `GET /api/regions` names it.
+- Network: a server that moves to another address is found again within 90 seconds by every other server, without a restart. Until now a server could keep the address of a page that stood in front of the main for a while. An address from the name server is only tried beside the one that answers, and a server is where it answers, signed.
+- Network: the firewall of a server keeps the address of another one open for a day after it answered there, also while its name leads somewhere else.
+- Payments: links in the mails of Paddle open on the new page `/pay`, where somebody pays without signing in. Set `https://your.domain/pay` as the default payment link in Paddle, under Checkout settings, in the sandbox and in production. The Setup page of the admin side shows the address.
+- Security: only `/pay` opens a payment that stands in an address, and it says first for whose account it is. The other pages of the panel open the one the account asked for and nothing else.
+
 ## 1.25.1
 
 - Fixed: the first mail of a developer from an address from Ansekai could wait forever, a test stood at "Sending the test...". When Amazon didn't finish making the tenant of that developer in one go, the server never went on with it. It finishes it with the next mail now, and the log says when Amazon sends nothing for a tenant.
