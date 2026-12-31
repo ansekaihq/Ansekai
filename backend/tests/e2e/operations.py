@@ -113,6 +113,8 @@ def test_operations(admin, path):
     check(listing(body, "Unity")["version"] == "1.1.0", "Unity keeps the version the admin typed")
 
     # A look by hand: npm is up to date, the old library of Godot is behind, the new store has the latest
+    # AWS was asked not quite an hour ago, however long this server runs already
+    main_sql("UPDATE site_settings SET aws_costs_checked_at = now() - interval '59 minutes'")
     status, body = post("/check", {})
     by_kind = {item["kind"]: item for item in body["listings"]}
     check(status == 200 and by_kind["npm"]["version"] == "1.0.0" and by_kind["npm"]["latest"] == "1.0.0" and not by_kind["npm"]["behindSince"],
@@ -122,6 +124,8 @@ def test_operations(admin, path):
     check(by_kind["godot_store"]["version"] == "1.1.0" and not by_kind["godot_store"]["behindSince"], f"the Asset Store has the highest release, got {by_kind.get('godot_store')}")
     check(not by_kind["unity"]["behindSince"] and body["behind"] == 1, f"one store is behind, got {body['behind']}")
     check(len(fake["costs"]) == asked, "a look by hand doesn't ask AWS again within the hour")
+    main_sql("UPDATE site_settings SET aws_costs_checked_at = now() - interval '61 minutes'")
+    check(post("/check", {})[0] == 200 and len(fake["costs"]) == asked + 1, "and once more after it")
 
     # Behind longer than the grace, the admins hear of it on their channels
     status, _, text = call("POST", "/api/admin/alerts", {"discordWebhook": f"http://127.0.0.1:{alerts.ALERTS_PORT}/discord"}, cookie=admin, extra=head)
