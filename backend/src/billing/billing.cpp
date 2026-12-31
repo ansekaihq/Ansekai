@@ -9,6 +9,7 @@
 #include "ansekai/billing/payment_link.hpp"
 #include "ansekai/billing/plan_routes.hpp"
 #include "ansekai/billing/prices.hpp"
+#include "ansekai/billing/use_page.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/game_mail/ready.hpp"
@@ -2142,8 +2143,9 @@ namespace
 
         for (const auto &[server, use] : rest.waiting)
         {
-            // A server of an older build doesn't know that it is left out, for the minute until it told its part nobody is held back
-            if (ansekai::usage::shared::from_before(server))
+            // A server of an older build doesn't know that it is left out, for the minute until it told its part nobody is held back. Without ScyllaDB it never
+            // tells any: it holds back its own games by what it counts itself, and the others go on with the rules
+            if (!ansekai::usage::shared::over_main() && ansekai::usage::shared::from_before(server))
             {
                 return json{{"enforced", false}};
             }
@@ -3606,6 +3608,7 @@ void ansekai::billing::add_routes(Router &router)
     router.add("POST", "/api/billing/game-limit", set_game_limit, RouteMode::Blocking);
     router.add("POST", "/api/admin/payments", switch_payments, RouteMode::Blocking);
     add_plan_routes(router);
+    add_use_routes(router);
 }
 
 namespace

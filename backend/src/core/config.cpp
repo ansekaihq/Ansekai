@@ -1,5 +1,6 @@
 #include "ansekai/core/config.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <stdexcept>
@@ -169,6 +170,7 @@ ansekai::core::Config ansekai::core::load_config()
     config.billing_usage_seconds = std::max(1, std::stoi(env_or("ANSEKAI_BILLING_USAGE_EVERY", "600")));
     config.billing_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_BILLING_CHECK_EVERY", "3600")));
     config.billing_week_seconds = std::max(1, std::stoi(env_or("ANSEKAI_BILLING_WEEK", "604800")));
+    config.usage_dollars_an_hour = std::clamp(std::stoi(env_or("ANSEKAI_USAGE_DOLLARS_AN_HOUR", "20")), 1, 1000000);
     config.spend_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_SPEND_CHECK_EVERY", "30")));
     config.aws_access_key_id = env_or("ANSEKAI_AWS_ACCESS_KEY_ID", "");
     config.aws_secret_access_key = env_or("ANSEKAI_AWS_SECRET_ACCESS_KEY", "");

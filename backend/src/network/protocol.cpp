@@ -11,6 +11,8 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <sstream>
+#include <vector>
 
 /**
  * Usings
@@ -177,4 +179,25 @@ int64_t ansekai::network::protocol::release_of(std::string_view software)
     }
 
     return sequence;
+}
+
+/**
+ * Which of two builds is older
+ */
+bool ansekai::network::protocol::is_older(const std::string &software, const std::string &than)
+{
+    auto numbers = [](const std::string &text)
+    {
+        std::vector<int> parts;
+        std::istringstream stream(text.substr(0, text.find(' ')));
+
+        for (std::string part; std::getline(stream, part, '.') && !part.empty() && part.size() < 6 && std::ranges::all_of(part, [](char letter) { return letter >= '0' && letter <= '9'; });)
+        {
+            parts.push_back(std::stoi(part));
+        }
+
+        return parts;
+    };
+
+    return !numbers(software).empty() && numbers(software) < numbers(than);
 }

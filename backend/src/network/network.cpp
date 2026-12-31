@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/billing/counted.hpp"
 #include "ansekai/core/crashes.hpp"
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
@@ -1071,6 +1072,8 @@ namespace
                 return error_response(409, "name_locked");
             }
 
+            // What it used in the open months goes with it, under another name all of it would look new
+            ansekai::billing::counted::rename(database, settings->node_name, name);
             database.query("UPDATE network_members SET name = $1 WHERE name = $2", {name, settings->node_name});
             database.query("UPDATE games SET home = $1 WHERE home = $2 OR home = ''", {name, settings->node_name});
         }

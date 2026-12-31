@@ -4,6 +4,7 @@
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/site.hpp"
+#include "ansekai/usage/member_store.hpp"
 #include "ansekai/usage/shared.hpp"
 #include "ansekai/usage/spend.hpp"
 
@@ -14,6 +15,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <utility>
 
 /**
  * Usings
@@ -21,6 +23,8 @@
 using ansekai::db::Database;
 using ansekai::scylla::Uuid;
 using ansekai::usage::AccountBytes;
+using ansekai::usage::OverPlan;
+using ansekai::usage::member_store::Outcome;
 using Clock = std::chrono::steady_clock;
 namespace shared = ansekai::usage::shared;
 
@@ -28,10 +32,12 @@ namespace shared = ansekai::usage::shared;
  * Constants
  */
 constexpr std::chrono::seconds kSharePeriod(2);   // How often a server tells and learns, and so how far a soft limit can be passed
-constexpr std::chrono::seconds kStaleAfter(15);   // Numbers older than this mean that ScyllaDB stopped answering
+constexpr std::chrono::seconds kMainPeriod(5);    // The same in a network that shares over its main
+constexpr std::chrono::seconds kStaleAfter(15);   // Numbers older than this mean that ScyllaDB or the main stopped answering
 constexpr std::chrono::seconds kRewritePeriod(60); // Every row is written again now and then, a change that got lost comes back
 constexpr std::chrono::seconds kMonthPeriod(30);
 constexpr std::size_t kAccountsPerQuery = 100;
+constexpr double kMostBytes = 1e15; // No account keeps more on a server, a number without an end is none
 
 namespace
 {
@@ -56,6 +62,11 @@ namespace
         return rows.empty() ? AccountBytes{0, 0} : AccountBytes{std::stoll(*rows.front()[0]) + ansekai::cache::disk_bytes(user_id), std::stoll(*rows.front()[1])};
     }
 
+    int64_t bytes_of(double number)
+    {
+        return static_cast<int64_t>(std::min(number, kMostBytes));
+    }
+
     // What the signed rows of the other servers say that an account keeps there. A server that went back to a build that signs nothing still has its last one,
     // the row it writes now takes its place
     std::map<std::string, AccountBytes> kept_by(const shared::Heard &nodes)
@@ -64,7 +75,7 @@ namespace
 
         for (const auto &[node, row] : nodes)
         {
-            kept[node] = {static_cast<int64_t>(shared::number(row.numbers, "storage")), static_cast<int64_t>(shared::number(row.numbers, "files"))};
+            kept[node] = {bytes_of(shared::number(row.numbers, "storage")), bytes_of(shared::number(row.numbers, "files"))};
         }
 
         return kept;
@@ -104,8 +115,8 @@ namespace
 
             // Members from before signed rows read the first table until the whole network is updated
             if (shared::tell(*row[0], shared::kSaves, {{"storage", bytes.storage}, {"files", bytes.files}}) &&
-                ansekai::scylla::query("INSERT INTO account_usage (account, node, storage_bytes, file_bytes, updated_at) VALUES (?, ?, ?, ?, toTimestamp(now()))",
-                                       {Uuid{*row[0]}, self, bytes.storage, bytes.files}))
+                (shared::over_main() || ansekai::scylla::query("INSERT INTO account_usage (account, node, storage_bytes, file_bytes, updated_at) VALUES (?, ?, ?, ?, toTimestamp(now()))",
+                                       {Uuid{*row[0]}, self, bytes.storage, bytes.files})))
             {
                 written[*row[0]] = bytes;
             }
@@ -139,7 +150,9 @@ namespace
                 values.push_back(Uuid{accounts[index]});
             }
 
-            auto rows = ansekai::scylla::query("SELECT account, node, storage_bytes, file_bytes, updated_at FROM account_usage WHERE account IN (" + marks + ")", values);
+            // The table from before signed rows, a network without ScyllaDB never had it
+            auto rows = shared::over_main() ? std::optional<ansekai::scylla::Rows>(ansekai::scylla::Rows{})
+                                            : ansekai::scylla::query("SELECT account, node, storage_bytes, file_bytes, updated_at FROM account_usage WHERE account IN (" + marks + ")", values);
             auto heard = shared::heard({accounts.begin() + static_cast<std::ptrdiff_t>(start), accounts.begin() + static_cast<std::ptrdiff_t>(end)}, shared::kSaves);
 
             if (!rows || !heard)
@@ -155,7 +168,7 @@ namespace
             {
                 auto local = here.find(accounts[index]);
 
-                found[accounts[index]] = {.here = local != here.end() ? local->second : AccountBytes{0, 0}, .servers = 0, .fetched = now};
+                found[accounts[index]] = {.here = local != here.end() ? local->second : AccountBytes{0, 0}, .servers = shared::over_main() && local != here.end() ? 1 : 0, .fetched = now};
             }
 
             std::map<std::string, std::map<std::string, AccountBytes>> kept;
@@ -173,7 +186,7 @@ namespace
                 }
                 else if (shared::from_before(*row[1], shared::number(row[4])))
                 {
-                    kept[*row[0]][*row[1]] = {static_cast<int64_t>(shared::number(row[2])), static_cast<int64_t>(shared::number(row[3]))};
+                    kept[*row[0]][*row[1]] = {bytes_of(shared::number(row[2])), bytes_of(shared::number(row[3]))};
                 }
             }
 
@@ -195,6 +208,21 @@ namespace
         }
 
         return answered;
+    }
+
+    // Is another server in the network. Once the last one left, nothing is kept elsewhere
+    bool has_others(Database &database, const std::string &self)
+    {
+        if (ansekai::scylla::enabled() || !database.query("SELECT 1 FROM network_members WHERE name <> $1 LIMIT 1", {self}).empty())
+        {
+            return true;
+        }
+
+        std::scoped_lock lock(mutex);
+
+        elsewhere.clear();
+
+        return false;
     }
 
     // The months of the bill, this one and the last one, so a server that was away tells its month when it is back
@@ -228,6 +256,12 @@ namespace
                  "GROUP BY g.owner_id, p.month"))
         {
             months[{*row[0], *row[1]}].update({{"ticks", std::stoll(*row[2])}, {"loopCpuMicros", std::stoll(*row[3])}, {"pluginCpuMicros", std::stoll(*row[4])}, {"pluginByteSeconds", std::stoll(*row[5])}});
+
+            if (shared::over_main())
+            {
+                continue;
+            }
+
             ansekai::scylla::query("INSERT INTO monthly_compute (account, month, node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds, updated_at) "
                                    "VALUES (?, ?, ?, ?, ?, ?, ?, toTimestamp(now()))",
                                    {Uuid{*row[0]}, *row[1], self, std::stoll(*row[2]), std::stoll(*row[3]), std::stoll(*row[4]), std::stoll(*row[5])});
@@ -237,6 +271,12 @@ namespace
         {
             months[{*row[0], *row[1]}].update({{"runs", std::stoll(*row[2])}, {"readBytes", std::stoll(*row[3])}, {"writeBytes", std::stoll(*row[4])}, {"downloadBytes", std::stoll(*row[5])},
                                                {"loopByteSeconds", std::stoll(*row[7])}});
+
+            if (shared::over_main())
+            {
+                continue;
+            }
+
             ansekai::scylla::query("INSERT INTO monthly_usage (account, month, node, runs, read_bytes, write_bytes, download_bytes, upload_bytes, loop_byte_seconds, updated_at) "
                                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, toTimestamp(now()))",
                                    {Uuid{*row[0]}, *row[1], self, std::stoll(*row[2]), std::stoll(*row[3]), std::stoll(*row[4]), std::stoll(*row[5]),
@@ -321,10 +361,10 @@ AccountBytes ansekai::usage::account_totals(Database &database, const std::strin
     }
 
     // An account this server doesn't follow, like one with no game here, is asked about now
-    if (!others && ansekai::scylla::connected())
+    if (!others && shared::ready())
     {
         std::string self = ansekai::site::settings()->node_name;
-        auto rows = ansekai::scylla::query("SELECT node, storage_bytes, file_bytes, updated_at FROM account_usage WHERE account = ?", {Uuid{user_id}});
+        auto rows = shared::over_main() ? std::nullopt : ansekai::scylla::query("SELECT node, storage_bytes, file_bytes, updated_at FROM account_usage WHERE account = ?", {Uuid{user_id}});
         auto heard = shared::heard({user_id}, shared::kSaves).value_or(std::map<std::string, shared::Heard>{});
 
         auto kept = kept_by(heard[user_id]);
@@ -335,7 +375,7 @@ AccountBytes ansekai::usage::account_totals(Database &database, const std::strin
             {
                 if (*row[0] != self && shared::from_before(*row[0], shared::number(row[3])))
                 {
-                    kept[*row[0]] = {static_cast<int64_t>(shared::number(row[1])), static_cast<int64_t>(shared::number(row[2]))};
+                    kept[*row[0]] = {bytes_of(shared::number(row[1])), bytes_of(shared::number(row[2]))};
                 }
             }
         }
@@ -344,6 +384,49 @@ AccountBytes ansekai::usage::account_totals(Database &database, const std::strin
     }
 
     return {here.storage + others.value_or(AccountBytes{0, 0}).storage, here.files + others.value_or(AccountBytes{0, 0}).files};
+}
+
+/**
+ * Who keeps more than the plan has
+ */
+std::vector<OverPlan> ansekai::usage::over_plan(Database &database)
+{
+    std::vector<OverPlan> over;
+    std::string self = ansekai::site::settings()->node_name;
+
+    for (const auto &row : database.query("SELECT u.id, u.plan, u.storage_bytes + u.file_bytes FROM users u WHERE EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND g.purged_at IS NULL)"))
+    {
+        const auto plan = ansekai::auth::plan_or_free(*row[1]);
+        int64_t here = std::stoll(*row[2]) + ansekai::cache::disk_bytes(*row[0]);
+        int64_t others = 0;
+
+        {
+            std::scoped_lock lock(mutex);
+            auto found = elsewhere.find(*row[0]);
+
+            others = found == elsewhere.end() ? 0 : found->second.others.total();
+        }
+
+        if (here + others > plan.storage_bytes)
+        {
+            over.push_back({*row[0], plan.id, here + others, plan.storage_bytes, {{self, here}}});
+        }
+    }
+
+    std::ranges::sort(over, [](const OverPlan &one, const OverPlan &other) { return one.kept - one.limit > other.kept - other.limit; });
+
+    // Where it lies, for as many as a page shows
+    for (std::size_t index = 0; index < std::min(over.size(), kAccountsPerQuery) && shared::ready(); index++)
+    {
+        auto heard = shared::heard({over[index].account}, shared::kSaves).value_or(std::map<std::string, shared::Heard>{});
+
+        for (const auto &[server, bytes] : kept_by(heard[over[index].account]))
+        {
+            over[index].servers[server] = bytes.total();
+        }
+    }
+
+    return over;
 }
 
 /**
@@ -366,6 +449,8 @@ void ansekai::usage::share(std::stop_token stop, std::chrono::seconds spend_ever
     std::map<std::string, AccountBytes> written;
     auto rewritten = Clock::now();
     auto months = Clock::time_point{};
+    std::string name; // Of this server, what it told under another one is no row of it
+    auto told_main = Clock::time_point{};
 
     while (!stop.stop_requested())
     {
@@ -373,16 +458,33 @@ void ansekai::usage::share(std::stop_token stop, std::chrono::seconds spend_ever
         {
             std::string self = ansekai::site::settings()->node_name;
 
-            // A server outside a network has nobody to tell, the plan is its limit
-            if (ansekai::scylla::connected() && !self.empty())
+            if (std::exchange(name, self) != self)
             {
-                auto &database = ansekai::db::thread_connection();
-                bool everything = Clock::now() - rewritten >= kRewritePeriod;
-                auto here = tell(database, self, written, everything);
+                written.clear();
+                months = {};
+            }
 
-                if (learn(database, self, here))
+            // A server outside a network has nobody to tell, the plan is its limit
+            if (shared::ready() && !self.empty() && (!shared::over_main() || Clock::now() - told_main >= kMainPeriod))
+            {
+                told_main = Clock::now();
+
+                auto &database = ansekai::db::thread_connection();
+                bool others = has_others(database, self);
+                bool everything = Clock::now() - rewritten >= kRewritePeriod;
+                auto here = others ? tell(database, self, written, everything) : std::map<std::string, AccountBytes>{};
+                auto learned = [&]
                 {
-                    shared_at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                    if (others && learn(database, self, here))
+                    {
+                        shared_at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                    }
+                };
+
+                // Before the main answers, and before the limits are looked at: it may be away while this server starts
+                if (shared::over_main() && ansekai::usage::member_store::remember(database))
+                {
+                    learn(database, self, here);
                 }
 
                 if (everything)
@@ -390,11 +492,33 @@ void ansekai::usage::share(std::stop_token stop, std::chrono::seconds spend_ever
                     rewritten = Clock::now();
                 }
 
-                if (Clock::now() - months >= kMonthPeriod)
+                if (!shared::over_main())
+                {
+                    learned();
+                }
+
+                if (others && Clock::now() - months >= kMonthPeriod)
                 {
                     tell_months(database, self);
                     months = Clock::now();
                 }
+
+                // Over the main the rows wait here until they go together, and what the others told comes back with them
+                auto outcome = shared::over_main() ? ansekai::usage::member_store::round(database) : Outcome::Silent;
+
+                if (outcome == Outcome::Heard)
+                {
+                    learned();
+                }
+                else if (outcome == Outcome::Alone)
+                {
+                    learn(database, self, here);
+                }
+            }
+
+            if (!self.empty())
+            {
+                ansekai::usage::member_store::look_after(ansekai::db::thread_connection());
             }
         }
         catch (const std::exception &error)
@@ -418,6 +542,9 @@ void ansekai::usage::share(std::stop_token stop, std::chrono::seconds spend_ever
         }
 
         std::unique_lock lock(wait_mutex);
-        wake.wait_for(lock, stop, kSharePeriod, [] { return false; });
+        // The limits are looked at in the same loop, so it goes round as often in between
+        auto left = std::chrono::duration_cast<std::chrono::milliseconds>(kMainPeriod - (Clock::now() - told_main));
+
+        wake.wait_for(lock, stop, shared::over_main() ? std::clamp<std::chrono::milliseconds>(left, std::chrono::milliseconds(100), kSharePeriod) : kSharePeriod, [] { return false; });
     }
 }

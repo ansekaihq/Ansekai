@@ -855,7 +855,7 @@ go_back() {
     of_nobody
 
     for name in "${names[@]}"; do
-        if leave "$name" && { restart; stands "$name"; }; then
+        if leave "$name" && { hand_back "$name"; restart; stands "$name"; }; then
             mark "$name"
             for bad in "${silent[@]}"; do unmark "$bad"; done
             blame "$name"
@@ -881,6 +881,35 @@ go_back() {
     echo "no release here answers" >&2
     put_back "$first" alone
     later
+}
+
+# What accounts used on the main stands under its name since the release that has this migration, and beside it without what has a price in a row under no name. A
+# release from before it only knows that one: it would take the named row for another server, and what was used would be there once more on top of the plan. So
+# all of it goes back to the row without a name. Nothing may write meanwhile, the server stops here and the restart that comes next starts it
+hand_back() {
+    [[ ! -f $RELEASES/$1/src/Ansekai/backend/migrations/216_usage_told.sql ]] || return 0
+    systemctl stop ansekai-backend 2>/dev/null || true
+    network "$(cat <<'SQL'
+DO $$ BEGIN
+    IF to_regclass('overage_use') IS NULL OR to_regclass('usage_told') IS NULL THEN
+        RETURN;
+    END IF;
+
+    WITH named AS (DELETE FROM overage_use WHERE server <> '' AND server = (SELECT node_name FROM site_settings) RETURNING *)
+    INSERT INTO overage_use AS kept (user_id, month, server, seen, seen_at, counted, joined, joined_for)
+    SELECT user_id, month, '', seen, seen_at, counted, 0, seen_at FROM named
+    ON CONFLICT (user_id, month, server) DO UPDATE SET
+        seen = (SELECT COALESCE(jsonb_object_agg(name, most), '{}') FROM (SELECT key AS name, max(value::numeric) AS most FROM
+            (SELECT * FROM jsonb_each_text(kept.seen) UNION ALL SELECT * FROM jsonb_each_text(EXCLUDED.seen)) AS both_rows GROUP BY key) AS numbers),
+        seen_at = GREATEST(kept.seen_at, EXCLUDED.seen_at),
+        counted = (SELECT COALESCE(jsonb_object_agg(environment, use), '{}') FROM (SELECT environment, jsonb_object_agg(name, total) AS use FROM
+            (SELECT paid.key AS environment, number.key AS name, sum(number.value::numeric) AS total FROM (VALUES (kept.counted), (EXCLUDED.counted)) AS both_rows (counted),
+                jsonb_each(both_rows.counted) AS paid, jsonb_each_text(paid.value) AS number GROUP BY paid.key, number.key) AS sums GROUP BY environment) AS uses),
+        joined = 0,
+        joined_for = GREATEST(kept.seen_at, EXCLUDED.seen_at);
+END $$
+SQL
+    )" >/dev/null || echo "what accounts used here can't be handed back to $1, until the month ends they have more room than their plan" >&2
 }
 
 # The one a way back began with, with its own units: the ones of an older release may start a server without its disk

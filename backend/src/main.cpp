@@ -55,6 +55,7 @@
 #include "ansekai/storage/routes.hpp"
 #include "ansekai/storage/storage.hpp"
 #include "ansekai/usage/costs.hpp"
+#include "ansekai/usage/member_store.hpp"
 #include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
 #include "ansekai/webtransport/server.hpp"
@@ -280,6 +281,7 @@ int main(int argc, char **argv)
         ansekai::network::start(ansekai::db::thread_connection(), config);
         ansekai::network::homes::load(ansekai::db::thread_connection());
         ansekai::billing::configure(config);
+        ansekai::usage::member_store::configure(config.usage_dollars_an_hour);
         ansekai::site::alerts::configure(config);
         ansekai::site::operations::configure(config);
         ansekai::metrics::configure(config);
@@ -362,6 +364,7 @@ int main(int argc, char **argv)
 
         ansekai::usage::add_routes(server.router());
         ansekai::usage::costs::add_routes(server.router());
+        ansekai::usage::member_store::add_routes(server.router());
         ansekai::plugins::add_routes(server.router());
         ansekai::loops::add_routes(server.router());
         ansekai::rooms::add_routes(server.router(), config, sessions);

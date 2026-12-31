@@ -61,7 +61,7 @@ namespace ansekai::core
         std::string metrics_token;  // A Prometheus on another machine sends it as a bearer token to /metrics, empty lets only this machine in
         std::string region; // Where this server is, a new game picks a region and stays on a server of it
         bool insecure_network; // Lets members talk over plain HTTP, only for a machine of a developer
-        std::string scylla_hosts;    // ScyllaDB that keeps usage and logs for the whole network, empty keeps them on this server
+        std::string scylla_hosts;    // ScyllaDB that keeps usage and logs for the whole network. Empty keeps the logs on this server and shares the usage over the main
         uint16_t scylla_port;
         std::string scylla_keyspace;
         int scylla_replication;      // Copies of every row in each datacenter, 3 for a real cluster
@@ -108,6 +108,7 @@ namespace ansekai::core
         int operations_seconds = 6 * 3600; // How often the main looks at the stores
         int costs_seconds = 24 * 3600;     // How often it asks AWS, every ask costs a cent
         int store_grace_seconds = 24 * 3600; // A store behind longer than this is an alert, a review takes a while
+        int usage_dollars_an_hour = 20;           // How fast the use of one account on one server may grow before the main asks the admin, without ScyllaDB
         int spend_check_seconds = 30;             // How often every server compares the use of its games with their overage limits  // How often it asks Paddle itself: notifications that never arrived, subscriptions past their period
     };
 

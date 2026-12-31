@@ -175,8 +175,8 @@ namespace
         return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
-    // What the other servers of the network told ScyllaDB of accounts in a month, a server alone has nobody to ask
-    Measured remote(const std::vector<std::string> &accounts, const std::string &month_name)
+    // What the other servers of the network told of accounts in a month, a server alone has nobody to ask
+    Measured remote(const std::vector<std::string> &accounts, const std::string &month_name, bool for_bill = false)
     {
         using ansekai::usage::shared::from_before;
         using ansekai::usage::shared::number;
@@ -184,15 +184,15 @@ namespace
         Measured measured;
         std::string self = ansekai::site::settings()->node_name;
 
-        if (self.empty() || accounts.empty() || !ansekai::scylla::connected())
+        if (self.empty() || accounts.empty() || !ansekai::usage::shared::ready())
         {
-            measured.whole = self.empty() || accounts.empty() || !ansekai::scylla::enabled();
+            measured.whole = self.empty() || accounts.empty() || !ansekai::usage::shared::shares();
             return measured;
         }
 
         // Before the rows: a build that gossip tells while they are read counts from the next time on
         auto known_builds = ansekai::usage::shared::known_builds();
-        auto heard = ansekai::usage::shared::heard(accounts, month_name);
+        auto heard = ansekai::usage::shared::heard(accounts, month_name, for_bill);
 
         if (!heard)
         {
@@ -206,13 +206,13 @@ namespace
                 for (const auto &[name, row] : servers)
                 {
                     measured.accounts[account][name] = {ansekai::usage::use_from(row.numbers), static_cast<int64_t>(number(row.numbers, "at")), row.ended ? Life::Ended : Life::Present, row.joined,
-                                                        row.joined == 0 || known_builds.contains(name)};
+                                                        row.joined == 0 || known_builds.contains(name), {}, row.at_most};
                 }
             }
         }
 
-        // Servers from before signed rows, until they are updated
-        if (!ansekai::usage::shared::any_before())
+        // Servers from before signed rows, until they are updated. They only know ScyllaDB
+        if (ansekai::usage::shared::over_main() || !ansekai::usage::shared::any_before())
         {
             return measured;
         }
@@ -726,11 +726,22 @@ Use ansekai::usage::use_from(const json &numbers)
 }
 
 /**
+ * What use costs alone
+ */
+double ansekai::usage::dollars_of(const Use &use)
+{
+    return costs_of(use, 0).total();
+}
+
+/**
  * What accounts used on each server
  */
 Measured ansekai::usage::measure(Database &database, const std::vector<std::string> &accounts, const std::string &month)
 {
-    Measured measured = remote(accounts, month);
+    Measured measured = remote(accounts, month, true);
+    std::string self = ansekai::site::settings()->node_name;
+    auto member = database.query("SELECT (extract(epoch FROM joined_at) * 1000)::bigint FROM network_members WHERE name = $1", {self});
+    int64_t joined = member.empty() ? 0 : std::stoll(*member.front()[0]);
     bool running = *database.query("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM')").front()[0] == month;
     std::string list = "{";
 
@@ -751,9 +762,9 @@ Measured ansekai::usage::measure(Database &database, const std::vector<std::stri
 
         if (game.any())
         {
-            Told &told = measured.accounts[*row[11]][""];
+            Told &told = measured.accounts[*row[11]][self];
 
-            told = {told.use + game, at, Life::Present, 0, true};
+            told = {told.use + game, at, Life::Present, joined, true};
         }
     }
 
@@ -767,21 +778,24 @@ std::optional<std::map<std::string, int64_t>> ansekai::usage::told_until()
 {
     std::map<std::string, int64_t> until;
 
-    if (ansekai::site::settings()->node_name.empty() || !ansekai::scylla::enabled())
+    if (ansekai::site::settings()->node_name.empty() || !ansekai::usage::shared::shares())
     {
         return until;
     }
 
-    auto heard = ansekai::scylla::connected() ? ansekai::usage::shared::heard({ansekai::usage::shared::kEverybody}, ansekai::usage::shared::kTold) : std::nullopt;
+    auto heard = ansekai::usage::shared::ready() ? ansekai::usage::shared::heard({ansekai::usage::shared::kEverybody}, ansekai::usage::shared::kTold, true) : std::nullopt;
 
     if (!heard)
     {
         return std::nullopt;
     }
 
+    // Nobody told anything of a time that didn't come yet: use from while payments are off would look like use of now
+    auto now = static_cast<double>(now_ms());
+
     for (const auto &[name, row] : (*heard)[ansekai::usage::shared::kEverybody])
     {
-        until[name] = static_cast<int64_t>(ansekai::usage::shared::number(row.numbers, "until"));
+        until[name] = static_cast<int64_t>(std::min({ansekai::usage::shared::number(row.numbers, "until"), ansekai::usage::shared::number(row.numbers, "at"), now}));
     }
 
     return until;

@@ -1,8 +1,9 @@
 #include "ansekai/billing/counted.hpp"
 
-#include "ansekai/billing/money.hpp"
+#include "ansekai/billing/steps.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/network/gossip.hpp"
+#include "ansekai/network/protocol.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/site.hpp"
@@ -17,16 +18,21 @@
 #include <mutex>
 #include <set>
 #include <utility>
+#include <vector>
 
 /**
  * Usings
  */
 using ansekai::billing::counted::Rest;
 using ansekai::billing::counted::Span;
+using ansekai::billing::steps::Kept;
+using ansekai::billing::steps::Servers;
+using ansekai::billing::steps::Step;
 using ansekai::db::Database;
 using ansekai::db::Transaction;
 using ansekai::usage::Use;
 using json = nlohmann::json;
+namespace steps = ansekai::billing::steps;
 
 /**
  * Constants
@@ -53,51 +59,43 @@ namespace
         return std::chrono::duration_cast<std::chrono::milliseconds>(seconds).count();
     }
 
-    // This server in what is kept of all of them
-    const std::string kHere;
-
     std::string clock_text(int64_t at)
     {
         return std::format("{:%Y-%m-%d %H:%M} UTC", std::chrono::floor<std::chrono::minutes>(std::chrono::system_clock::time_point(std::chrono::milliseconds(at))));
     }
 
-    // Until when each server told everything it counted, as of the last time everybody was measured. A member that joined later than that had nothing before
-    struct Servers
+    int64_t joined_of(const Servers &servers, const std::string &server)
     {
-        std::map<std::string, int64_t> until;
-        std::map<std::string, int64_t> joined; // The members, without this one
-        std::set<std::string> again;           // Names that had a server before the one of now
+        auto joined = servers.joined.find(server);
 
-        int64_t known(const std::string &server) const
-        {
-            auto told = until.find(server);
-            auto member = joined.find(server);
+        return joined == servers.joined.end() ? 0 : joined->second;
+    }
 
-            return std::max(told == until.end() ? 0 : told->second, member == joined.end() ? 0 : member->second);
-        }
-
-        // The same for the membership before the one of now, 0 when only the one of now told something
-        int64_t told_before(const std::string &server) const
-        {
-            auto told = until.find(server);
-            auto member = joined.find(server);
-
-            return told == until.end() || (member != joined.end() && told->second > member->second) ? 0 : told->second;
-        }
-    };
-
+    // The servers as they are now, this one under its own name
     Servers servers_of(Database &database)
     {
-        Servers servers;
+        Servers servers{.here = ansekai::site::settings()->node_name, .until = {}, .joined = {}, .again = {}};
+        std::set<std::string> counting;
 
-        for (const auto &row : database.query("SELECT server, told_at FROM billing_servers"))
-        {
-            servers.until[*row[0]] = std::stoll(*row[1]);
-        }
-
-        for (const auto &row : database.query("SELECT name, (extract(epoch FROM joined_at) * 1000)::bigint FROM network_members WHERE name <> $1", {ansekai::site::settings()->node_name}))
+        for (const auto &row : database.query("SELECT name, (extract(epoch FROM joined_at) * 1000)::bigint FROM network_members"))
         {
             servers.joined[*row[0]] = std::stoll(*row[1]);
+        }
+
+        // A server that joined again under its name is another one, its first whole round is still to come
+        for (const auto &row : database.query("SELECT server, told_at, counts_from FROM billing_servers"))
+        {
+            servers.until[*row[0]] = std::stoll(*row[1]);
+
+            if (row[2] && std::stoll(*row[2]) >= joined_of(servers, *row[0]))
+            {
+                counting.insert(*row[0]);
+            }
+        }
+
+        if (ansekai::usage::shared::over_main())
+        {
+            servers.counting = std::move(counting);
         }
 
         for (const auto &row : database.query("SELECT name FROM network_forgotten UNION SELECT name FROM network_removed"))
@@ -108,10 +106,14 @@ namespace
         return servers;
     }
 
-    // Does what a server counted since this moment have a price
-    bool has_price(const Span &span, const std::string &server, int64_t since)
+    steps::Paid paid_of(const Span &span)
     {
-        return span.started && ansekai::billing::money::counts_since(*span.started, server == kHere ? 0 : ms(margin), since);
+        return {span.environment, span.started, ms(margin)};
+    }
+
+    bool has_price(const Span &span, const Servers &servers, const std::string &server, int64_t since)
+    {
+        return steps::has_price(paid_of(span), servers, server, since);
     }
 
     std::set<std::string> waiting_of(const Span &span, const Servers &servers)
@@ -120,7 +122,7 @@ namespace
 
         for (const auto &[name, joined] : servers.joined)
         {
-            if (!has_price(span, name, servers.known(name)))
+            if (name != servers.here && !has_price(span, servers, name, servers.known(name)))
             {
                 waiting.insert(name);
             }
@@ -135,27 +137,13 @@ namespace
         return std::stoll(*database.query("SELECT (extract(epoch FROM ($1 || '-01T00:00:00Z')::timestamptz) * 1000)::bigint", {month}).front()[0]);
     }
 
-    // What is kept of a server for an account in a month
-    struct Kept
+    // A row of overage_use from this column on: seen, seen_at, counted, joined
+    #define ANSEKAI_KEPT_COLUMNS "seen::text, seen_at, counted::text, CASE WHEN joined_for = seen_at THEN joined END"
+
+    Kept kept_from(const ansekai::db::Row &row, std::size_t first)
     {
-        Use seen;
-        int64_t seen_at = 0;
-        json counted = json::object();
-        std::optional<int64_t> joined; // When the membership began that the numbers are of, 0 for one that is over and for this server. Empty in rows 1.19.0 wrote
-    };
-
-    std::optional<Kept> kept_of(Database &database, const std::string &account, const std::string &month, const std::string &server)
-    {
-        auto rows = database.query("SELECT seen::text, seen_at, counted::text, CASE WHEN joined_for = seen_at THEN joined END FROM overage_use WHERE user_id = $1 AND month = $2 AND server = $3", {account, month, server});
-
-        if (rows.empty())
-        {
-            return std::nullopt;
-        }
-
-        const auto &row = rows.front();
-        Kept kept{ansekai::usage::use_from(ansekai::core::stored_json(*row[0])), std::stoll(*row[1]), ansekai::core::stored_json(*row[2]),
-                  row[3] ? std::optional<int64_t>(std::stoll(*row[3])) : std::nullopt};
+        Kept kept{ansekai::usage::use_from(ansekai::core::stored_json(*row[first])), std::stoll(*row[first + 1]), ansekai::core::stored_json(*row[first + 2]),
+                  row[first + 3] ? std::optional<int64_t>(std::stoll(*row[first + 3])) : std::nullopt};
 
         if (!kept.counted.is_object())
         {
@@ -165,55 +153,96 @@ namespace
         return kept;
     }
 
-    // The membership that numbers of this moment are of when nothing but the time tells, 0 for one that is over
-    int64_t membership_at(const Servers &servers, const std::string &server, int64_t at)
+    // The rows of an account by server. Those of this one are one row, whichever release wrote them
+    std::map<std::string, Kept> folded(std::map<std::string, Kept> rows, const Servers &servers)
     {
-        auto joined = servers.joined.find(server);
+        auto unnamed = rows.find("");
 
-        return joined == servers.joined.end() || (at < joined->second && servers.again.contains(server)) ? 0 : joined->second;
-    }
-
-    // The membership the numbers of a server are of, 0 when it is over: only a rest of them may be new then
-    int64_t membership_of(const Servers &servers, const std::string &server, const ansekai::usage::Told &told)
-    {
-        switch (told.life)
+        if (servers.here.empty() || unnamed == rows.end())
         {
-        case ansekai::usage::Life::Present:
-            return told.joined;
-        case ansekai::usage::Life::Ended:
-            return 0;
-        case ansekai::usage::Life::Unknown:
-            break;
+            return rows;
         }
 
-        return membership_at(servers, server, told.at);
+        auto named = rows.find(servers.here);
+        auto kept = steps::fold(named == rows.end() ? std::nullopt : std::optional(named->second), unnamed->second, joined_of(servers, servers.here));
+
+        rows.erase(unnamed);
+
+        if (kept)
+        {
+            rows[servers.here] = std::move(*kept);
+        }
+
+        return rows;
     }
 
-    int64_t membership_of(const Servers &servers, const std::string &server, const Kept &kept)
+    std::map<std::string, Kept> rows_kept(Database &database, const std::string &account, const std::string &month, const Servers &servers)
     {
-        return kept.joined.value_or(membership_at(servers, server, kept.seen_at));
+        std::map<std::string, Kept> rows;
+
+        for (const auto &row : database.query("SELECT server, " ANSEKAI_KEPT_COLUMNS " FROM overage_use WHERE user_id = $1 AND month = $2", {account, month}))
+        {
+            rows.emplace(*row[0], kept_from(row, 1));
+        }
+
+        return folded(std::move(rows), servers);
     }
 
-    // What an account used on a server on top of what is kept
-    struct Step
+    // Write a row, and for this server the one beside it that the release before reads
+    void keep(Database &database, const std::string &account, const std::string &month, const std::string &server, const Kept &kept, const Servers &servers)
     {
-        Use more;
-        bool begins = false; // The first numbers of a membership: it counts from nothing, whatever is kept of the one before
-        bool late = false;   // Older than what is kept, or than the server that signs nothing yet: it says nothing
-    };
+        auto write = [&](const std::string &name, const Kept &row)
+        {
+            database.query("INSERT INTO overage_use (user_id, month, server, seen, seen_at, counted, joined, joined_for) VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7::bigint, CASE WHEN $7::bigint IS NOT NULL THEN $5::bigint END) "
+                           "ON CONFLICT (user_id, month, server) DO UPDATE SET seen = EXCLUDED.seen, seen_at = EXCLUDED.seen_at, counted = EXCLUDED.counted, joined = EXCLUDED.joined, joined_for = EXCLUDED.joined_for",
+                           {account, month, name, ansekai::usage::use_json(row.seen).dump(), std::to_string(row.seen_at), row.counted.dump(), row.joined ? ansekai::db::Value(std::to_string(*row.joined)) : ansekai::db::Value()});
+        };
 
-    Step step_of(const Servers &servers, const std::string &server, const std::optional<Kept> &kept, const ansekai::usage::Told &told)
+        write(server, kept);
+
+        if (server == servers.here && !server.empty())
+        {
+            write("", steps::unnamed(kept));
+        }
+    }
+
+    // Is this server still called what the caller read its numbers under. It holds the name until the transaction ends
+    bool same_name(Database &database, const Servers &servers)
     {
-        int64_t membership = membership_of(servers, server, told);
-        bool begins = kept && membership != 0 && membership != membership_of(servers, server, *kept);
+        return *database.query("SELECT node_name FROM site_settings FOR SHARE").front()[0] == servers.here;
+    }
 
-        // A server the admin forgot may still run and write under its name: once the one of now was counted that says nothing anymore, and neither does a row
-        // that nobody signed from before it
-        auto present = servers.joined.find(server);
-        bool over = membership == 0 && present != servers.joined.end();
-        bool stale = over && (told.life == ansekai::usage::Life::Unknown || (kept && membership_of(servers, server, *kept) == present->second));
+    // The rows a release before this wrote for this server get its name, once after each start. Another main could take them for its own otherwise
+    void name_rows(Database &database, const Servers &servers)
+    {
+        if (servers.here.empty())
+        {
+            return;
+        }
 
-        return {told.use.above(kept && !begins ? kept->seen : Use{}), begins, stale || (kept && !begins && told.at <= kept->seen_at)};
+        int64_t joined = joined_of(servers, servers.here);
+
+        for (const auto &row : database.query("SELECT user_id, month, " ANSEKAI_KEPT_COLUMNS " FROM overage_use WHERE server = ''"))
+        {
+            if (!steps::to_fold(kept_from(row, 2), joined))
+            {
+                continue;
+            }
+
+            Transaction transaction(database);
+
+            ansekai::db::line_up(database, "use:" + *row[0]);
+
+            // Read again with the account held
+            auto rows = same_name(database, servers) ? rows_kept(database, *row[0], *row[1], servers) : std::map<std::string, Kept>{};
+
+            if (auto kept = rows.find(servers.here); kept != rows.end())
+            {
+                keep(database, *row[0], *row[1], servers.here, kept->second, servers);
+            }
+
+            transaction.commit();
+        }
     }
 
     // 1.19.0 counted the use of some servers twice, what the numbers show for sure is taken back, once for every row:
@@ -227,7 +256,7 @@ namespace
         auto joined = servers.joined.find(server);
         bool mended = false;
 
-        if (joined == servers.joined.end())
+        if (joined == servers.joined.end() || server == servers.here)
         {
             return false;
         }
@@ -311,6 +340,28 @@ namespace
     std::set<std::string> moved;
     std::set<std::string> apart;
 
+    // Servers that told more of an account in a month than they should, until the admin said what becomes of it. Over the main nobody hears that use, but the same
+    // server tells it to a ScyllaDB that was set later: it is on no bill and in no limit there either
+    std::set<std::pair<std::string, std::string>> undecided_of(Database &database, const std::vector<std::string> &accounts, const std::string &month)
+    {
+        std::set<std::pair<std::string, std::string>> undecided;
+
+        if (ansekai::usage::shared::over_main())
+        {
+            return undecided;
+        }
+
+        for (const auto &row : database.query("SELECT account, server FROM usage_apart WHERE kind = $1 AND decided IS NULL", {month}))
+        {
+            if (std::ranges::find(accounts, *row[0]) != accounts.end())
+            {
+                undecided.emplace(*row[0], *row[1]);
+            }
+        }
+
+        return undecided;
+    }
+
     // Keep what servers told of accounts, and count what is new of it when payments ran since the last time
     void note(Database &database, const Span &span, const std::vector<std::string> &accounts, const std::string &month, const ansekai::usage::Measured &measured, const Servers &servers)
     {
@@ -322,29 +373,41 @@ namespace
             list += (list.size() > 1 ? "," : "") + account;
         }
 
-        for (const auto &row : database.query("SELECT user_id, server, seen::text, seen_at, CASE WHEN joined_for = seen_at THEN joined END FROM overage_use WHERE user_id = ANY($1::uuid[]) AND month = $2", {list + "}", month}))
+        for (const auto &row : database.query("SELECT user_id, server, " ANSEKAI_KEPT_COLUMNS " FROM overage_use WHERE user_id = ANY($1::uuid[]) AND month = $2", {list + "}", month}))
         {
-            known[*row[0]][*row[1]] = {ansekai::usage::use_from(ansekai::core::stored_json(*row[2])), std::stoll(*row[3]), json::object(),
-                                       row[4] ? std::optional<int64_t>(std::stoll(*row[4])) : std::nullopt};
+            known[*row[0]].emplace(*row[1], kept_from(row, 2));
+        }
+
+        for (auto &[account, rows] : known)
+        {
+            rows = folded(std::move(rows), servers);
         }
 
         int64_t start = month_start(database, month);
+        auto undecided = undecided_of(database, accounts, month);
+
+        // The admin threw use of the server away, and it told less since: what it took back was never used, so it is nothing that was seen. The same use counts when it
+        // comes, and nobody has room for it
+        auto took_back = [](const Kept &kept, const ansekai::usage::Told &one) { return one.at_most && kept.seen.above(*one.at_most).any(); };
 
         // Is it time to look at a row of 1.19.0: every row was read that counts for its server, and none of them is older than what was seen
         auto may_look = [&measured](const Kept &kept, const ansekai::usage::Told &one) { return measured.whole && one.sure && one.at >= kept.seen_at; };
 
-        for (const auto &[account, told] : measured.accounts)
+        for (const auto &[account, all] : measured.accounts)
         {
             const auto &before = known[account];
+            auto told = all;
+
+            std::erase_if(told, [&](const auto &item) { return undecided.contains({account, item.first}); });
 
             // Most accounts did nothing since the last time, only those that did are written, and once each row of 1.19.0
             auto is_new = [&](const auto &item)
             {
                 auto old = before.find(item.first);
 
-                Step step = step_of(servers, item.first, old == before.end() ? std::nullopt : std::optional<Kept>(old->second), item.second);
+                Step step = steps::step_of(servers, item.first, old == before.end() ? std::nullopt : std::optional<Kept>(old->second), item.second);
 
-                return (old != before.end() && !old->second.joined && may_look(old->second, item.second)) || (step.more.any() && !step.late);
+                return (old != before.end() && ((!old->second.joined && may_look(old->second, item.second)) || took_back(old->second, item.second))) || (step.more.any() && !step.late);
             };
 
             if (std::ranges::none_of(told, is_new))
@@ -357,56 +420,49 @@ namespace
 
             ansekai::db::line_up(database, "use:" + account);
 
-            // Payments that end meanwhile wait for this one account
-            if (database.query("SELECT 1 FROM billing_spans WHERE id = $1 AND ended_at IS NULL FOR SHARE", {std::to_string(span.id)}).empty())
+            // Payments that end meanwhile wait for this one account, and so does another name of this server
+            if (database.query("SELECT 1 FROM billing_spans WHERE id = $1 AND ended_at IS NULL FOR SHARE", {std::to_string(span.id)}).empty() || !same_name(database, servers))
             {
                 return;
             }
 
+            auto rows = rows_kept(database, account, month, servers);
+
             for (const auto &[server, one] : told)
             {
-                auto kept = kept_of(database, account, month, server);
+                auto found = rows.find(server);
+                std::optional<Kept> kept = found == rows.end() ? std::nullopt : std::optional(found->second);
                 bool old = kept && !kept->joined;
                 bool look = old && may_look(*kept, one);
+                bool less = kept && took_back(*kept, one);
 
                 if (look)
                 {
                     apart_now = mend(database, servers, server, month, *kept, one) || apart_now;
                 }
 
-                Step step = step_of(servers, server, kept, one);
-                int64_t membership = membership_of(servers, server, one);
+                if (less)
+                {
+                    kept->seen = kept->seen.with(*one.at_most, [](double first, double second) { return std::min(first, second); });
+                }
 
-                if (!look && (!step.more.any() || step.late))
+                Step step = steps::step_of(servers, server, kept, one);
+
+                if (!look && !less && (!step.more.any() || step.late))
                 {
                     continue;
                 }
 
-                if (!kept)
+                Kept now = steps::count(servers, server, kept, one, start, paid_of(span));
+
+                // A row of 1.19.0 that nobody could look at yet doesn't say whose it is
+                if (old && !look)
                 {
-                    kept = Kept{.seen = {}, .seen_at = start, .counted = json::object(), .joined = membership};
+                    now.joined.reset();
                 }
 
-                // The rest of a membership that is over was used before the one of now began, whatever that one told since
-                int64_t since = membership == 0 && servers.joined.contains(server) ? std::max(kept->seen_at, servers.told_before(server)) : std::max(step.begins ? start : kept->seen_at, servers.known(server));
-
-                // A server that told everything since then had nothing new for this account until it did
-                if (step.more.any() && !step.late && has_price(span, server, since))
-                {
-                    Use priced = kept->counted.contains(span.environment) ? ansekai::usage::use_from(kept->counted[span.environment]) : Use{};
-
-                    kept->counted[span.environment] = ansekai::usage::use_json(priced + step.more);
-                }
-
-                apart_now = apart_now || step.begins;
-
-                Use seen = step.begins ? one.use : step.late ? kept->seen : kept->seen.most(one.use);
-                int64_t seen_at = step.begins ? one.at : std::max(kept->seen_at, one.at);
-                std::string joined = std::to_string(step.begins ? membership : membership_of(servers, server, *kept));
-
-                database.query("INSERT INTO overage_use (user_id, month, server, seen, seen_at, counted, joined, joined_for) VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7::bigint, CASE WHEN $7::bigint IS NOT NULL THEN $5::bigint END) "
-                               "ON CONFLICT (user_id, month, server) DO UPDATE SET seen = EXCLUDED.seen, seen_at = EXCLUDED.seen_at, counted = EXCLUDED.counted, joined = EXCLUDED.joined, joined_for = EXCLUDED.joined_for",
-                               {account, month, server, ansekai::usage::use_json(seen).dump(), std::to_string(seen_at), kept->counted.dump(), old && !look ? ansekai::db::Value() : ansekai::db::Value(joined)});
+                apart_now = apart_now || step.begins || less;
+                keep(database, account, month, server, now, servers);
             }
 
             transaction.commit();
@@ -427,27 +483,146 @@ namespace
                        {json(until).dump()});
     }
 
-    // The admins hear of a server whose use isn't counted for long. One that is dead has a notice of its own
-    void tell_late(const Span &span, const Servers &servers, const std::set<std::string> &waiting, int64_t now)
+    // In a network that shares over its main: a server that never told anything counts once a whole round of it was seen, and what it used until then is free.
+    // Before that the rules of the accounts leave it out for a round, so nobody is held back for use that is about to be free
+    void start_counting(Database &database, const Servers &servers, const std::map<std::string, int64_t> &told, const std::set<std::string> &left_out)
     {
-        auto health = ansekai::network::gossip::health();
-
-        for (const auto &[name, joined] : servers.joined)
+        for (const auto &[name, until] : told)
         {
-            auto member = health.find(name);
-            bool alive = member != health.end() && member->second.status == "alive";
+            if (until == 0 || servers.counts(name))
+            {
+                continue;
+            }
 
-            if (!waiting.contains(name))
+            // What it told as the server that had its name before says nothing about this one, and the others don't hear its rows until it counts
+            if (!left_out.contains(name) || until < joined_of(servers, name))
+            {
+                database.query("UPDATE billing_servers SET counts_from = NULL WHERE server = $1 AND counts_from IS NOT NULL", {name});
+                continue;
+            }
+
+            Transaction transaction(database);
+
+            // The server may be telling right now
+            ansekai::db::line_up(database, "usage of " + name);
+            database.query("UPDATE billing_servers SET counts_from = $2 WHERE server = $1", {name, std::to_string(until)});
+            // The others hear its rows from now on, whenever they came here
+            database.query("UPDATE usage_told SET taken_at = (extract(epoch FROM clock_timestamp()) * 1000)::bigint WHERE server = $1", {name});
+            transaction.commit();
+            std::cerr << "the use of accounts on " << name << " counts since " << clock_text(until) << ", what was used there before is free" << std::endl;
+        }
+    }
+
+    // The admins hear of a server whose use isn't counted for long. One that is dead has a notice of its own. Without payments nothing has a price, the space of a
+    // plan counts over all servers all the same
+    void tell_late(const std::optional<Span> &span, const Servers &servers, const std::set<std::string> &waiting, int64_t now, int64_t heard_since)
+    {
+        static std::set<std::string> members;
+
+        auto health = ansekai::network::gossip::health();
+        bool over_main = ansekai::usage::shared::over_main();
+
+        // One that left has nothing to tell anymore
+        for (const std::string &name : members)
+        {
+            if (!servers.joined.contains(name))
             {
                 ansekai::site::alerts::clear("billing " + name);
             }
-            else if (alive && now - std::max(*span.started, joined) > ms(late))
+        }
+
+        members.clear();
+
+        for (const auto &[name, joined] : servers.joined)
+        {
+            members.insert(name);
+
+            auto member = health.find(name);
+            bool alive = member != health.end() && member->second.status == "alive";
+            auto told = servers.until.find(name);
+            // What a server told that had the name before says nothing about this one
+            int64_t until = told == servers.until.end() || told->second < joined ? 0 : told->second;
+            bool waits = waiting.contains(name);
+            // One that told everything before and says nothing anymore: its use is charged later, nobody knows it now
+            bool silent = !waits && !ansekai::usage::shared::from_before(name) && now - std::max(until, heard_since) > ms(late);
+
+            if (name == servers.here || (!waits && !silent))
             {
-                ansekai::site::alerts::raise("billing " + name, "The use of accounts on " + name + " isn't counted",
-                                             "It didn't tell ScyllaDB what it counted since payments started at " + clock_text(*span.started) +
-                                                 ". Nothing used there is charged or held back until it does, see its connection to ScyllaDB on the Network page.");
+                ansekai::site::alerts::clear("billing " + name);
+                continue;
+            }
+
+            if (!alive || now - std::max({span ? *span->started : 0, joined, over_main ? heard_since : 0}) <= ms(late))
+            {
+                continue;
+            }
+
+            std::string title = "The use of accounts on " + name + " isn't counted";
+            std::string own = ansekai::network::protocol::software();
+            bool older = ansekai::network::protocol::is_older(member->second.software, own);
+            std::string until_then = silent && !span ? " Until it does, the room of a plan goes by the last numbers it told."
+                                     : !span         ? " Until it does, the plan of an account has its whole room there once more."
+                                     : silent        ? " What is used there meanwhile is charged once it comes."
+                                                     : " Nothing used there is charged or held back until it does.";
+            std::string since = until == 0 ? " never told this server" : " didn't tell this server since " + clock_text(until);
+
+            if (!over_main)
+            {
+                ansekai::site::alerts::raise("billing " + name, title,
+                                             "It didn't tell ScyllaDB what it counted since " + (silent ? clock_text(std::max(until, joined)) : "payments started at " + clock_text(*span->started)) + "." + until_then +
+                                                 " Look at its connection to ScyllaDB on the Network page: every server needs ANSEKAI_SCYLLA_HOSTS in its settings.");
+            }
+            else if (until == 0 && older)
+            {
+                ansekai::site::alerts::raise("billing " + name, title,
+                                             name + " runs " + member->second.software + " and this server " + own + ": an older release doesn't tell the main what accounts use there. Update " + name +
+                                                 " to the release of this server, nothing else is missing and no ScyllaDB is needed." + until_then);
+            }
+            else
+            {
+                ansekai::site::alerts::raise("billing " + name, title,
+                                             name + since + " what accounts use there, although the two hear each other. " +
+                                                 (older ? "It runs " + member->second.software + " and this server " + own + ", update it. No ScyllaDB is needed."
+                                                        : "No ScyllaDB is needed for it, see journalctl -u ansekai-backend on " + name + ".") +
+                                                 until_then);
             }
         }
+    }
+
+    // Since when this server could hear the others: it started, or ScyllaDB answered again. Whoever is silent is so from then on, the servers of a network are
+    // updated one after the other and this one first
+    int64_t heard_since(bool whole, int64_t now)
+    {
+        static int64_t since = now_ms();
+
+        since = whole ? since : now;
+
+        return since;
+    }
+
+    // While payments are off nobody is measured, a server that tells nothing is looked for all the same
+    void look_for_late(Database &database)
+    {
+        int64_t now = now_ms();
+        Servers servers = servers_of(database);
+        std::set<std::string> waiting;
+
+        servers.until = ansekai::usage::told_until().value_or(std::map<std::string, int64_t>{});
+
+        for (const auto &[name, joined] : servers.joined)
+        {
+            // With ScyllaDB the page Network says how each server is connected, and nothing is charged
+            if (!ansekai::usage::shared::over_main())
+            {
+                servers.until[name] = now;
+            }
+            else if (!servers.until.contains(name))
+            {
+                waiting.insert(name);
+            }
+        }
+
+        tell_late(std::nullopt, servers, waiting, now, heard_since(true, now));
     }
 } // namespace
 
@@ -530,7 +705,7 @@ void ansekai::billing::counted::follow(Database &database, const std::string &en
     std::cerr << "payments " << (environment.empty() ? "are off, use has no price" : "run in the " + environment + " of Paddle") << std::endl;
 
     // What the other servers counted since they were heard last can't be told apart from what comes now, it stays free
-    if (ended && ended->started && ansekai::scylla::enabled() && !servers_of(database).joined.empty() && now_ms() - ended->measured > ms(late))
+    if (ended && ended->started && ansekai::scylla::enabled() && servers_of(database).joined.size() > 1 && now_ms() - ended->measured > ms(late))
     {
         ansekai::site::alerts::tell("Payments stopped while ScyllaDB was away",
                                     "What accounts used on the other servers since " + (ended->measured == 0 ? "payments started" : clock_text(ended->measured)) +
@@ -547,6 +722,13 @@ bool ansekai::billing::counted::measure_all(Database &database)
     static int64_t last_span = 0;
 
     auto span = running(database);
+
+    if (!span && (last_span != 0 || std::chrono::steady_clock::now() >= next))
+    {
+        last_span = 0;
+        next = std::chrono::steady_clock::now() + every;
+        look_for_late(database);
+    }
 
     if (!span)
     {
@@ -587,6 +769,13 @@ bool ansekai::billing::counted::measure_all(Database &database)
     }
 
     Servers servers = servers_of(database);
+
+    if (static bool named = false; !named)
+    {
+        name_rows(database, servers);
+        named = true;
+    }
+
     auto waited = waiting_of(*span, servers);
     std::vector<std::string> months = open_months(database); // All that is charged: the oldest one too, this may be the first look at it after an update or a time away
     std::vector<std::string> accounts;
@@ -598,7 +787,10 @@ bool ansekai::billing::counted::measure_all(Database &database)
 
     for (const auto &[name, joined] : servers.joined)
     {
-        members.insert(name);
+        if (name != servers.here)
+        {
+            members.insert(name);
+        }
     }
 
     // The rows of one that left may be read by nobody anymore
@@ -669,13 +861,26 @@ bool ansekai::billing::counted::measure_all(Database &database)
         }
     }
 
-    told[kHere] = began;
+    // Under both names, like its rows
+    told[servers.here] = began;
+    told[""] = began;
     keep_until(database, told);
+
+    static std::set<std::string> left_out; // Of the rules, since the round before this one
+
+    if (servers.counting)
+    {
+        start_counting(database, servers, told, left_out);
+        database.query("UPDATE billing_servers SET counts_from = $2 WHERE server = $1 AND counts_from IS NULL", {servers.here, std::to_string(began)});
+    }
+
     servers = servers_of(database);
 
     auto waiting = waiting_of(*span, servers);
 
-    tell_late(*span, servers, waiting, began);
+    left_out = waiting;
+
+    tell_late(span, servers, waiting, began, heard_since(whole, began));
 
     {
         std::scoped_lock lock(moved_mutex);
@@ -704,6 +909,85 @@ void ansekai::billing::counted::measure_one(Database &database, const std::strin
     {
         note(database, *span, {user_id}, month, ansekai::usage::measure(database, {user_id}, month), servers);
     }
+}
+
+/**
+ * Another name of this server
+ */
+void ansekai::billing::counted::rename(Database &database, const std::string &from, const std::string &to)
+{
+    // Before the rows: whoever measures an account holds the name and then its row
+    database.query("SELECT 1 FROM site_settings FOR UPDATE");
+
+    Servers before = servers_of(database);
+    Servers after = before;
+
+    before.here = from;
+    after.here = to;
+    after.joined[to] = joined_of(before, from);
+
+    for (const auto &row : database.query("SELECT DISTINCT user_id, month FROM overage_use WHERE server IN ('', $1)", {from}))
+    {
+        auto rows = rows_kept(database, *row[0], *row[1], before);
+        auto named = rows.find(from);
+
+        if (named == rows.end())
+        {
+            continue;
+        }
+
+        auto there = rows.find(to);
+
+        keep(database, *row[0], *row[1], to, steps::renamed(named->second, there == rows.end() ? std::nullopt : std::optional(there->second)), after);
+        database.query("DELETE FROM overage_use WHERE user_id = $1 AND month = $2 AND server = $3", {*row[0], *row[1], from});
+    }
+
+    database.query("DELETE FROM billing_servers WHERE server = $1", {to});
+    database.query("UPDATE billing_servers SET server = $2 WHERE server = $1", {from, to});
+    // Rows it signed under the old name are of nobody, it tells all of them again
+    database.query("DELETE FROM usage_told WHERE server = $1", {from});
+}
+
+/**
+ * Use without a price
+ */
+void ansekai::billing::counted::write_off(Database &database, const std::string &user_id, const std::string &month, const std::string &server, const Use &use, int64_t told_at)
+{
+    Transaction transaction(database);
+
+    ansekai::db::line_up(database, "use:" + user_id);
+
+    Servers servers = servers_of(database);
+    auto rows = rows_kept(database, user_id, month, servers);
+    auto found = rows.find(server);
+    Kept kept = found != rows.end() ? found->second : Kept{.seen = {}, .seen_at = month_start(database, month), .counted = json::object(), .joined = joined_of(servers, server)};
+
+    kept.joined = steps::membership_of(servers, server, kept);
+    kept.seen = kept.seen.most(use);
+    kept.seen_at = std::max(kept.seen_at, std::min(told_at, now_ms()));
+    keep(database, user_id, month, server, kept, servers);
+    transaction.commit();
+}
+
+/**
+ * Had use a price when it came
+ */
+bool ansekai::billing::counted::had_price(Database &database, const std::string &server, int64_t since)
+{
+    auto span = running(database);
+    auto counts = database.query("SELECT 1 FROM billing_servers WHERE server = $1 AND counts_from <= $2::bigint", {server, std::to_string(since)});
+
+    return span && !counts.empty() && has_price(*span, servers_of(database), server, since);
+}
+
+/**
+ * Limits that follow
+ */
+void ansekai::billing::counted::refresh_later(const std::string &user_id)
+{
+    std::scoped_lock lock(moved_mutex);
+
+    moved.insert(user_id);
 }
 
 /**
@@ -755,9 +1039,11 @@ std::map<std::string, Use> ansekai::billing::counted::priced(Database &database,
 {
     std::map<std::string, Use> servers;
 
-    for (const auto &row : database.query("SELECT server, (counted -> $3)::text FROM overage_use WHERE user_id = $1 AND month = $2 AND counted ? $3", {user_id, month, environment}))
+    // What a release before this counted for this server under no name is a part of it
+    for (const auto &row : database.query("SELECT CASE WHEN server = '' THEN $4 ELSE server END, (counted -> $3)::text FROM overage_use WHERE user_id = $1 AND month = $2 AND counted ? $3",
+                                          {user_id, month, environment, ansekai::site::settings()->node_name}))
     {
-        servers[*row[0]] = ansekai::usage::use_from(ansekai::core::stored_json(*row[1]));
+        servers[*row[0]] = servers[*row[0]] + ansekai::usage::use_from(ansekai::core::stored_json(*row[1]));
     }
 
     return servers;
@@ -783,7 +1069,7 @@ Rest ansekai::billing::counted::rest(Database &database, const Span &span, const
     {
         auto member = servers.joined.find(server);
 
-        if (server == kHere || (member != servers.joined.end() && joined.value_or(member->second) == member->second) || !ansekai::scylla::connected())
+        if (server == servers.here || (member != servers.joined.end() && steps::same_membership(joined.value_or(member->second), member->second)) || !ansekai::usage::shared::ready())
         {
             return true;
         }
@@ -802,27 +1088,32 @@ Rest ansekai::billing::counted::rest(Database &database, const Span &span, const
         return !out || out->contains(server);
     };
 
+    for (const auto &[account, server] : undecided_of(database, {user_id}, month))
+    {
+        waiting.insert(server);
+    }
+
     for (const std::string &name : waiting)
     {
         rest.waiting[name] = {};
     }
 
-    for (const auto &row : database.query("SELECT server, seen::text, (counted -> $3)::text, CASE WHEN joined_for = seen_at THEN joined END FROM overage_use WHERE user_id = $1 AND month = $2", {user_id, month, span.environment}))
+    for (const auto &[server, kept] : rows_kept(database, user_id, month, servers))
     {
-        Use counted = row[2] ? ansekai::usage::use_from(ansekai::core::stored_json(*row[2])) : Use{};
+        Use counted = kept.counted.contains(span.environment) ? ansekai::usage::use_from(kept.counted[span.environment]) : Use{};
 
-        if (waiting.contains(*row[0]))
+        if (waiting.contains(server))
         {
-            rest.waiting[*row[0]] = counted;
+            rest.waiting[server] = counted;
         }
         else
         {
-            Use seen = is_read(*row[0], row[3] ? std::optional<int64_t>(std::stoll(*row[3])) : std::nullopt) ? ansekai::usage::use_from(ansekai::core::stored_json(*row[1])) : Use{};
+            Use seen = is_read(server, kept.joined) ? kept.seen : Use{};
             Use gone = counted.above(seen);
 
-            rest.seen[*row[0]] = seen;
-            rest.free[*row[0]] = seen.above(counted);
-            rest.with_gone[*row[0]] = seen + gone;
+            rest.seen[server] = seen;
+            rest.free[server] = seen.above(counted);
+            rest.with_gone[server] = seen + gone;
             any_gone = any_gone || gone.any();
         }
     }

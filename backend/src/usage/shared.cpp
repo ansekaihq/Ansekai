@@ -8,6 +8,7 @@
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/site.hpp"
+#include "ansekai/usage/member_store.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -92,10 +93,21 @@ namespace
             }
         }
 
+        std::set<std::string> present;
+
+        for (const auto &[name, key] : read->keys)
+        {
+            present.insert(key);
+        }
+
         for (const auto &row : database.query("SELECT name, member_key, to_char(removed_at AT TIME ZONE 'UTC', 'YYYY-MM') FROM network_removed WHERE member_key <> '' "
                                               "UNION SELECT name, member_key, to_char(forgotten_at AT TIME ZONE 'UTC', 'YYYY-MM') FROM network_forgotten"))
         {
-            read->gone[*row[0]].push_back({*row[1], *row[2]});
+            // The key of a member that is here: that server has another name now and tells its months under that one, they don't count twice
+            if (!present.contains(*row[1]))
+            {
+                read->gone[*row[0]].push_back({*row[1], *row[2]});
+            }
         }
 
         read->read = Clock::now();
@@ -110,11 +122,6 @@ namespace
     int64_t now_ms()
     {
         return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    }
-
-    std::string signed_text(const std::string &network, const std::string &account, const std::string &kind, const std::string &node, const std::string &body)
-    {
-        return "usage\n" + network + "\n" + account + "\n" + kind + "\n" + node + "\n" + body;
     }
 
     // The numbers of a row, empty when its server didn't write it
@@ -140,7 +147,7 @@ namespace
             }
         }
 
-        std::string text = signed_text(network, account, kind, node, body);
+        std::string text = ansekai::usage::member_store::signed_text(network, account, kind, node, body);
         std::string name = account + " " + kind + " " + node + " ";
         std::string present = all.keys.contains(node) ? all.keys.at(node) : "";
         int64_t joined = all.joined.contains(node) ? all.joined.at(node) : 0;
@@ -226,6 +233,12 @@ bool ansekai::usage::shared::tell(const std::string &account, const std::string 
 {
     auto settings = ansekai::site::settings();
 
+    if (ansekai::usage::member_store::used())
+    {
+        ansekai::usage::member_store::tell(account, kind, std::move(numbers));
+        return true;
+    }
+
     if (settings->node_name.empty() || settings->member_private.empty())
     {
         return true;
@@ -234,7 +247,7 @@ bool ansekai::usage::shared::tell(const std::string &account, const std::string 
     numbers["at"] = now_ms();
 
     std::string body = numbers.dump();
-    std::string signature = ansekai::auth::sign(settings->member_private, signed_text(settings->network_id, account, kind, settings->node_name, body));
+    std::string signature = ansekai::auth::sign(settings->member_private, ansekai::usage::member_store::signed_text(settings->network_id, account, kind, settings->node_name, body));
 
     return ansekai::scylla::query("INSERT INTO signed_usage (account, kind, node, body, signature) VALUES (?, ?, ?, ?, ?)",
                                   {ansekai::scylla::Uuid{account}, kind, settings->node_name, body, signature})
@@ -242,13 +255,56 @@ bool ansekai::usage::shared::tell(const std::string &account, const std::string 
 }
 
 /**
+ * Is there a way to the others
+ */
+bool ansekai::usage::shared::over_main()
+{
+    return ansekai::usage::member_store::used();
+}
+
+bool ansekai::usage::shared::shares()
+{
+    return over_main() || ansekai::scylla::enabled();
+}
+
+bool ansekai::usage::shared::ready()
+{
+    return over_main() || ansekai::scylla::connected();
+}
+
+/**
  * What the others told
  */
-std::optional<std::map<std::string, Heard>> ansekai::usage::shared::heard(const std::vector<std::string> &accounts, const std::string &kind)
+std::optional<std::map<std::string, Heard>> ansekai::usage::shared::heard(const std::vector<std::string> &accounts, const std::string &kind, bool for_bill)
 {
     auto settings = ansekai::site::settings();
     auto all = members();
     std::map<std::string, Heard> found;
+
+    if (over_main())
+    {
+        for (const auto &row : ansekai::usage::member_store::rows_of(ansekai::db::thread_connection(), accounts, kind, for_bill))
+        {
+            if (auto told = read_row(*all, settings->network_id, row.account, kind, row.server, row.body, row.signature))
+            {
+                // Whether something was used after payments started goes by the clock of the main, a server that is ahead counted nothing after its row came
+                if (row.taken_at != 0)
+                {
+                    told->numbers["at"] = std::min(told->numbers["at"].get<int64_t>(), row.taken_at);
+                }
+
+                if (row.most)
+                {
+                    told->numbers.update(ansekai::usage::use_json(ansekai::usage::use_from(told->numbers).most(*row.most)));
+                }
+
+                told->at_most = row.at_most;
+                found[row.account][row.server] = std::move(*told);
+            }
+        }
+
+        return found;
+    }
 
     for (std::size_t start = 0; start < accounts.size(); start += kAccountsPerQuery)
     {

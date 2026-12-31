@@ -1026,6 +1026,7 @@ namespace
         {"/api/admin/network/games", Kind::Critical, take_games},
         {"/api/admin/network/rollout", Kind::Critical, change_rollout},
         {"/api/admin/network/uninvite", Kind::Plain},
+        {"/api/admin/network/usage/decide", Kind::Critical},
         {"/api/admin/setup", Kind::Critical, change_setup},
 
         {"/api/admin/users/hold", Kind::Critical, hold_account},

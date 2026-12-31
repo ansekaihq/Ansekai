@@ -155,6 +155,9 @@ namespace ansekai::usage
     nlohmann::json use_json(const Use &use);
     Use use_from(const nlohmann::json &numbers);
 
+    // What use costs alone, without a plan
+    double dollars_of(const Use &use);
+
     // Which membership of a server its numbers are of: a server that joined again under its name counts from nothing
     enum class Life
     {
@@ -169,13 +172,14 @@ namespace ansekai::usage
         Use use;
         int64_t at = 0;
         Life life = Life::Unknown;
-        int64_t joined = 0; // When the present membership began, 0 for this server
+        int64_t joined = 0; // When the present membership began
         bool sure = false;  // Every row that counts for it was read: gossip told which build it runs, or it is no member
         std::optional<Use> frozen = {}; // It went back to a build that signs nothing: what its signed row still says from before that
+        std::optional<Use> at_most = {}; // The admin threw use away that the server took back since: nothing above this was seen
     };
 
-    // What accounts used on each server in a month, by account and server, this server under the empty name. Whole is false while ScyllaDB doesn't answer,
-    // only this server is in it then
+    // What accounts used on each server in a month, by account and server, this server under its own name like any other. Whole is false while ScyllaDB doesn't
+    // answer, only this server is in it then
     struct Measured
     {
         std::map<std::string, std::map<std::string, Told>> accounts;
@@ -185,7 +189,7 @@ namespace ansekai::usage
     Measured measure(db::Database &database, const std::vector<std::string> &accounts, const std::string &month);
 
     // Until when each other server told everything it counted, in milliseconds since 1970: use of an account it has no number for is none until then.
-    // Empty when ScyllaDB didn't answer. A member of an older build isn't in it
+    // Empty when ScyllaDB didn't answer. A member of an older build isn't in it. None is later than now, whatever its clock says
     std::optional<std::map<std::string, int64_t>> told_until();
 
     // What use costs on each server, in dollars: the runs of a plan are taken off, and with a multiplier above 1 the servers outside the free regions of the
@@ -201,7 +205,7 @@ namespace ansekai::usage
         std::map<std::string, double> games; // Games of this server, what each used without the runs the plan includes, to share the overage by
     };
 
-    // The month is like 2026-11, games on other servers count with what they told ScyllaDB, the month that runs with what is still in the meter
+    // The month is like 2026-11, games on other servers count with what those told, the month that runs with what is still in the meter
     // Servers that are left out aren't in the total. A multiplier above 1 counts the use of servers outside the free regions at it: the first region each game picked, where it lives and this server
     MonthSpend month_spend(db::Database &database, const std::string &account, const std::string &month, int64_t included_runs, double multiplier = 1,
                            const std::set<std::string> &left_out = {});
@@ -223,7 +227,7 @@ namespace ansekai::usage
     };
 
     // The cloud saves an account may keep on this server: its plan less what it keeps on the other servers of the network
-    // When ScyllaDB stopped answering, only an even part of what was left when it last did, so a cut off server can't fill the plan alone
+    // When the others weren't heard for a while, only an even part of what was left when they last were, so a cut off server can't fill the plan alone
     // The limit is soft, writes on many servers at once can pass it by what they write before they see each other
     int64_t account_limit(db::Database &database, const std::string &user_id, std::string_view plan);
 
@@ -233,6 +237,19 @@ namespace ansekai::usage
 
     // What an account keeps here and on every other server of the network
     AccountBytes account_totals(db::Database &database, const std::string &user_id);
+
+    // An account that keeps more on all servers together than its plan has
+    struct OverPlan
+    {
+        std::string account;
+        std::string plan;
+        int64_t kept = 0;
+        int64_t limit = 0;
+        std::map<std::string, int64_t> servers; // What it keeps on each
+    };
+
+    // All of them on the main, the furthest over first. Nothing of theirs is deleted, they can only save nothing that takes more room
+    std::vector<OverPlan> over_plan(db::Database &database);
 
     // Tell the network what the accounts keep here and learn what they keep elsewhere, on the current thread until the stop
     // Every spend_every it also compares the use of the games here with their overage limits

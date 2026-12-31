@@ -38,6 +38,18 @@ namespace ansekai::billing::counted
     // Measure every account when it is time, true when the rules of the accounts change with it: payments started to count, or a server told its part
     bool measure_all(db::Database &database);
 
+    // This server has another name: what is kept of it goes there. Inside the transaction that gives it the name
+    void rename(db::Database &database, const std::string &from, const std::string &to);
+
+    // What a server told of a month has no price, and nothing of it gets one later: the admin threw it away, or it is from before the server counted
+    void write_off(db::Database &database, const std::string &user_id, const std::string &month, const std::string &server, const usage::Use &use, int64_t told_at);
+
+    // Has use on a server a price when the server had told everything until this moment before it: it counted by then, and the payments that run now ran already
+    bool had_price(db::Database &database, const std::string &server, int64_t since);
+
+    // The limits of an account follow in the next round
+    void refresh_later(const std::string &user_id);
+
     // The accounts whose limits have to follow since the last time, each until its refresh went through
     void for_moved(const std::function<void(const std::string &)> &refresh);
 

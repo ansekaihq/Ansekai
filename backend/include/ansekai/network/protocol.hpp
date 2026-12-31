@@ -46,6 +46,9 @@ namespace ansekai::network::protocol
     // The release in what a server says of its build, -1 for one built from source or not heard of yet
     int64_t release_of(std::string_view software);
 
+    // Is a build of an older version than another one, by the numbers of both. One that says nothing isn't
+    bool is_older(const std::string &software, const std::string &than);
+
     // The format a call between servers says it is in, a call without one is from before formats had numbers and is 1
     int of(const http::Request &request);
 } // namespace ansekai::network::protocol
