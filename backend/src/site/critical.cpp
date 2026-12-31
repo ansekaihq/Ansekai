@@ -53,6 +53,7 @@ constexpr int kLifeMinutes = 10;  // Of a ticket and its code
 constexpr int kTries = 5;         // Wrong codes a ticket takes
 constexpr int kMails = 5;         // Codes an admin gets by mail while one of them lives
 constexpr int kMostLetters = 200; // Of a text of the request in the words
+constexpr int kMostNames = 5;     // Of servers in one line, the rest is a number
 
 namespace
 {
@@ -292,6 +293,73 @@ namespace
 
         return std::vector<std::string>{asked.say("Let the code of all games of " + name + " run again on the server " + member,
                                                   name + " hesabının bütün oyunlarının kodu " + member + " sunucusunda yeniden çalışsın")};
+    }
+
+    // What becomes of new games when a server takes none anymore: they go to the others of its region, or the region is closed
+    Words take_games(const Asked &asked)
+    {
+        std::string name = text_field(asked.body, "name");
+        auto takes = flag_field(asked.body, "takes");
+
+        if (name.empty() || !takes)
+        {
+            return refused(400, "invalid_request");
+        }
+
+        auto own = asked.database.query("SELECT region, (SELECT count(*) FROM games WHERE home = $1 AND deleted_at IS NULL) FROM network_members WHERE name = $1", {name});
+
+        if (own.empty())
+        {
+            return refused(404, "member_not_found");
+        }
+
+        const std::string &region = *own.front()[0];
+
+        if (*takes)
+        {
+            return std::vector<std::string>{asked.say("Let new games of " + region + " open on the server " + name, region + " bölgesinin yeni oyunları " + name + " sunucusunda açılabilsin")};
+        }
+
+        std::vector<std::string> words = {asked.say("Open no new games on the server " + name, name + " sunucusunda yeni oyun açılmasın")};
+
+        if (auto games = std::stoll(*own.front()[1]); games > 0)
+        {
+            words.push_back(asked.say(games == 1 ? "The game that lives there goes on as it is" : std::format("The {} games that live there go on as they are", games),
+                                      std::format("Orada yaşayan {} oyun aynen çalışmaya devam eder", games)));
+        }
+
+        auto others = asked.database.query("SELECT name, region = $2 FROM network_members WHERE name <> $1 AND takes_games AND region <> '' ORDER BY joined_at, name", {name, region});
+        std::string near;
+        int count = 0;
+
+        for (const auto &row : others)
+        {
+            if (*row[1] == "t" && count++ < kMostNames)
+            {
+                near += (near.empty() ? "" : ", ") + *row[0];
+            }
+        }
+
+        if (count > kMostNames)
+        {
+            near += asked.say(std::format(" and {} more", count - kMostNames), std::format(" ve {} sunucu daha", count - kMostNames));
+        }
+
+        if (others.empty())
+        {
+            words.push_back(asked.say("No other server takes new games, nobody can create a game then", "Yeni oyun kabul eden başka sunucu yok, o zaman kimse oyun oluşturamaz"));
+        }
+        else if (near.empty())
+        {
+            words.push_back(asked.say("No other server of " + region + " takes new games, nobody can pick the region then",
+                                      region + " bölgesinde yeni oyun kabul eden başka sunucu yok, o zaman kimse bu bölgeyi seçemez"));
+        }
+        else
+        {
+            words.push_back(asked.say("New games of " + region + " go to " + near + " then", region + " bölgesinin yeni oyunları o zaman şuraya gider: " + near));
+        }
+
+        return words;
     }
 
     Words change_scylla(const Asked &asked)
@@ -955,6 +1023,7 @@ namespace
         {"/api/admin/network/lift", Kind::Critical, lift_rest},
         {"/api/admin/network/scylla", Kind::Critical, change_scylla},
         {"/api/admin/network/transport", Kind::Critical, change_transport},
+        {"/api/admin/network/games", Kind::Critical, take_games},
         {"/api/admin/network/rollout", Kind::Critical, change_rollout},
         {"/api/admin/network/uninvite", Kind::Plain},
         {"/api/admin/setup", Kind::Critical, change_setup},
@@ -1069,19 +1138,6 @@ namespace
     json body_of(std::string_view text)
     {
         return text.empty() ? json::object() : ansekai::core::parse_json(text);
-    }
-
-    std::string masked(const std::string &email)
-    {
-        std::size_t at = email.find('@');
-        std::size_t first = 1;
-
-        while (first < email.size() && (static_cast<unsigned char>(email[first]) & 0xC0) == 0x80)
-        {
-            first++;
-        }
-
-        return email.empty() || at == std::string::npos ? "" : email.substr(0, std::min(first, at)) + "•••" + email.substr(at);
     }
 
     std::string session_of(const Request &request)
@@ -1306,7 +1362,7 @@ namespace
             return ticket.error();
         }
 
-        return {.body = json{{"ticket", *ticket}, {"email", masked(admin->email)}, {"minutes", kLifeMinutes}}.dump()};
+        return {.body = json{{"ticket", *ticket}, {"email", ansekai::auth::masked_email(admin->email)}, {"minutes", kLifeMinutes}}.dump()};
     }
 
     // The second half: the code of the mail
@@ -1414,7 +1470,7 @@ namespace
             return ticket.error();
         }
 
-        return {.body = json{{"ticket", *ticket}, {"words", *words}, {"email", masked(admin->email)}, {"minutes", kLifeMinutes}}.dump()};
+        return {.body = json{{"ticket", *ticket}, {"words", *words}, {"email", ansekai::auth::masked_email(admin->email)}, {"minutes", kLifeMinutes}}.dump()};
     }
 } // namespace
 
@@ -1610,7 +1666,7 @@ json ansekai::site::critical::locked_state(const Request &request, const User &a
 
     return {{"locked", true},
             {"needs", needs},
-            {"email", admin.email.empty() ? json(nullptr) : json(masked(admin.email))},
+            {"email", admin.email.empty() ? json(nullptr) : json(ansekai::auth::masked_email(admin.email))},
             {"language", settings->language},
             {"adminPath", settings->admin_path}};
 }

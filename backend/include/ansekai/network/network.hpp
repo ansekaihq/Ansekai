@@ -19,6 +19,20 @@ namespace ansekai::network
     // Remember where the addresses of the members go
     void configure(const core::Config &config);
 
+    // The addresses a member answered this server from, signed, and when in seconds since 1970
+    using Answered = std::map<std::string, int64_t>;
+
+    // An ip as the firewall takes it, ::ffff:10.0.0.1 is 10.0.0.1
+    std::string plain_ip(const std::string &ip);
+
+    // Only the last few of the last day stay, whatever a member or a clock says
+    void trim_answered(Answered &answered, int64_t now);
+
+    // As network_members.addresses keeps them, with a mark of the key of gossip they answered under. Under another key none of them counts:
+    // the key changes when a server is taken out, and what that one could have made up goes with it
+    std::string answered_text(const Answered &answered, const std::string &gossip_key);
+    Answered answered_from(const std::string &text, const std::string &gossip_key, int64_t now);
+
     // Write the addresses of every other member, ansekai-firewall of root opens gossip and the calls of members to them.
     // A server that joins later is let in within a minute on every member, nobody lists addresses by hand
     // A name server that doesn't answer, or gives another address for a moment, closes nothing: an address stays for a while after it was seen last
@@ -30,13 +44,16 @@ namespace ansekai::network
     std::set<std::string> open_addresses(std::map<std::string, std::chrono::steady_clock::time_point> &seen, const std::optional<std::vector<std::string>> &found,
                                          const std::vector<std::string> &listed, std::chrono::steady_clock::time_point now);
 
+    // And the ones it answered from in the last day although its name leads somewhere else now. None while it answers where its name leads
+    std::set<std::string> answering_elsewhere(const Answered &answered, const std::optional<std::vector<std::string>> &found);
+
     // Run at start, after the settings are loaded
     // A main from before networks gets one, a new server with a join code in .env joins without the setup page
     void start(db::Database &database, const core::Config &config);
 
     // Make the network of a main that was just set up, inside the transaction of the setup
-    // The region comes from the setup, empty takes the one of .env
-    void create(db::Database &database, const core::Config &config, const std::string &region);
+    // The region comes from the setup, empty takes the one of .env, and so does whether new games open on this server
+    void create(db::Database &database, const core::Config &config, const std::string &region, bool takes_games = true);
 
     // The address of a member, a bare name is a domain behind TLS
     std::string url_of(const std::string &name);

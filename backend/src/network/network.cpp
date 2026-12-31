@@ -18,6 +18,7 @@
 #include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
 
+#include <arpa/inet.h>
 #include <curl/curl.h>
 #include <netdb.h>
 #include <openssl/crypto.h>
@@ -81,6 +82,11 @@ constexpr std::size_t kMaxName = 253;                    // The longest domain
 constexpr long kTimeoutSeconds = 10;
 constexpr std::chrono::seconds kLookupTimeout(3);       // For the addresses of all members together
 constexpr std::chrono::minutes kKeepAddress(10);         // An address a name no longer points to stays open this long, some names give their addresses in turns
+constexpr int64_t kKeepAnswered = 24 * 60 * 60;          // Seconds, one the member answered from stays this long when its name leads somewhere else
+constexpr int64_t kMaxAhead = 60;                        // Seconds, the clock may go back by this
+constexpr std::size_t kMaxAnswered = 4;                  // Addresses of one member that are remembered
+constexpr std::size_t kMaxAddresses = 8;                 // Of one member in the file, ansekai-firewall takes no file that is too long
+constexpr std::size_t kMarkSize = 16;                    // Letters of the hash of a key, enough to tell two of them apart
 
 namespace
 {
@@ -340,10 +346,11 @@ namespace
     }
 
     // Ask the main to admit this server. The code names the main and the key it signs with: an answer signed with another one is from somebody else
-    std::expected<json, Response> join_main(const Invite &invite, const std::string &name, const std::string &region, uint16_t gossip_port, const ansekai::auth::SigningKeys &own)
+    std::expected<json, Response> join_main(const Invite &invite, const std::string &name, const std::string &region, uint16_t gossip_port, const ansekai::auth::SigningKeys &own,
+                                            bool takes_games = true)
     {
         std::string request = json{{"network", invite.network}, {"invite", invite.secret}, {"name", name}, {"region", region}, {"gossipPort", gossip_port}, {"protocol", protocol_json()},
-                                   {"memberKey", own.public_key}}
+                                   {"memberKey", own.public_key}, {"takesGames", takes_games}}
                                   .dump();
         auto [status, text] = post_json(ansekai::network::url_of(invite.main) + "/api/network/join", request);
         json answer = ansekai::core::parse_json(text);
@@ -501,6 +508,14 @@ namespace
             return error_response(400, "invalid_region");
         }
 
+        // Who set the server up said whether new games open on it, one from before that question takes them
+        if (body.contains("takesGames") && !body["takesGames"].is_boolean())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        bool takes_games = body.value("takesGames", true);
+
         if (!database.query("SELECT 1 FROM network_removed WHERE name = $1", {name}).empty())
         {
             return error_response(409, "name_removed");
@@ -536,9 +551,9 @@ namespace
                 return error_response(403, "wrong_join_code");
             }
 
-            if (database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret, member_key, signs_keys) "
-                               "VALUES ($1, 'node', $2::int, $3, $4, $5, $6, true) ON CONFLICT (name) DO NOTHING RETURNING name",
-                               {name, std::to_string(gossip_port), region, certificate, ansekai::site::secrets::seal(secret), member_key})
+            if (database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret, member_key, signs_keys, takes_games) "
+                               "VALUES ($1, 'node', $2::int, $3, $4, $5, $6, true, $7) ON CONFLICT (name) DO NOTHING RETURNING name",
+                               {name, std::to_string(gossip_port), region, certificate, ansekai::site::secrets::seal(secret), member_key, takes_games ? "true" : "false"})
                     .empty())
             {
                 return error_response(409, "name_taken");
@@ -559,6 +574,7 @@ namespace
                              {"memberSecret", secret},
                              {"networkSecret", settings->network_secret},
                              {"scylla", scylla_json(*settings)},
+                             {"takesGames", takes_games},
                              {"protocol", protocol_json()},
                              {"members", members_json(database)}}
                             .dump()};
@@ -598,9 +614,20 @@ namespace
                                        ansekai::network::protocol::software(), ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest, 0,
                                        updating.active ? updating.deadline : 0, updating.rooms};
 
+        std::map<std::string, std::pair<bool, int64_t>> games; // Does it take new games, and how many live there
+
+        for (const auto &row : ansekai::db::thread_connection().query("SELECT m.name, m.takes_games, (SELECT count(*) FROM games g WHERE g.home = m.name AND g.deleted_at IS NULL) FROM network_members m"))
+        {
+            games[*row[0]] = {*row[1] == "t", std::stoll(*row[2])};
+        }
+
         for (auto &member : members)
         {
             auto found = health.find(member["name"].get<std::string>());
+            auto [takes, held] = games[member["name"].get<std::string>()];
+
+            member["takesGames"] = takes;
+            member["games"] = held;
 
             member["status"] = found != health.end() ? found->second.status : "unknown";
             member["lastSeen"] = found != health.end() ? found->second.last_seen : 0;
@@ -962,6 +989,39 @@ namespace
         ansekai::site::load(database);
 
         return {.body = json{{"transport", transport}}.dump()};
+    }
+
+    // New games open on this server, or go to the other ones of its region from now on. What lives there stays either way
+    Response admin_games(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = ansekai::core::parse_json(request.body);
+        std::string name = body.is_object() ? text_field(body, "name") : "";
+
+        if (!ansekai::auth::is_json(request) || name.empty() || !body.contains("takes") || !body["takes"].is_boolean())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        // Only the main picks the server of a game
+        if (ansekai::site::settings()->role != "main")
+        {
+            return error_response(409, "not_the_main");
+        }
+
+        bool takes = body["takes"].get<bool>();
+
+        // It waits for the games that are written there at this moment, after the answer none comes anymore
+        if (ansekai::db::thread_connection().query("UPDATE network_members SET takes_games = $1 WHERE name = $2 RETURNING 1", {takes ? "true" : "false", name}).empty())
+        {
+            return error_response(404, "member_not_found");
+        }
+
+        return {.body = json{{"name", name}, {"takesGames", takes}}.dump()};
     }
 
     // What the setup asked, but the admin account: the language, who opens the site, the landing page, the region and the name
@@ -1491,6 +1551,89 @@ void ansekai::network::configure(const core::Config &config)
 }
 
 /**
+ * An ip as the firewall takes it
+ */
+std::string ansekai::network::plain_ip(const std::string &ip)
+{
+    constexpr std::string_view kMapped = "::ffff:";
+
+    return ip.starts_with(kMapped) && ip.contains('.') ? ip.substr(kMapped.size()) : ip;
+}
+
+/**
+ * Drop the addresses that are too old, and all but the last few
+ */
+void ansekai::network::trim_answered(Answered &answered, int64_t now)
+{
+    // One from a clock that was ahead would stay for as long as that clock was
+    std::erase_if(answered, [now](const auto &entry) { return now - entry.second > kKeepAnswered || entry.second > now + kMaxAhead; });
+
+    while (answered.size() > kMaxAnswered)
+    {
+        answered.erase(std::ranges::min_element(answered, {}, &Answered::value_type::second));
+    }
+}
+
+/**
+ * The addresses a member answered from as text
+ */
+std::string ansekai::network::answered_text(const Answered &answered, const std::string &gossip_key)
+{
+    return json{{"key", ansekai::auth::sha256_hex(gossip_key).substr(0, kMarkSize)}, {"at", answered}}.dump();
+}
+
+/**
+ * And back
+ */
+ansekai::network::Answered ansekai::network::answered_from(const std::string &text, const std::string &gossip_key, int64_t now)
+{
+    json kept = ansekai::core::parse_json(text);
+    Answered answered;
+
+    if (!kept.is_object() || text_field(kept, "key") != ansekai::auth::sha256_hex(gossip_key).substr(0, kMarkSize) || !kept.contains("at") || !kept["at"].is_object())
+    {
+        return answered;
+    }
+
+    for (const auto &[ip, at] : kept["at"].items())
+    {
+        in6_addr parsed;
+
+        // Lines of a file for root, nothing but an ip gets there
+        if (at.is_number_integer() && (inet_pton(AF_INET, ip.c_str(), &parsed) == 1 || inet_pton(AF_INET6, ip.c_str(), &parsed) == 1))
+        {
+            answered[ip] = at.get<int64_t>();
+        }
+    }
+
+    trim_answered(answered, now);
+
+    return answered;
+}
+
+/**
+ * The addresses a member answers from although its name leads somewhere else
+ */
+std::set<std::string> ansekai::network::answering_elsewhere(const Answered &answered, const std::optional<std::vector<std::string>> &found)
+{
+    // Only the place it is at is written down again and again, so the last answer says where that is. While its name leads there any other address is
+    // one it left, or one somebody passes its packets through
+    if (found && !answered.empty())
+    {
+        int64_t last = std::ranges::max(answered | std::views::values);
+
+        if (std::ranges::all_of(answered, [&found, last](const auto &entry) { return entry.second < last || std::ranges::contains(*found, entry.first); }))
+        {
+            return {};
+        }
+    }
+
+    auto names = answered | std::views::keys;
+
+    return {names.begin(), names.end()};
+}
+
+/**
  * The addresses of a member that stay open
  */
 std::set<std::string> ansekai::network::open_addresses(std::map<std::string, std::chrono::steady_clock::time_point> &seen, const std::optional<std::vector<std::string>> &found,
@@ -1511,6 +1654,12 @@ std::set<std::string> ansekai::network::open_addresses(std::map<std::string, std
         }
 
         std::erase_if(seen, [now](const auto &entry) { return now - entry.second > kKeepAddress; });
+
+        // A name that leads somewhere else every minute fills no file
+        while (seen.size() > kMaxAddresses)
+        {
+            seen.erase(std::ranges::min_element(seen, {}, [](const auto &entry) { return entry.second; }));
+        }
     }
 
     auto names = seen | std::views::keys;
@@ -1539,10 +1688,13 @@ void ansekai::network::write_members(Database &database)
 
     // Every address a member name points to, v4 and v6: the firewall must know the one the member calls from. All names are asked at once
     std::vector<std::pair<std::string, std::future<sockets::Found>>> asked;
+    std::map<std::string, Answered> heard_at; // Where each of them answered in the last day
+    int64_t now = now_seconds();
 
-    for (const auto &row : database.query("SELECT name FROM network_members WHERE name <> $1", {settings->node_name}))
+    for (const auto &row : database.query("SELECT name, addresses::text FROM network_members WHERE name <> $1", {settings->node_name}))
     {
         asked.emplace_back(*row[0], sockets::lookup(host_of(*row[0]), 0, SOCK_DGRAM));
+        heard_at[*row[0]] = answered_from(*row[1], settings->gossip_key, now);
     }
 
     std::erase_if(addresses_seen, [&asked](const auto &entry) { return std::ranges::none_of(asked, [&entry](const auto &item) { return item.first == entry.first; }); });
@@ -1559,10 +1711,15 @@ void ansekai::network::write_members(Database &database)
         {
             char text[NI_MAXHOST];
 
+            if (found && found->size() >= kMaxAddresses)
+            {
+                break;
+            }
+
             if (getnameinfo(reinterpret_cast<const sockaddr *>(&address.value), address.size, text, sizeof(text), nullptr, 0, NI_NUMERICHOST) == 0)
             {
                 found = found ? std::move(found) : std::vector<std::string>();
-                found->push_back(text);
+                found->push_back(plain_ip(text));
             }
         }
 
@@ -1572,7 +1729,11 @@ void ansekai::network::write_members(Database &database)
             found.emplace();
         }
 
-        addresses.merge(open_addresses(addresses_seen[name], found, lines_of(before), std::chrono::steady_clock::now()));
+        // The file of before says nothing about whose address is whose, it only helps out for a member nothing is known of
+        const Answered &known = heard_at[name];
+
+        addresses.merge(open_addresses(addresses_seen[name], found, known.empty() ? lines_of(before) : std::vector<std::string>(), std::chrono::steady_clock::now()));
+        addresses.merge(answering_elsewhere(known, found));
     }
 
     std::string text = "# The addresses of the other members of the network, the server writes them and ansekai-firewall opens its ports to them\n";
@@ -2000,7 +2161,7 @@ void ansekai::network::start(Database &database, const Config &config)
 /**
  * Make the network of a main
  */
-void ansekai::network::create(Database &database, const Config &config, const std::string &region)
+void ansekai::network::create(Database &database, const Config &config, const std::string &region, bool takes_games)
 {
     std::string name = own_name(config);
     std::string chosen = clean_region(region.empty() ? config.region : region);
@@ -2020,9 +2181,9 @@ void ansekai::network::create(Database &database, const Config &config, const st
     std::string certificate = certify(keys.private_key, name, "main", chosen, own.public_key);
 
     database.query("UPDATE site_settings SET certificate = $1", {certificate});
-    database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, member_key) VALUES ($1, 'main', $2::int, $3, $4, $5) "
-                   "ON CONFLICT (name) DO UPDATE SET role = 'main', gossip_port = $2::int, region = $3, certificate = $4, member_key = $5",
-                   {name, std::to_string(config.gossip_port), chosen, certificate, own.public_key});
+    database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, member_key, takes_games) VALUES ($1, 'main', $2::int, $3, $4, $5, $6) "
+                   "ON CONFLICT (name) DO UPDATE SET role = 'main', gossip_port = $2::int, region = $3, certificate = $4, member_key = $5, takes_games = $6",
+                   {name, std::to_string(config.gossip_port), chosen, certificate, own.public_key, takes_games ? "true" : "false"});
 
     // Games made before the setup were always here
     database.query("UPDATE games SET home = $1, region = $2 WHERE home = ''", {name, chosen});
@@ -2059,8 +2220,13 @@ Response ansekai::network::setup_node(const json &body, const Config &config)
         return error_response(400, "invalid_region");
     }
 
+    if (body.contains("takesGames") && !body["takesGames"].is_boolean())
+    {
+        return error_response(400, "invalid_request");
+    }
+
     auto own = ansekai::auth::signing_keys();
-    auto answer = join_main(*invite, name, region, config.gossip_port, own);
+    auto answer = join_main(*invite, name, region, config.gossip_port, own, body.value("takesGames", true));
 
     if (!answer)
     {
@@ -2072,7 +2238,10 @@ Response ansekai::network::setup_node(const json &body, const Config &config)
         return error_response(404, "not_found");
     }
 
-    return {.status = 201, .body = json{{"network", invite->network}, {"name", name}, {"members", (*answer)["members"]}}.dump()};
+    // A main from before the question sends new games here whatever was picked, the setup page says so
+    bool takes_games = !answer->contains("takesGames") || (*answer)["takesGames"] != json(false);
+
+    return {.status = 201, .body = json{{"network", invite->network}, {"name", name}, {"members", (*answer)["members"]}, {"takesGames", takes_games}}.dump()};
 }
 
 /**
@@ -2107,5 +2276,6 @@ void ansekai::network::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/network/lift", [](const Request &request) { return node_lift(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/scylla", [](const Request &request) { return admin_scylla(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/transport", [](const Request &request) { return admin_transport(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/games", [](const Request &request) { return admin_games(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/setup", [](const Request &request) { return admin_setup(request); }, RouteMode::Blocking);
 }

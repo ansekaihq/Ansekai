@@ -599,7 +599,7 @@ namespace
         return {.body = json{{"jamGames", true}, {"mail", true}, {"plans", true}}.dump()};
     }
 
-    // Every region with its servers, the panel offers them when a game is created
+    // Every region with its servers that take new games, the panel offers them when a game is created
     Response regions(const Request &request)
     {
         if (!ansekai::auth::request_user(request))
@@ -612,7 +612,7 @@ namespace
         std::map<std::string, std::pair<int, int>> counts; // Servers, healthy ones
         std::map<std::string, std::string> probes;         // A healthy server of the region, the browser times a ping to it
 
-        for (const auto &row : ansekai::db::thread_connection().query("SELECT name, region FROM network_members WHERE region <> '' ORDER BY joined_at"))
+        for (const auto &row : ansekai::db::thread_connection().query("SELECT name, region FROM network_members WHERE region <> '' AND takes_games ORDER BY joined_at"))
         {
             auto found = health.find(*row[0]);
             bool self = *row[0] == settings->node_name;
@@ -637,7 +637,8 @@ namespace
             list.push_back({{"name", name}, {"servers", count.first}, {"healthy", count.second}, {"probe", probe != probes.end() ? json(probe->second) : json(nullptr)}});
         }
 
-        return {.body = json{{"regions", list}, {"default", settings->region}}.dump()};
+        // A server that isn't in a network yet keeps every game
+        return {.body = json{{"regions", list}, {"default", ansekai::network::homes::default_region(ansekai::db::thread_connection())}, {"open", !list.empty() || settings->network_id.empty()}}.dump()};
     }
 
     // The file browser of the panel moves files with the home itself, the main can't carry a stream
@@ -1210,20 +1211,39 @@ std::expected<Placement, Response> ansekai::network::homes::place(Database &data
         return Placement{settings->node_name, settings->region};
     }
 
-    std::string wanted = region.empty() ? settings->region : ansekai::network::clean_region(region);
+    std::string open = default_region(database);
+    std::string wanted = region.empty() ? open : ansekai::network::clean_region(region);
 
-    if (wanted.empty())
+    if (wanted.empty() && !region.empty())
     {
         return std::unexpected(error_response(400, "invalid_region"));
     }
 
+    if (open.empty())
+    {
+        return std::unexpected(error_response(409, "new_games_closed"));
+    }
+
     auto rows = database.query("SELECT m.name, (SELECT count(*) FROM games g WHERE g.home = m.name) AS games FROM network_members m "
-                               "WHERE m.region = $1 ORDER BY games, m.joined_at, m.name",
+                               "WHERE m.region = $1 AND m.takes_games ORDER BY games, m.joined_at, m.name",
                                {wanted});
 
     if (rows.empty())
     {
-        return std::unexpected(error_response(400, "unknown_region"));
+        if (database.query("SELECT 1 FROM network_members WHERE region = $1 LIMIT 1", {wanted}).empty())
+        {
+            return std::unexpected(error_response(400, "unknown_region"));
+        }
+
+        // A program that asks for a region doesn't always know the list, so the ones that take new games come with the answer
+        json regions = json::array();
+
+        for (const auto &row : database.query("SELECT DISTINCT region FROM network_members WHERE takes_games AND region <> '' ORDER BY region"))
+        {
+            regions.push_back(*row[0]);
+        }
+
+        return std::unexpected(Response{.status = 409, .body = json{{"error", "region_closed"}, {"regions", regions}}.dump()});
     }
 
     // A member gossip saw alive, or this server; one that missed pings lately, or that nobody heard from since it joined, only when no other is there
@@ -1254,6 +1274,32 @@ std::expected<Placement, Response> ansekai::network::homes::place(Database &data
     }
 
     return std::unexpected(error_response(503, "region_down"));
+}
+
+/**
+ * Does a member still take new games
+ */
+bool ansekai::network::homes::hold(Database &database, const Placement &placement)
+{
+    return ansekai::site::settings()->network_id.empty() ||
+           !database.query("SELECT 1 FROM network_members WHERE name = $1 AND region = $2 AND takes_games FOR SHARE", {placement.name, placement.region}).empty();
+}
+
+/**
+ * The region of a game that names none
+ */
+std::string ansekai::network::homes::default_region(Database &database)
+{
+    auto settings = ansekai::site::settings();
+
+    if (settings->network_id.empty())
+    {
+        return settings->region;
+    }
+
+    auto rows = database.query("SELECT region FROM network_members WHERE takes_games AND region <> '' ORDER BY (region = $1) DESC, joined_at, name LIMIT 1", {settings->region});
+
+    return rows.empty() ? "" : *rows.front()[0];
 }
 
 /**

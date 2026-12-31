@@ -188,6 +188,7 @@ namespace
         auto is_public = body.find("public");
         auto landing = body.find("landing");
         auto unlimited = body.find("unlimited"); // Can be left out, plans then work as usual
+        auto takes_games = body.find("takesGames"); // And so can this, new games open on this server then
 
         if (!valid_username(username))
         {
@@ -206,7 +207,7 @@ namespace
         }
 
         if (!known_language(language) || is_public == body.end() || !is_public->is_boolean() || landing == body.end() || !landing->is_boolean() ||
-            (unlimited != body.end() && !unlimited->is_boolean()))
+            (unlimited != body.end() && !unlimited->is_boolean()) || (takes_games != body.end() && !takes_games->is_boolean()))
         {
             return error_response(400, "invalid_request");
         }
@@ -232,7 +233,7 @@ namespace
             return error_response(409, "username_taken");
         }
 
-        ansekai::network::create(database, config, text_field(body, "region"));
+        ansekai::network::create(database, config, text_field(body, "region"), takes_games == body.end() || takes_games->get<bool>());
         transaction.commit();
         ansekai::site::load(database);
 

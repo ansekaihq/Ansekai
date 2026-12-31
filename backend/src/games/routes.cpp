@@ -149,7 +149,8 @@ namespace
 
         // The region is picked once, the game stays on a server of it for life
         auto &database = ansekai::db::thread_connection();
-        auto home = ansekai::network::homes::place(database, text_field(body, "region"));
+        std::string region = text_field(body, "region");
+        auto home = ansekai::network::homes::place(database, region);
 
         if (!home)
         {
@@ -171,6 +172,17 @@ namespace
             return error_response(409, "jam_place_taken");
         case CreateGame::Done:
             break;
+        }
+
+        // The admin may have switched the server off, taken it out or renamed its region while the game waited for the account
+        while (!ansekai::network::homes::hold(database, *home))
+        {
+            home = ansekai::network::homes::place(database, region);
+
+            if (!home)
+            {
+                return home.error();
+            }
         }
 
         bool remote = home->name != ansekai::site::settings()->node_name;

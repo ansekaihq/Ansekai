@@ -29,6 +29,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <set>
 #include <unordered_set>
 #include <utility>
@@ -59,7 +60,14 @@ constexpr std::size_t kMaxPacket = 1400;                      // Fits in one fra
 constexpr std::size_t kMaxAsked = 8;                          // Names a member asks for in one packet
 constexpr std::size_t kMaxSoftware = 64;                      // Letters of the name of a build
 constexpr std::chrono::seconds kLookupTimeout(5);             // For a name server
-constexpr std::chrono::minutes kLookAgain(1);                 // How often the name of a member that is down is looked up, it may have moved
+constexpr std::chrono::seconds kSilent(30);                   // This server heard nothing from a member for this long, whatever the others say about it
+constexpr std::chrono::seconds kLookAgain(20);                // Then its name is looked up this often, it may have moved
+constexpr std::chrono::minutes kLookAtAll(10);                // And of one it hears, it may be somewhere else than its name leads
+constexpr Clock::time_point kNever(-std::chrono::hours(24));  // Before the clock began, a machine that just started counts from zero
+constexpr std::chrono::seconds kTryTime(1);                   // The addresses of a member have this long to answer beside each other
+constexpr std::size_t kMaxTries = 8;                          // Addresses of a member that are asked at once
+constexpr std::size_t kMaxNamed = 3;                          // Addresses of a name that are looked at
+constexpr int64_t kWriteAnswered = 5 * 60;                    // Seconds, an address that answers all the time is written down this often
 constexpr uint64_t kUnwritten = 1000;                         // Incarnations of the last run that may not have reached the database
 constexpr int64_t kMaxAhead = 7 * 24 * 60 * 60 * 1000LL;      // A clock that was wrong by more than a week isn't believed when others tell about it
 constexpr uint64_t kHighest = uint64_t{1} << 62;              // No clock ever gives a number like this, the database keeps the ones below it
@@ -77,11 +85,21 @@ constexpr unsigned kBufferSize = 4096;
 
 namespace
 {
+    namespace sockets = ansekai::network::sockets;
+
     enum class Status
     {
         Alive,
         Suspect,
         Dead
+    };
+
+    // An address a member may be at, it got a ping of its own
+    struct Try
+    {
+        Address address;
+        uint64_t seq;
+        bool answered = false;
     };
 
     struct Member
@@ -91,11 +109,17 @@ namespace
         uint16_t port = 0;
         Status status = Status::Alive;
         uint64_t incarnation = 0; // Only the member raises it, a higher one is newer news about it
-        std::optional<Address> address;
+        std::optional<Address> address;                     // Where it is pinged
+        std::vector<Address> named;                         // Where its name leads, as the name server said last
+        std::vector<Try> tries;                             // Other addresses that were asked beside the one above, settle() picks one
+        Clock::time_point tried;
+        ansekai::network::Answered answered;                // Where it answered a ping of this server, the firewall keeps these open
+        std::optional<std::future<sockets::Found>> lookup;  // Its name, on its way
+        Clock::time_point looked = kNever;
+        Clock::time_point heard = kNever;                   // Its last packet
+        bool greet = false;                                 // Known from before the start, it gets the whole list once it has an address
         Clock::time_point suspect_since;
         int64_t last_seen = 0;
-        bool resolving = false;
-        Clock::time_point looked;                           // When its name was looked up again while it was down
         std::string certificate;                            // JSON, the main signed its name, role and region
         std::string key;                                    // From the certificate, empty for a member from before member keys
         std::string stamp;                                  // Its own signature on its last alive, passed on with the news
@@ -231,8 +255,9 @@ namespace
         std::vector<std::string> order = {}; // Members are pinged in a shuffled order, each one within a round of the list
         std::size_t next = 0;
         uint64_t rounds = 0;
-        uint64_t seq = 0;
+        uint64_t seq = 0;              // Begins somewhere else on every server: the answer to the ping of another one is no answer here
         std::optional<std::pair<std::string, uint64_t>> probe = {};
+        Address probed_at = {};        // Where the ping of the probe went
         std::string probed_with = {};  // The certificate of this server in the ping of the probe, empty when it went without
         bool acked = false;
         std::map<uint64_t, Relay> relays = {};
@@ -390,24 +415,25 @@ namespace
         return std::string(name.substr(0, name.find(':')));
     }
 
-    // The first address a lookup gives until then, with the port of gossip
-    std::optional<Address> first_of(std::future<ansekai::network::sockets::Found> &lookup, uint16_t port, Clock::time_point until)
+    bool same(const Address &left, const Address &right)
     {
-        if (lookup.wait_until(until) != std::future_status::ready)
-        {
-            return std::nullopt;
-        }
-
-        auto found = lookup.get();
-
-        return !found || found->empty() ? std::nullopt : std::optional(Address(Address(reinterpret_cast<const sockaddr *>(&found->front().value), found->front().size).ip(), port));
+        return left.port() == right.port() && left.v6() == right.v6() && left.ip() == right.ip();
     }
 
-    std::optional<Address> resolve(const std::string &name, uint16_t port, bool v6)
+    bool is_named(const Member &member, const Address &address)
     {
-        auto lookup = ansekai::network::sockets::lookup(host_of(name), port, SOCK_DGRAM, v6 ? AF_INET6 : AF_INET);
+        return std::ranges::any_of(member.named, [&address](const Address &one) { return same(one, address); });
+    }
 
-        return first_of(lookup, port, Clock::now() + kLookupTimeout);
+    // The address of an ip for the socket of gossip, none when it can't reach that family
+    std::optional<Address> reachable(const std::string &ip, uint16_t port, bool v6)
+    {
+        if (ip.contains(':'))
+        {
+            return v6 ? std::optional(Address(ip, port)) : std::nullopt;
+        }
+
+        return Address(v6 ? "::ffff:" + ip : ip, port);
     }
 
     std::string mac(const State &state, std::string_view body, const std::string &key)
@@ -633,8 +659,10 @@ namespace
             ansekai::db::Transaction transaction(database);
 
             // A member taken out while this waited stays out, and the name of one that was forgotten stays free
-            database.query("INSERT INTO network_members (name, role, gossip_port, status, region, certificate) "
-                           "SELECT $1, $2, $3::int, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM network_removed WHERE name = $1) "
+            // One that joined has its row with what was said about new games. One without a row, after an older copy of the database was put back, gets none
+            // until the admin says so
+            database.query("INSERT INTO network_members (name, role, gossip_port, status, region, certificate, takes_games) "
+                           "SELECT $1, $2, $3::int, $4, $5, $6, false WHERE NOT EXISTS (SELECT 1 FROM network_removed WHERE name = $1) "
                            "AND NOT EXISTS (SELECT 1 FROM network_forgotten WHERE member_key = $7) "
                            "ON CONFLICT (name) DO UPDATE SET role = $2, status = $4, last_seen = now(), "
                            "region = CASE WHEN $5 = '' THEN network_members.region ELSE $5 END, "
@@ -661,12 +689,98 @@ namespace
 
     void suspect(State &state, const std::string &name);
 
-    // A member we only know by name gets its address from DNS, off the loop
+    // Ask an address whether a member is there, and the one in use with it. What a name server says and where a packet came from are only hints:
+    // the first may be wrong for a while, and a packet that somebody saw on its way can be sent again from anywhere. Who answers a ping has the key of the member
+    void try_address(State &state, const std::string &name, const Address &address)
+    {
+        Member &member = state.members.at(name);
+        auto ask = [&state, &name, &member](const Address &to)
+        {
+            uint64_t seq = ++state.seq;
+
+            member.tries.push_back({to, seq});
+            send(state, state.port, to, {{"t", "ping"}, {"q", seq}}, name, false);
+        };
+
+        if (member.tries.size() >= kMaxTries || std::ranges::any_of(member.tries, [&address](const Try &one) { return same(one.address, address); }))
+        {
+            return;
+        }
+
+        if (member.tries.empty())
+        {
+            member.tried = Clock::now();
+
+            if (member.address && !same(*member.address, address))
+            {
+                ask(*member.address);
+            }
+        }
+
+        ask(address);
+    }
+
+    // A member answered a ping where the ping went, signed, and that is where it is. Written down now and then: the firewall and the next start of this
+    // server read it
+    void note_answer(State &state, const std::string &name, Member &member, const Address &from)
+    {
+        std::string ip = ansekai::network::plain_ip(from.ip());
+        int64_t now = now_ms() / 1000;
+
+        if (auto known = member.answered.find(ip); known != member.answered.end() && now - known->second < kWriteAnswered && now >= known->second)
+        {
+            return;
+        }
+
+        member.answered[ip] = now;
+        ansekai::network::trim_answered(member.answered, now);
+        state.worker.push([name, text = ansekai::network::answered_text(member.answered, state.key)]
+        {
+            ansekai::db::thread_connection().query("UPDATE network_members SET addresses = $1::jsonb WHERE name = $2", {text, name});
+        });
+    }
+
+    // Pick among the addresses that answered: the one the name leads to, then the one in use. Another one takes over only when neither says a word,
+    // so a member that passes the packets of another one on doesn't become its address
+    void settle(State &state, const std::string &name, Member &member)
+    {
+        if (member.tries.empty() || Clock::now() - member.tried < kTryTime)
+        {
+            return;
+        }
+
+        auto rank = [&member](const Try &one)
+        {
+            return !one.answered ? 0 : is_named(member, one.address) ? 3 : member.address && same(*member.address, one.address) ? 2 : 1;
+        };
+        auto best = std::ranges::max_element(member.tries, {}, rank);
+
+        if (rank(*best) > 0)
+        {
+            if (!member.address || !same(*member.address, best->address))
+            {
+                std::cerr << "gossip: " << name << " answers at " << best->address.ip() << ", it was " << (member.address ? member.address->ip() : "nowhere") << std::endl;
+                member.address = best->address;
+            }
+
+            note_answer(state, name, member, best->address);
+        }
+
+        member.tries.clear();
+    }
+
+    void look_up(const State &state, const std::string &name, Member &member)
+    {
+        member.looked = Clock::now();
+        member.lookup = sockets::lookup(host_of(name), member.port, SOCK_DGRAM, state.v6 ? AF_INET6 : AF_INET);
+    }
+
+    // A member we only know by name gets its address from the name server
     void learn_address(State &state, const std::string &name)
     {
-        auto &member = state.members.at(name);
+        Member &member = state.members.at(name);
 
-        if (member.address || member.resolving)
+        if (member.address || member.lookup)
         {
             return;
         }
@@ -675,70 +789,141 @@ namespace
         if (member.port == 0)
         {
             suspect(state, name);
-            return;
         }
-
-        member.resolving = true;
-        state.worker.push([&state, name, port = member.port, v6 = state.v6]
+        else if (Clock::now() - member.looked >= kLookAgain)
         {
-            auto address = resolve(name, port, v6);
-
-            state.loop.post([&state, name, address]
-            {
-                auto member = state.members.find(name);
-
-                if (member != state.members.end())
-                {
-                    member->second.resolving = false;
-
-                    if (!member->second.address && address)
-                    {
-                        member->second.address = address;
-                    }
-
-                    // A name that leads nowhere can't be pinged, it would stay alive for ever; a member that lives says so itself
-                    if (!member->second.address)
-                    {
-                        suspect(state, name);
-                    }
-                }
-            });
-        });
+            look_up(state, name, member);
+        }
     }
 
-    // A member that is down may be somewhere else by now. One that lives says so from where it is, unless this server moved at the same time
-    void look_again(State &state, const std::string &name)
+    // The answer of the name server for a member, nothing when there was none
+    void take_lookup(State &state, const std::string &name, const sockets::Found &found)
     {
-        auto &member = state.members.at(name);
+        Member &member = state.members.at(name);
+        bool silent = Clock::now() - member.heard >= kSilent;
 
-        if (member.resolving || member.port == 0 || Clock::now() - member.looked < kLookAgain)
+        if (found)
         {
+            member.named.clear();
+
+            for (const sockets::Address &address : *found | std::views::take(kMaxNamed))
+            {
+                member.named.emplace_back(Address(reinterpret_cast<const sockaddr *>(&address.value), address.size).ip(), member.port);
+            }
+        }
+
+        std::vector<Address> others = member.named;
+
+        // While it says nothing it may also be where it answered before: its name leads somewhere else for a while when a page stands in front of it
+        if (silent || !member.address)
+        {
+            for (const auto &[ip, at] : member.answered)
+            {
+                if (auto address = reachable(ip, member.port, state.v6))
+                {
+                    others.push_back(*address);
+                }
+            }
+        }
+
+        if (!member.address && !others.empty())
+        {
+            member.address = others.front();
+        }
+
+        // A name that leads nowhere can't be pinged, it would stay alive for ever; a member that lives says so itself
+        if (!member.address)
+        {
+            suspect(state, name);
             return;
         }
 
-        member.looked = Clock::now();
-        member.resolving = true;
-        state.worker.push([&state, name, port = member.port, v6 = state.v6]
+        if (std::exchange(member.greet, false))
         {
-            auto address = resolve(name, port, v6);
+            send_all(state, state.port, *member.address, name, "sync");
+        }
 
-            state.loop.post([&state, name, address]
+        if (silent || !is_named(member, *member.address))
+        {
+            for (const Address &address : others)
             {
-                auto member = state.members.find(name);
+                try_address(state, name, address);
+            }
+        }
+    }
 
-                if (member == state.members.end())
+    // Once a round: what the name servers said, which address of a member it is, and the next name. A member that lives says so from where it is, but
+    // its packets may not come in before this server wrote to it, a firewall on the way only lets answers through
+    void find_members(State &state)
+    {
+        auto now = Clock::now();
+        std::pair<const std::string, Member> *due = nullptr;
+
+        for (auto &entry : state.members)
+        {
+            auto &[name, member] = entry;
+
+            settle(state, name, member);
+
+            if (member.lookup)
+            {
+                bool ready = member.lookup->wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+
+                if (ready || now - member.looked >= kLookupTimeout)
                 {
-                    return;
+                    auto found = ready ? member.lookup->get() : std::nullopt;
+
+                    member.lookup.reset();
+                    take_lookup(state, name, found);
                 }
+            }
+            else if (member.port != 0 && now - member.looked >= (!member.address || now - member.heard >= kSilent ? std::chrono::seconds(kLookAgain) : std::chrono::seconds(kLookAtAll)) &&
+                     (due == nullptr || member.looked < due->second.looked))
+            {
+                due = &entry;
+            }
+        }
 
-                member->second.resolving = false;
+        // One a round is enough for a member that moved, and a network where many are down asks no more than that
+        if (due != nullptr)
+        {
+            look_up(state, due->first, due->second);
+        }
+    }
 
-                if (address && member->second.status == Status::Dead)
+    // A member that is out keeps no place: an address it had isn't the one of another member, unless the name of that one leads there
+    void take_away(State &state, const std::string &name)
+    {
+        auto gone = state.members.find(name);
+
+        if (gone != state.members.end())
+        {
+            std::set<std::string> its;
+
+            for (const auto &[ip, at] : gone->second.answered)
+            {
+                its.insert(ip);
+            }
+
+            if (gone->second.address)
+            {
+                its.insert(ansekai::network::plain_ip(gone->second.address->ip()));
+            }
+
+            state.members.erase(gone);
+
+            for (auto &[other, member] : state.members)
+            {
+                if (member.address && its.contains(ansekai::network::plain_ip(member.address->ip())) && !is_named(member, *member.address))
                 {
-                    member->second.address = address;
+                    member.address.reset();
+                    member.looked = kNever;
                 }
-            });
-        });
+            }
+        }
+
+        std::erase_if(state.broadcasts, [&name](const Broadcast &broadcast) { return broadcast.update.name == name; });
+        publish(state);
     }
 
     void tell(State &state, const Update &update)
@@ -913,6 +1098,7 @@ namespace
         {
             member.port = update.port;
             member.address.reset();
+            member.looked = kNever;
         }
 
         // Every change of a member goes in the log: a member that comes and goes shows when, and who said so
@@ -968,16 +1154,16 @@ namespace
         }
     }
 
-    // What the database remembers, on the worker: first the incarnation, this server takes part from then on, then the members with their addresses.
-    // The whole list is traded with each of them
-    void remember(State &state, uint16_t port, const std::string &name, bool v6)
+    // What the database remembers, on the worker: the incarnation, this server takes part from then on, and the members with where they answered before.
+    // Their names are looked up then, the whole list is traded with each of them
+    void remember(State &state, const std::string &name)
     {
         auto &database = ansekai::db::thread_connection();
 
         // Higher after every restart, news from before it is older. The clock alone doesn't promise that, it may have been ahead the last time
         auto kept = database.query("UPDATE site_settings SET gossip_incarnation = GREATEST($1::bigint, gossip_incarnation + $2::bigint) RETURNING gossip_incarnation",
                                    {std::to_string(now_ms()), std::to_string(kUnwritten)});
-        auto rows = database.query("SELECT name, role, gossip_port, status, region, certificate FROM network_members WHERE name <> $1", {name});
+        auto rows = database.query("SELECT name, role, gossip_port, status, region, certificate, addresses::text FROM network_members WHERE name <> $1", {name});
         std::set<std::string> removed;
 
         for (const auto &row : database.query("SELECT name FROM network_removed"))
@@ -985,11 +1171,11 @@ namespace
             removed.insert(*row[0]);
         }
 
-        std::vector<Update> remembered;
+        std::vector<std::pair<Update, std::string>> remembered;
 
         for (const auto &row : rows)
         {
-            remembered.push_back({*row[0], *row[1], *row[4], static_cast<uint16_t>(std::stoi(*row[2])), parse_status(*row[3]).value_or(Status::Alive), 0, *row[5]});
+            remembered.emplace_back(Update{*row[0], *row[1], *row[4], static_cast<uint16_t>(std::stoi(*row[2])), parse_status(*row[3]).value_or(Status::Alive), 0, *row[5]}, *row[6]);
         }
 
         state.loop.post([&state, remembered, removed = std::move(removed), incarnation = std::stoull(*kept.front()[0])]
@@ -1003,73 +1189,37 @@ namespace
                 apply(state, update);
             }
 
-            for (const Update &update : remembered)
+            // All names at once, a name server that doesn't answer holds this up only once
+            for (const auto &[update, addresses] : remembered)
             {
                 auto [found, added] = state.members.try_emplace(update.name);
+                Member &member = found->second;
 
                 if (added)
                 {
-                    found->second.role = update.role;
-                    found->second.region = update.region;
-                    found->second.port = update.port;
+                    member.role = update.role;
+                    member.region = update.region;
+                    member.port = update.port;
 
                     // Nobody knows since when it was in doubt, it gets the time to answer that any other has
-                    found->second.status = update.status == Status::Suspect ? Status::Alive : update.status;
-                    found->second.resolving = update.port != 0; // Its address comes next
-                    set_certificate(found->second, update.certificate);
+                    member.status = update.status == Status::Suspect ? Status::Alive : update.status;
+                    member.answered = ansekai::network::answered_from(addresses, state.key, now_ms() / 1000);
+                    member.greet = true;
+                    set_certificate(member, update.certificate);
+
+                    if (member.port != 0)
+                    {
+                        look_up(state, update.name, member);
+                    }
                 }
             }
 
             publish(state);
         });
-
-        // All names at once, a name server that doesn't answer holds this up only once
-        std::vector<std::future<ansekai::network::sockets::Found>> lookups;
-
-        for (const Update &update : remembered)
-        {
-            lookups.push_back(ansekai::network::sockets::lookup(host_of(update.name), update.port, SOCK_DGRAM, v6 ? AF_INET6 : AF_INET));
-        }
-
-        auto until = Clock::now() + kLookupTimeout;
-        std::vector<std::pair<std::string, std::optional<Address>>> addresses;
-
-        for (std::size_t index = 0; index < remembered.size(); index++)
-        {
-            uint16_t member_port = remembered[index].port;
-
-            addresses.emplace_back(remembered[index].name, member_port == 0 ? std::nullopt : first_of(lookups[index], member_port, until));
-        }
-
-        state.loop.post([&state, port, addresses = std::move(addresses)]
-        {
-            for (const auto &[name, address] : addresses)
-            {
-                auto member = state.members.find(name);
-
-                if (member == state.members.end())
-                {
-                    continue;
-                }
-
-                member->second.resolving = false;
-
-                // One that wrote meanwhile is where its packet came from
-                if (!member->second.address)
-                {
-                    member->second.address = address;
-                }
-
-                if (member->second.address)
-                {
-                    send_all(state, port, *member->second.address, name, "sync");
-                }
-            }
-        });
     }
 
     // Take part once this server has a network
-    void start(State &state, uint16_t port)
+    void start(State &state)
     {
         auto settings = ansekai::site::settings();
 
@@ -1094,11 +1244,11 @@ namespace
         state.private_key = settings->member_private;
         state.signs = !state.private_key.empty() && key_in(state.certificate) == settings->member_public;
 
-        state.worker.push([&state, port, name = state.name, v6 = state.v6]
+        state.worker.push([&state, name = state.name]
         {
             try
             {
-                remember(state, port, name, v6);
+                remember(state, name);
             }
             catch (const std::exception &)
             {
@@ -1111,7 +1261,7 @@ namespace
 
     std::optional<std::string> pick(State &state)
     {
-        auto reachable = [](const Member &member) { return member.address.has_value(); };
+        auto has_address = [](const Member &member) { return member.address.has_value(); };
 
         if (++state.rounds % kDeadProbeEvery == 0)
         {
@@ -1119,7 +1269,7 @@ namespace
 
             for (const auto &[name, member] : state.members)
             {
-                if (member.status == Status::Dead && reachable(member))
+                if (member.status == Status::Dead && has_address(member))
                 {
                     dead.push_back(name);
                 }
@@ -1127,11 +1277,7 @@ namespace
 
             if (!dead.empty())
             {
-                const std::string &chosen = dead[std::uniform_int_distribution<std::size_t>(0, dead.size() - 1)(state.random)];
-
-                look_again(state, chosen);
-
-                return chosen;
+                return dead[std::uniform_int_distribution<std::size_t>(0, dead.size() - 1)(state.random)];
             }
         }
 
@@ -1142,7 +1288,7 @@ namespace
                 const std::string &name = state.order[state.next++];
                 auto member = state.members.find(name);
 
-                if (member != state.members.end() && member->second.status != Status::Dead && reachable(member->second))
+                if (member != state.members.end() && member->second.status != Status::Dead && has_address(member->second))
                 {
                     return name;
                 }
@@ -1153,7 +1299,7 @@ namespace
 
             for (auto &[name, member] : state.members)
             {
-                if (!reachable(member))
+                if (!has_address(member))
                 {
                     learn_address(state, name);
                 }
@@ -1171,7 +1317,7 @@ namespace
     {
         if (!state.ready)
         {
-            start(state, port);
+            start(state);
             return;
         }
 
@@ -1197,6 +1343,13 @@ namespace
             state.previous_key = state.key;
             state.previous_until = Clock::now() + kOldKeyFor;
             state.key = settings->gossip_key;
+
+            // Who answered under the old key may have been helped by the server that is out now: every member shows again where it is
+            for (auto &[name, member] : state.members)
+            {
+                member.answered.clear();
+                member.looked = kNever;
+            }
         }
 
         state.public_key = settings->ticket_public;
@@ -1229,6 +1382,7 @@ namespace
         }
 
         std::erase_if(state.relays, [now](const auto &relay) { return now - relay.second.started > kProbePeriod; });
+        find_members(state);
 
         if (auto target = pick(state))
         {
@@ -1236,7 +1390,8 @@ namespace
 
             state.probe = {*target, seq};
             state.acked = false;
-            state.probed_with = send(state, port, *state.members.at(*target).address, {{"t", "ping"}, {"q", seq}}, *target, true) ? state.certificate : "";
+            state.probed_at = *state.members.at(*target).address;
+            state.probed_with = send(state, port, state.probed_at, {{"t", "ping"}, {"q", seq}}, *target, true) ? state.certificate : "";
 
             // No answer soon, a few others try, the target may only be cut off from this server
             state.indirect.after(kAckTimeout, [&state, port, target = *target, seq]
@@ -1402,11 +1557,22 @@ namespace
             send(state, port, packet.from, {{"t", "who"}, {"x", unknown}}, from, false);
         }
 
-        // The sender is reachable where its packet came from, that beats any DNS
+        // Where its packet came from is where it is when nothing better is known, any other place has to answer first
         if (auto sender = state.members.find(from); sender != state.members.end())
         {
-            sender->second.address = packet.from;
-            sender->second.last_seen = now_ms();
+            Member &member = sender->second;
+
+            member.heard = now;
+            member.last_seen = now_ms();
+
+            if (!member.address)
+            {
+                member.address = packet.from;
+            }
+            else if (!same(*member.address, packet.from))
+            {
+                try_address(state, from, packet.from);
+            }
         }
 
         if (type == "ping")
@@ -1415,14 +1581,33 @@ namespace
         }
         else if (type == "ack")
         {
+            auto member = state.members.find(from);
+
+            // From the address that was asked, under its own number: the same packet sent on by somebody else is no answer
+            if (member != state.members.end())
+            {
+                for (Try &one : member->second.tries)
+                {
+                    one.answered = one.answered || (one.seq == seq && same(one.address, packet.from));
+                }
+            }
+
             if (state.probe && state.probe->second == seq)
             {
                 state.acked = true;
 
-                // Its own answer to a ping with the certificate: it has it now
-                if (auto member = state.members.find(from); from == state.probe->first && member != state.members.end() && !state.probed_with.empty())
+                if (from == state.probe->first && member != state.members.end())
                 {
-                    member->second.holds = state.probed_with;
+                    if (same(state.probed_at, packet.from))
+                    {
+                        note_answer(state, from, member->second, packet.from);
+                    }
+
+                    // Its own answer to a ping with the certificate: it has it now
+                    if (!state.probed_with.empty())
+                    {
+                        member->second.holds = state.probed_with;
+                    }
                 }
             }
             else if (auto relay = state.relays.find(seq); relay != state.relays.end())
@@ -1475,6 +1660,7 @@ void ansekai::network::gossip::run(const Config &config)
 
     state.peer = config.peer_port;
     state.port = config.gossip_port;
+    state.seq = state.random() >> 2;
     uint16_t port = config.gossip_port;
 
     Clock::time_point told; // Outside of the callback, the socket calls copies of it
@@ -1586,9 +1772,7 @@ void ansekai::network::gossip::forget(const std::string &name)
         if (active_state != nullptr)
         {
             active_state->removed.insert(name);
-            active_state->members.erase(name);
-            std::erase_if(active_state->broadcasts, [&name](const Broadcast &broadcast) { return broadcast.update.name == name; });
-            publish(*active_state);
+            take_away(*active_state, name);
         }
     });
 }
@@ -1609,9 +1793,7 @@ void ansekai::network::gossip::drop(const std::string &name)
     {
         if (active_state != nullptr)
         {
-            active_state->members.erase(name);
-            std::erase_if(active_state->broadcasts, [&name](const Broadcast &broadcast) { return broadcast.update.name == name; });
-            publish(*active_state);
+            take_away(*active_state, name);
         }
     });
 }

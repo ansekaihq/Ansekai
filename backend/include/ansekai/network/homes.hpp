@@ -99,8 +99,16 @@ namespace ansekai::network::homes
     // Remember who is in the network: when a member joins or is taken out, and in the jobs of run()
     void load_members(db::Database &database);
 
-    // Pick the healthy member of a region with the fewest games, empty region means the region of this server
+    // Pick the healthy member of a region with the fewest games among those that take new ones. Without a region it is the one of this server, or the
+    // region whose server is here the longest while none of this one takes new games. The error says that the region, or every one of them, is closed
     std::expected<Placement, http::Response> place(db::Database &database, const std::string &region);
+
+    // Does the member still take new games in this region, asked in the transaction that writes the game: it stays like that until the transaction ends,
+    // so a server that was switched off gets no game anymore once the switch answered
+    bool hold(db::Database &database, const Placement &placement);
+
+    // The region of a game that names none, empty while no server takes new games
+    std::string default_region(db::Database &database);
 
     // A game the main wrote as pending is written on its home, then it is ready, empty means that it worked
     // A home that didn't answer leaves it pending, the jobs of run() try again and drop it after a while
