@@ -95,7 +95,7 @@ ansekai.game_key = "key from the SDK page of the panel"` },
       blocks: [
         {
           list: [
-            "Backups. The database is saved every night and the last 14 days stay, but on the same machine. Copy `/var/backups/ansekai`, `/var/lib/ansekai/storage` and `/etc/ansekai/secret.key` to another place, and try once to put a backup back.",
+            "Backups. The database is saved every night and the last 14 days stay, but on the same machine. `deploy/restore.sh` on your computer sets up locked copies: with two servers each one keeps them for the other, with one server your computer fetches them, and only your key opens them. The files of players in `/var/lib/ansekai/storage` aren't in there, copy them to another place yourself. Open a copy every week or two.",
             "Updates. Pull the three repositories and run `push.sh` with the address of the server again. The backend restarts at the end, and rooms that are open end with it, so pick a quiet hour.",
             "Watching it. `/api/health` answers 200 when all is well and 503 when the database or the disk has a problem. Let a service outside your server ask it. The admins can get alerts by email, Telegram and Discord.",
             "The system. Security updates of Debian or Ubuntu are your job as well.",

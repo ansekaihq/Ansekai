@@ -2,13 +2,20 @@ import "server-only";
 
 import { headers } from "next/headers";
 
-import { fetchSite, type Site } from "@/lib/site-fetch";
+import { fetchPaymentLink, fetchSite, type PaymentLink, type Site } from "@/lib/site-fetch";
 
 export { fallbackSite, fetchSite, type Site } from "@/lib/site-fetch";
 
 // The same for a page, the custom server put the address of the visitor in the request
 export async function getSite(): Promise<Site> {
   return fetchSite((await headers()).get("x-ansekai-client"));
+}
+
+// A payment link for whoever opened it. The cookie goes along: the owner of the account hears that the payment is theirs
+export async function getPaymentLink(id: string): Promise<PaymentLink> {
+  const asked = await headers();
+
+  return id ? fetchPaymentLink(id, asked.get("cookie") ?? "", asked.get("x-ansekai-client")) : { state: "gone" };
 }
 
 // The address this site was opened on, links that leave the page like a shared card need all of it

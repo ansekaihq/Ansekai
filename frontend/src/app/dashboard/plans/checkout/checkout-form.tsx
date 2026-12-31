@@ -10,7 +10,7 @@ import { Arrow } from "@/components/ui/arrow";
 import type { PlanRequest } from "@/lib/auth";
 import { everyText, pausedNote, money, priceText, trialText, twelveMonthsText, type Billing, type Interval } from "@/lib/billing";
 import { guessCountry } from "@/lib/countries";
-import { loadPaddle, onPaddleEvent, type CheckoutTotals } from "@/lib/paddle";
+import { inlineCheckout, loadPaddle, onPaddleEvent, type CheckoutTotals } from "@/lib/paddle";
 import { freePlan, statsOf, type OwnPlan, type Plan } from "@/lib/plans";
 import { pictureAlt } from "@/lib/site-data";
 
@@ -148,16 +148,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
         customer: { id: buyer.current.customerId, address: { countryCode } },
         // The webhook takes a new subscription only with this proof, the server made it for this customer and this account
         customData: { user_id: buyer.current.userId, proof: buyer.current.proof },
-        settings: {
-          displayMode: "inline",
-          frameTarget: frame,
-          frameInitialHeight: "450",
-          frameStyle: "width: 100%; min-width: 286px; background-color: transparent; border: none;",
-          theme: "light",
-          variant: "one-page",
-          allowLogout: false,
-          showAddDiscounts: false,
-        },
+        settings: inlineCheckout(frame),
       });
       setOpened(true);
     } catch {

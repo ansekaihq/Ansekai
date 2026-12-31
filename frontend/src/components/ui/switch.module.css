@@ -57,10 +57,30 @@
   transition: transform 240ms var(--ease-out);
 }
 
+/* The switch alone, a finger needs more room than what is drawn */
+.bare {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-height: 2.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  cursor: pointer;
+}
+
+.bare:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.bare[aria-checked="true"] .track,
 .row[aria-checked="true"] .track {
   background: var(--brand);
 }
 
+.bare[aria-checked="true"] .track i,
 .row[aria-checked="true"] .track i {
   transform: translateX(1.25rem);
 }

@@ -1,0 +1,105 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--page);
+}
+
+.header {
+  padding: 1.1rem clamp(1.1rem, 4vw, 3rem);
+}
+
+.main {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 1rem 1rem 4rem;
+}
+
+.card {
+  display: grid;
+  gap: 0.9rem;
+  justify-items: start;
+  width: min(100%, 40rem);
+  min-height: 12rem;
+  padding: clamp(1.4rem, 4vw, 2.4rem);
+  border-radius: 2.25rem;
+  background: var(--card);
+  box-shadow: 0 24px 60px rgb(23 21 31 / 0.1);
+}
+
+.card h1 {
+  font-size: clamp(2rem, 6vw, 2.6rem);
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+.lead {
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+/* Whose payment it is, before the card is typed */
+.whose,
+.yours,
+.test {
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border-radius: 1.1rem;
+  background: #fbeccb;
+  color: #5c3d00;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.yours {
+  background: #dbf3e0;
+  color: #17523a;
+}
+
+.test {
+  background: #e4dff7;
+  color: #352a86;
+}
+
+/* Paddle.js puts its checkout in here, it grows with the steps of the payment */
+.paddle {
+  width: 100%;
+  min-height: 450px;
+}
+
+.paddle[hidden] {
+  display: none;
+}
+
+.problem {
+  color: #c2334d;
+  font-weight: 600;
+}
+
+.fine {
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.languages {
+  display: flex;
+  gap: 0.4rem;
+  margin-left: -0.9rem;
+}
+
+.languages a {
+  padding: 0.4rem 0.9rem;
+  border-radius: 999px;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.languages a:hover,
+.languages a[aria-current] {
+  background: var(--page);
+  color: var(--ink);
+}

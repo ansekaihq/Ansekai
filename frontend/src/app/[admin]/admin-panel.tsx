@@ -9,7 +9,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { MoreIcon } from "@/components/ui/more-icon";
 import { Segmented } from "@/components/ui/segmented";
 import { SideMenu } from "@/components/ui/side-menu";
-import { SwitchRow } from "@/components/ui/switch";
+import { Switch, SwitchRow } from "@/components/ui/switch";
 import { toneOf } from "@/lib/format";
 import { dictionaries, languages, type Dictionary, type Language } from "@/lib/i18n";
 import { changedFrom, defaultContent, landingContent, sectionOrder, type LandingContent, type SectionId, type StoredContent } from "@/lib/landing";
@@ -33,6 +33,7 @@ import { AdminPayments } from "./admin-payments";
 import { Revenue } from "./revenue";
 import { AdminRollout } from "./admin-rollout";
 import { AddServer, DatabasePills, Rests, ScyllaLogin, useDatabases } from "./admin-servers";
+import { ServerUseCard } from "./admin-use";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
 import forms from "./forms.module.css";
@@ -320,7 +321,41 @@ function Network({ network: first, words, language }: { network: NetworkState; w
     return seconds < 60 ? format.format(-seconds, "second") : seconds < 3600 ? format.format(-Math.round(seconds / 60), "minute") : format.format(-Math.round(seconds / 3600), "hour");
   }
   const [note, setNote] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ kind: "remove" | "forget" | "end" | "renew"; name: string } | null>(null);
+  const [asking, setAsking] = useState<{ kind: "remove" | "forget" | "end" | "renew" | "games"; name: string } | null>(null);
+  const [switching, setSwitching] = useState<string | null>(null); // The server whose switch for new games is on its way
+  const open = network.members.filter((member) => member.takesGames && member.region);
+
+  // New games of a region open on its servers that take them. The games that live on a server go on either way
+  async function takeGames(name: string, takes: boolean) {
+    setAsking(null);
+    setNote(null);
+    setSwitching(name);
+
+    const answer = await admin.post("/api/admin/network/games", { name, takes });
+
+    if (answer.ok) {
+      setNetwork((current) => ({ ...current, members: current.members.map((member) => (member.name === name ? { ...member, takesGames: takes } : member)) }));
+    } else if (!answer.cancelled) {
+      setNote(words.failed);
+    }
+
+    setSwitching(null);
+  }
+
+  // Said before a server is switched off: where the new games of its region go then, or that there is no place left
+  function stopPoints(name: string) {
+    const member = network.members.find((item) => item.name === name);
+    const others = open.filter((item) => item.name !== name);
+    const near = others.filter((item) => item.region === member?.region);
+    const named = near.slice(0, 5).map((item) => item.name).join(", ");
+    const servers = near.length > 5 ? words.stopGamesMore.replace("{servers}", () => named).replace("{count}", String(near.length - 5)) : named;
+    const next = others.length === 0 ? words.stopGamesNone : near.length === 0 ? words.stopGamesLast : words.stopGamesTo;
+
+    return [
+      ...(member?.games ? [words.stopGamesStay] : []),
+      next.replace("{region}", () => member?.region ?? "").replace("{servers}", () => servers),
+    ];
+  }
 
   // The rooms of a server that updates end sooner, the deadline only moves closer
   async function endUpdate(name: string, deadline: number) {
@@ -425,6 +460,12 @@ function Network({ network: first, words, language }: { network: NetworkState; w
         </p>
       )}
 
+      {open.length === 0 && (
+        <p className={styles.behind} role="status">
+          {words.newGamesClosed}
+        </p>
+      )}
+
       <section className={styles.membersCard}>
         <h2>{words.members}</h2>
         {note && (
@@ -437,8 +478,10 @@ function Network({ network: first, words, language }: { network: NetworkState; w
             <li key={member.name} className={`${styles.section} ${styles.member}`}>
               <div>
                 <b>{member.name}</b>
-                <small>
+                {/* The seconds since it was heard go on between the server that draws the page and the browser */}
+                <small suppressHydrationWarning>
                   {member.region ? `${member.region} · ` : ""}
+                  {`${(member.games === 0 ? words.livesNone : member.games === 1 ? words.livesOne : words.livesMany).replace("{count}", String(member.games))} · `}
                   {member.name === network.name ? `${words.thisServer} · ` : ""}
                   {words.joined} {new Date(member.joinedAt).toLocaleDateString(language)}
                   {member.software ? ` · v${member.software}` : ""}
@@ -447,6 +490,9 @@ function Network({ network: first, words, language }: { network: NetworkState; w
                 <DatabasePills state={databases ? (databases.members[member.name] ?? null) : undefined} words={words} />
                 <Rests member={member.name} state={databases?.members[member.name]} words={words} language={language} onLifted={again} />
                 {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}
+                {!member.takesGames && open.length > 0 && !open.some((item) => item.region === member.region) && (
+                  <small className={styles.closedRegion}>{words.regionClosed.replace("{region}", () => member.region)}</small>
+                )}
                 {!member.signs && <small className={styles.updating}>{words.unsigned}</small>}
                 {member.update && (
                   <small className={styles.updating}>
@@ -482,10 +528,21 @@ function Network({ network: first, words, language }: { network: NetworkState; w
                   </button>
                 )}
               </span>
+              <span className={styles.takes}>
+                <small aria-hidden="true">{words.newGames}</small>
+                <Switch
+                  label={words.takesNewGames.replace("{name}", () => member.name)}
+                  checked={member.takesGames}
+                  disabled={switching !== null}
+                  onChange={(takes) => (takes ? void takeGames(member.name, true) : setAsking({ kind: "games", name: member.name }))}
+                />
+              </span>
             </li>
           ))}
         </ul>
       </section>
+
+      <ServerUseCard software={Object.fromEntries(network.members.map((member) => [member.name, member.software ?? ""]))} words={words} language={language} />
 
       {network.members.length > 1 && (
         <section className={styles.card}>
@@ -505,13 +562,23 @@ function Network({ network: first, words, language }: { network: NetworkState; w
 
       {asking && (
         <ConfirmDialog
-          title={{ remove: words.removeTitle, forget: words.forgetTitle, end: words.endNowTitle, renew: words.renewTitle }[asking.kind]}
+          title={{ remove: words.removeTitle, forget: words.forgetTitle, end: words.endNowTitle, renew: words.renewTitle, games: words.stopGamesTitle }[asking.kind]}
           subject={asking.name || undefined}
-          text={{ remove: words.removeText, forget: words.forgetText, end: words.endNowText, renew: words.renewText }[asking.kind]}
-          action={{ remove: words.remove, forget: words.forget, end: words.endNow, renew: words.renew }[asking.kind]}
+          points={asking.kind === "games" ? stopPoints(asking.name) : undefined}
+          calm={asking.kind === "games"}
+          text={{ remove: words.removeText, forget: words.forgetText, end: words.endNowText, renew: words.renewText, games: words.stopGamesBack }[asking.kind]}
+          action={{ remove: words.remove, forget: words.forget, end: words.endNow, renew: words.renew, games: words.stopGames }[asking.kind]}
           cancel={words.cancel}
           onClose={() => setAsking(null)}
-          onConfirm={() => void (asking.kind === "renew" ? renew() : asking.kind === "end" ? endUpdate(asking.name, Date.now()) : remove(asking.name, asking.kind === "forget"))}
+          onConfirm={() =>
+            void (asking.kind === "renew"
+              ? renew()
+              : asking.kind === "end"
+                ? endUpdate(asking.name, Date.now())
+                : asking.kind === "games"
+                  ? takeGames(asking.name, false)
+                  : remove(asking.name, asking.kind === "forget"))
+          }
         />
       )}
     </>
@@ -949,7 +1016,7 @@ function Observe({ words, language }: { words: Words; language: Language }) {
               {seen.scylla.lastShared > 0 && <p className={styles.hint}>{words.shared.replace("{time}", ago(seen.scylla.lastShared))}</p>}
             </>
           ) : (
-            <p className={styles.hint}>{words.off}</p>
+            <p className={styles.hint}>{seen.scylla.lastShared > 0 ? words.sharedOverMain.replace("{time}", ago(seen.scylla.lastShared)) : words.off}</p>
           )}
         </section>
       </div>

@@ -222,15 +222,15 @@ export async function getGames(): Promise<Game[]> {
   return body.games;
 }
 
-// Every region of the network, a new game opens on a server of the one it picks
-export async function getRegions(): Promise<{ regions: Region[]; default: string }> {
+// Every region with a server that takes new games, a new game opens on a server of the one it picks. Not open says that there is none anywhere
+export async function getRegions(): Promise<{ regions: Region[]; default: string; open?: boolean }> {
   const response = await fetch(`${backendUrl}/api/regions`, { headers: await backendRequest(), cache: "no-store" });
 
   if (!response.ok) {
     return { regions: [], default: "" };
   }
 
-  return (await response.json()) as { regions: Region[]; default: string };
+  return (await response.json()) as { regions: Region[]; default: string; open?: boolean };
 }
 
 // Gets one game of the account that owns the cookie, null means that it has no such game

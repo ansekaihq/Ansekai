@@ -7,6 +7,7 @@ import { useRef, useState, type FormEvent, type MouseEvent } from "react";
 
 import { JamChoice } from "@/components/jams/jam-choice";
 import type { Game, Region } from "@/lib/auth";
+import type { Dictionary } from "@/lib/i18n";
 import type { JamPlace } from "@/lib/jams";
 import { speedOf, timePing } from "@/lib/ping";
 import { pictureAlt } from "@/lib/site-data";
@@ -20,6 +21,8 @@ type GamesPanelProps = {
   plan: string; // The name of the plan
   regions: Region[];
   defaultRegion: string;
+  closed: boolean; // No server takes new games now
+  words: Pick<Dictionary["dashboard"], "regionClosed" | "newGamesClosed" | "firstGameLater">;
 };
 
 const errorMessages: Record<string, string> = {
@@ -73,7 +76,7 @@ function closeOnBackdrop(event: MouseEvent<HTMLDialogElement>) {
   }
 }
 
-export function GamesPanel({ games, gameLimit, places, plan, regions, defaultRegion }: GamesPanelProps) {
+export function GamesPanel({ games, gameLimit, places, plan, regions, defaultRegion, closed, words }: GamesPanelProps) {
   const router = useRouter();
   const modal = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
@@ -120,7 +123,14 @@ export function GamesPanel({ games, gameLimit, places, plan, regions, defaultReg
       } else {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
 
-        setError((body?.error && errorMessages[body.error]) || defaultError);
+        const messages: Record<string, string> = { ...errorMessages, region_closed: words.regionClosed, new_games_closed: words.newGamesClosed };
+
+        setError((body?.error && messages[body.error]) || defaultError);
+
+        // The list is from before a server was switched off, the next pick is among those that are left
+        if (body?.error === "region_closed" || body?.error === "new_games_closed" || body?.error === "unknown_region") {
+          router.refresh();
+        }
       }
     } catch {
       setError("Can't reach the server. Check your connection.");
@@ -138,12 +148,18 @@ export function GamesPanel({ games, gameLimit, places, plan, regions, defaultReg
           <Link className={styles.limit} href="/dashboard/plans">
             Upgrade to add more
           </Link>
-        ) : (
+        ) : closed ? null : (
           <button className="button" type="button" onClick={open}>
             Create game
           </button>
         )}
       </div>
+
+      {closed && (
+        <p className={styles.closed} role="status">
+          {words.newGamesClosed}
+        </p>
+      )}
 
       <dialog ref={modal} className={styles.createModal} aria-labelledby="create-title" onClick={closeOnBackdrop}>
         <form className={styles.createForm} onSubmit={submit}>
@@ -233,7 +249,7 @@ export function GamesPanel({ games, gameLimit, places, plan, regions, defaultReg
         <div className={styles.empty}>
           <Image src="/characters/engineer.webp" width={720} height={900} alt={pictureAlt.en.engineer} />
           <h3>No games yet</h3>
-          <p>Create your first game and it will show up here.</p>
+          <p>{closed ? words.firstGameLater : "Create your first game and it will show up here."}</p>
         </div>
       ) : (
         <ul className={styles.list}>

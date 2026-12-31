@@ -36,6 +36,7 @@ export function AdminPayments({ words }: { words: Words }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ text: string; problem: boolean } | null>(null);
   const [note, setNote] = useState("");
+  const [copied, setCopied] = useState(false);
   const [noteStatus, setNoteStatus] = useState<{ text: string; problem: boolean }>({ text: "", problem: false });
 
   useEffect(() => {
@@ -101,6 +102,7 @@ export function AdminPayments({ words }: { words: Words }) {
   };
 
   const other = payments.environment === "production" ? "sandbox" : "production";
+  const link = `${window.location.origin}/pay`; // The card is only drawn once the browser has the payments
   const ready = payments[other];
   const runningSet = payments[payments.environment];
 
@@ -144,6 +146,17 @@ export function AdminPayments({ words }: { words: Words }) {
         <Link className={styles.white} href={`/${admin.path}/plans`}>
           {words.paymentsOpenPlans}
         </Link>
+      </div>
+
+      <div className={styles.line}>
+        <span>
+          <b>{words.paymentsLink}</b>
+          <small>{words.paymentsLinkText}</small>
+          <code className={styles.address}>{link}</code>
+        </span>
+        <button className={styles.white} type="button" onClick={() => void navigator.clipboard.writeText(link).then(() => setCopied(true))}>
+          <span aria-live="polite">{copied ? words.copied : words.copy}</span>
+        </button>
       </div>
 
       <h3>{words.paymentsOptions}</h3>

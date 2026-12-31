@@ -6,6 +6,7 @@ import { Suspense } from "react";
 
 import { getCurrentUser, getGames, getRegions } from "@/lib/auth";
 import { everyText, money } from "@/lib/billing";
+import { dictionaries } from "@/lib/i18n";
 import { freePlan, ownPlan } from "@/lib/plans";
 import { getSite } from "@/lib/site";
 import { pictureAlt } from "@/lib/site-data";
@@ -30,6 +31,7 @@ async function Overview() {
   const free = plan.id === freePlan;
   const about = free ? (site.plans?.find((item) => item.id === plan.id)?.note?.en ?? "") : everyText("month"); // What stands beside the price
   const jams = user.custom ? (user.custom.jams.length > 1 ? `${user.custom.jams.length} game jams` : user.custom.jams[0]?.name) : null; // Who is in jams has them beside the plan
+  const { regionClosed, newGamesClosed, firstGameLater } = dictionaries[site.language].dashboard;
   const used = user.gameLimit === null ? 0 : Math.min(games.length / user.gameLimit, 1);
 
   return (
@@ -47,6 +49,8 @@ async function Overview() {
           plan={unlimited ? "Unlimited" : plan.name}
           regions={regions.regions}
           defaultRegion={regions.default}
+          closed={regions.open === false}
+          words={{ regionClosed, newGamesClosed, firstGameLater }}
         />
 
         <aside className={styles.planCard}>

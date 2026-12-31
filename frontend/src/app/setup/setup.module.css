@@ -16,6 +16,11 @@
   animation: enter 420ms var(--ease-out) both;
 }
 
+/* No word of a question stands alone in its second line */
+.step h1 {
+  text-wrap: balance;
+}
+
 @keyframes enter {
   from {
     opacity: 0;
@@ -109,6 +114,11 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.6rem;
+}
+
+/* Answers with a sentence each stand below each other */
+.stacked {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .choices button {
@@ -205,6 +215,16 @@
 
 .members small {
   color: var(--ink-soft);
+  font-weight: 600;
+}
+
+/* Something the owner has to do somewhere else */
+.care {
+  padding: 0.8rem 1rem;
+  border-radius: 1.1rem;
+  background: #fbefd2;
+  color: #7a5308;
+  font-size: 0.92rem;
   font-weight: 600;
 }
 

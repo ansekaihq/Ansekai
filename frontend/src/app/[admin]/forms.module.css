@@ -314,6 +314,14 @@
   line-height: 1.35;
 }
 
+/* An address to take along to another page */
+.address {
+  display: block;
+  margin-top: 0.4rem;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
 /* Two or three choices take the room of their words, not of the card */
 .choice {
   justify-self: start;

@@ -19,8 +19,8 @@ type Role = "main" | "node";
 // Welcome, then one question at a time, the answers only reach the server at the end
 // A main asks for its admin and its site, a node only for the network it joins
 const flows = {
-  main: ["welcome", "language", "role", "admin", "access", "verify", "done"],
-  node: ["welcome", "language", "role", "node", "done"],
+  main: ["welcome", "language", "role", "games", "admin", "access", "verify", "done"],
+  node: ["welcome", "language", "role", "games", "node", "done"],
 } as const;
 
 type Step = (typeof flows)[Role][number];
@@ -36,6 +36,8 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
   const [joinCode, setJoinCode] = useState("");
   const [name, setName] = useState("");
   const [region, setRegion] = useState("");
+  const [takesGames, setTakesGames] = useState(true);
+  const [gamesAnyway, setGamesAnyway] = useState(false); // The main didn't take a no
   const [members, setMembers] = useState<{ name: string; role: string }[]>([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -90,7 +92,7 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
       const response = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token.trim(), username, password, email, language, public: access === "public", landing, unlimited, region }),
+        body: JSON.stringify({ token: token.trim(), username, password, email, language, public: access === "public", landing, unlimited, region, takesGames }),
       });
       const body = (await response.json().catch(() => null)) as { user?: { adminPath?: string }; code?: { ticket: string }; error?: string } | null;
 
@@ -111,7 +113,7 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
         }
 
         if (body?.error === "invalid_region" || body?.error === "wrong_setup_token") {
-          setStep("role");
+          setStep(body.error === "invalid_region" ? "games" : "role");
         }
 
         setError((body?.error && words.errors[body.error]) || words.failed);
@@ -179,16 +181,17 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
       const response = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token.trim(), role: "node", code: joinCode.trim(), name, language, region }),
+        body: JSON.stringify({ token: token.trim(), role: "node", code: joinCode.trim(), name, language, region, takesGames }),
       });
-      const body = (await response.json().catch(() => null)) as { members?: { name: string; role: string }[]; error?: string } | null;
+      const body = (await response.json().catch(() => null)) as { members?: { name: string; role: string }[]; takesGames?: boolean; error?: string } | null;
 
       if (response.ok && body?.members) {
         setMembers(body.members);
+        setGamesAnyway(!takesGames && body.takesGames !== false);
         go("done");
       } else {
-        if (body?.error === "wrong_setup_token") {
-          setStep("role");
+        if (body?.error === "invalid_region" || body?.error === "wrong_setup_token") {
+          setStep(body.error === "invalid_region" ? "games" : "role");
         }
 
         setError((body?.error && words.errors[body.error]) || words.failed);
@@ -261,7 +264,7 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
               className={styles.form}
               onSubmit={(event) => {
                 event.preventDefault();
-                go(role === "main" ? "admin" : "node");
+                go("games");
               }}
             >
               <h1 className={login.title}>{words.role}</h1>
@@ -274,12 +277,6 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
                   </button>
                 ))}
               </div>
-
-              <label className={login.field}>
-                <span>{words.region}</span>
-                <input type="text" name="region" autoComplete="off" required maxLength={40} placeholder="Europe" value={region} onChange={(event) => setRegion(event.target.value)} />
-                <small className={styles.hint}>{words.regionHint}</small>
-              </label>
 
               {needsToken && (
                 <label className={login.field}>
@@ -295,6 +292,46 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
 
               <div className={styles.nav}>
                 <button className={styles.quiet} type="button" aria-label={words.back} onClick={() => go("language")}>
+                  <Arrow />
+                </button>
+                <button className="button" type="submit">
+                  {words.next}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === "games" && (
+            <form
+              className={styles.form}
+              onSubmit={(event) => {
+                event.preventDefault();
+                go(role === "main" ? "admin" : "node");
+              }}
+            >
+              <h1 className={login.title}>{words.games}</h1>
+
+              <div className={`${styles.choices} ${styles.stacked}`} role="radiogroup" aria-label={words.games}>
+                {[true, false].map((item) => (
+                  <button key={String(item)} type="button" role="radio" aria-checked={takesGames === item} onClick={() => setTakesGames(item)}>
+                    <b>{item ? words.gamesYes : words.gamesNo}</b>
+                    <small>{item ? words.gamesYesText : role === "main" ? words.gamesNoMain : words.gamesNoNode}</small>
+                  </button>
+                ))}
+              </div>
+
+              <label className={login.field}>
+                <span>{words.region}</span>
+                <input type="text" name="region" autoComplete="off" required maxLength={40} placeholder="Europe" value={region} onChange={(event) => setRegion(event.target.value)} />
+                <small className={styles.hint}>{words.regionHint}</small>
+              </label>
+
+              <p key={error} className={login.error} role="alert">
+                {error}
+              </p>
+
+              <div className={styles.nav}>
+                <button className={styles.quiet} type="button" aria-label={words.back} onClick={() => go("role")}>
                   <Arrow />
                 </button>
                 <button className="button" type="submit">
@@ -336,7 +373,7 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
               </p>
 
               <div className={styles.nav}>
-                <button className={styles.quiet} type="button" aria-label={words.back} disabled={pending} onClick={() => go("role")}>
+                <button className={styles.quiet} type="button" aria-label={words.back} disabled={pending} onClick={() => go("games")}>
                   <Arrow />
                 </button>
                 <button className="button" type="submit" disabled={pending}>
@@ -388,7 +425,7 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
               </p>
 
               <div className={styles.nav}>
-                <button className={styles.quiet} type="button" aria-label={words.back} onClick={() => go("role")}>
+                <button className={styles.quiet} type="button" aria-label={words.back} onClick={() => go("games")}>
                   <Arrow />
                 </button>
                 <button className="button" type="submit">
@@ -482,6 +519,11 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
             <>
               <h1 className={login.title}>{words.joinedTitle}</h1>
               <p className={styles.text}>{words.joinedText}</p>
+              {gamesAnyway && (
+                <p className={styles.care} role="status">
+                  {words.gamesAnyway}
+                </p>
+              )}
 
               <b>{words.members}</b>
               <ul className={styles.members}>

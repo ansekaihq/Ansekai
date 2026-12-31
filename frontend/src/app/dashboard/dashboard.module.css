@@ -135,6 +135,16 @@
   background: color-mix(in srgb, var(--brand) 20%, transparent);
 }
 
+/* No server takes new games at the moment, the ones that are there go on */
+.closed {
+  margin-top: 1rem;
+  padding: 0.9rem 1.2rem;
+  border-radius: 1.2rem;
+  background: #fbefd2;
+  color: #7a5308;
+  font-weight: 600;
+}
+
 .held {
   margin-bottom: 1.2rem;
   padding: 0.9rem 1.2rem;

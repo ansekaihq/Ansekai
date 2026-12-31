@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { bytes } from "@/lib/format";
@@ -109,6 +110,7 @@ export function UsagePanel({ gameId, plan }: { gameId: string; plan: string }) {
   const others = Math.max(storage.accountUsed - game, 0);
   const full = (storage.accountUsed / storage.accountLimit) * 100;
   const left = Math.max(storage.accountLimit - storage.accountUsed, 0);
+  const over = Math.max(storage.accountUsed - storage.accountLimit, 0);
 
   // A server that lifted every limit has no bill and no wall, the meter only shows what is kept
   const unlimited = storage.plan === "unlimited";
@@ -221,6 +223,13 @@ export function UsagePanel({ gameId, plan }: { gameId: string; plan: string }) {
           </span>
           <b className={styles.meterPercent}>{unlimited ? "No limit" : `${percent(full)} full`}</b>
         </p>
+
+        {!unlimited && over > 0 && (
+          <p className={styles.overPlan} role="status">
+            One plan counts for all your games on all servers together, and they keep {bytes(over)} more than the {plan} plan gives. Nothing of yours is deleted and everything can be read, but nothing that takes more space is saved. Delete what your games no longer need, or{" "}
+            <Link href="/dashboard/plans">take a larger plan</Link>.
+          </p>
+        )}
 
         <div className={styles.meter} role="img" aria-label={`${bytes(storage.accountUsed)} of ${bytes(storage.accountLimit)} used, ${percent(full)} full`}>
           {parts.map(

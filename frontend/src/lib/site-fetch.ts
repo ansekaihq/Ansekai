@@ -85,6 +85,28 @@ export async function fetchJam(slug: string, client: string | null): Promise<Pub
   }
 }
 
+// What the page of a payment link may know of it. Whose payment it is comes without the name of the account: o•••@example.com, null when it is for none of this site
+export type PaymentLink =
+  | { state: "open"; environment: "sandbox" | "production"; clientToken: string; account: string | null; yours: boolean }
+  | { state: "paid" | "canceled" } // Nothing is left to pay
+  | { state: "off" } // The admin turned payments off
+  | { state: "gone" } // No payment of this site
+  | { state: "busy" }; // Paddle or this server doesn't answer, or too many ask
+
+export async function fetchPaymentLink(id: string, cookie: string, client: string | null): Promise<PaymentLink> {
+  try {
+    const response = await fetch(`${backendUrl}/api/billing/link?id=${encodeURIComponent(id.slice(0, 100))}`, { headers: { cookie, ...backendHeaders(client) }, cache: "no-store" });
+
+    if (response.status === 404) {
+      return { state: ((await response.json().catch(() => null)) as { error?: string } | null)?.error === "payments_off" ? "off" : "gone" };
+    }
+
+    return response.ok ? ((await response.json()) as PaymentLink) : { state: "busy" };
+  } catch {
+    return { state: "busy" };
+  }
+}
+
 // The admin side answers only the admin that knows its path, anything else is a missing page
 // One whose session didn't give the password, the app and the mail yet only hears that the admin side is locked
 export async function adminState(path: string, cookie: string, client: string | null): Promise<AdminState | LockedState | null> {
@@ -123,6 +145,9 @@ export type NetworkMember = {
   update: { deadline: number; rooms: number } | null;
   // Signs with a key of its own that the main signed into its certificate, a member from before only has the key of gossip
   signs: boolean;
+  // Whether new games of its region open on it, and how many live there now
+  takesGames: boolean;
+  games: number;
 };
 
 export type PeerTransport = "http" | "tcp" | "quic";

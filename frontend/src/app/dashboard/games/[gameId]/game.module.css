@@ -575,6 +575,22 @@
   background: #9d2239;
 }
 
+/* The account keeps more than its plan has, what that means in one sentence */
+.overPlan {
+  margin: 0.2rem 0 0.8rem;
+  padding: 0.8rem 1.1rem;
+  border-radius: 1.2rem;
+  background: #fbdde2;
+  color: #9d2239;
+  font-size: 0.92rem;
+}
+
+.overPlan a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 .meterMonth {
   color: var(--ink-soft);
   font-size: 0.92rem;
