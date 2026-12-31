@@ -2,6 +2,7 @@
 #include "ansekai/http/response.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
+#include "ansekai/network/protocol.hpp"
 #include "ansekai/network/sockets.hpp"
 
 #include <nlohmann/json.hpp>
@@ -226,6 +227,21 @@ namespace
         ANSEKAI_CHECK(homes::may_ask("one"));
     }
 
+    // An older main never knew the routes of now, the text of a build says so: its version, and the number of its release behind it
+    void older_builds()
+    {
+        using ansekai::network::protocol::is_older;
+
+        ANSEKAI_CHECK(is_older("1.25.1", "1.26.0") && is_older("1.9.0 \u00b7 release 80", "1.10.0 \u00b7 release 7") && is_older("1.25", "1.25.1"));
+        ANSEKAI_CHECK(!is_older("1.26.0", "1.26.0") && !is_older("1.26.0 \u00b7 release 3", "1.26.0 \u00b7 release 4") && !is_older("2.0.0", "1.26.0"));
+
+        // What a member says of itself may be anything
+        for (const char *nothing : {"", " ", "x", ".", "-1.0", "99999999999999999999.1", "release 5"})
+        {
+            ANSEKAI_CHECK(!is_older(nothing, "1.26.0"));
+        }
+    }
+
     // A certificate comes from any member: a wrong type in it is no certificate, and a new one is later than the one before whatever the clock says
     void certificates()
     {
@@ -267,6 +283,82 @@ namespace
         // A name without an address is an answer: its addresses go after a while and it holds no address of another member open
         ANSEKAI_CHECK((ansekai::network::open_addresses(seen, Names(), listed, now + 1h + 12min) == Set{"10.0.0.9"}));
         ANSEKAI_CHECK(ansekai::network::open_addresses(seen, Names(), listed, now + 1h + 30min).empty());
+
+        // A name that leads somewhere else every minute doesn't fill the file, ansekai-firewall takes none that is too long
+        std::map<std::string, Clock::time_point> many;
+
+        for (int minute = 0; minute < 9; minute++)
+        {
+            Names some;
+
+            for (int index = 0; index < 8; index++)
+            {
+                some.push_back("10.1." + std::to_string(minute) + "." + std::to_string(index));
+            }
+
+            auto open = ansekai::network::open_addresses(many, some, {}, now + minute * 1min);
+
+            ANSEKAI_CHECK(open.size() == 8 && open.contains(some.front()));
+        }
+    }
+
+    // An address a member answered from stays open for a day when its name leads somewhere else, and never because of anything else
+    void answers_stay()
+    {
+        using Set = std::set<std::string>;
+        using Names = std::vector<std::string>;
+        using ansekai::network::Answered;
+
+        constexpr int64_t kNow = 1'800'000'000;
+        constexpr int64_t kHour = 3600;
+        std::string key(64, 'a');
+        Answered moved = {{"10.0.0.1", kNow - 23 * kHour}, {"10.0.0.2", kNow - 60}};
+
+        // Its name leads to a page that stands in front of it for a while: both places it answered from stay
+        ANSEKAI_CHECK((ansekai::network::answering_elsewhere(moved, Names{"192.0.2.1"}) == Set{"10.0.0.1", "10.0.0.2"}));
+        ANSEKAI_CHECK((ansekai::network::answering_elsewhere(moved, std::nullopt) == Set{"10.0.0.1", "10.0.0.2"}));
+
+        // It answers where its name leads, whatever else once was its address is closed
+        ANSEKAI_CHECK(ansekai::network::answering_elsewhere(moved, Names{"192.0.2.1", "10.0.0.2"}).empty());
+        ANSEKAI_CHECK((ansekai::network::answering_elsewhere(moved, Names{"10.0.0.1"}) == Set{"10.0.0.1", "10.0.0.2"}));
+
+        // Two answers in the same second: the one that is somewhere else keeps its place until the next one tells them apart
+        ANSEKAI_CHECK((ansekai::network::answering_elsewhere({{"10.0.0.1", kNow}, {"10.0.0.2", kNow}}, Names{"10.0.0.1"}) == Set{"10.0.0.1", "10.0.0.2"}));
+        ANSEKAI_CHECK(ansekai::network::answering_elsewhere({}, Names{"10.0.0.1"}).empty() && ansekai::network::answering_elsewhere({}, std::nullopt).empty());
+
+        // The text of the database goes back to the same addresses, only under the key they answered with
+        std::string text = ansekai::network::answered_text(moved, key);
+
+        ANSEKAI_CHECK(ansekai::network::answered_from(text, key, kNow) == moved && !text.contains(key));
+        ANSEKAI_CHECK(ansekai::network::answered_from(text, std::string(64, 'b'), kNow).empty());
+        ANSEKAI_CHECK(ansekai::network::answered_from(text, key, kNow + 2 * kHour).size() == 1);
+        ANSEKAI_CHECK(ansekai::network::answered_from(text, key, kNow + 25 * kHour).empty());
+
+        // An old copy of a database whose clock was ahead opens nothing, and only the last few of a member stay
+        ANSEKAI_CHECK(ansekai::network::answered_from(text, key, kNow - 30 * kHour).empty());
+
+        Answered many;
+
+        for (int index = 0; index < 300; index++)
+        {
+            many["10.2." + std::to_string(index / 100) + "." + std::to_string(index % 100)] = kNow - index;
+        }
+
+        ansekai::network::trim_answered(many, kNow);
+        ANSEKAI_CHECK(many.size() == 4 && many.contains("10.2.0.0") && many.contains("10.2.0.3"));
+
+        // Lines of a file for root: what isn't an ip doesn't come out of the text, however it got in
+        json broken = json::parse(text);
+
+        broken["at"] = {{"0.0.0.0/0", kNow}, {"10.0.0.7\n0.0.0.0/0", kNow}, {"10.0.0.8", "now"}, {"", kNow}, {"2001:db8::7", kNow}};
+        ANSEKAI_CHECK((ansekai::network::answered_from(broken.dump(), key, kNow) == Answered{{"2001:db8::7", kNow}}));
+
+        for (const char *nothing : {"", "{}", "[]", "null", R"({"key": 5, "at": {}})", R"({"at": {"10.0.0.1": 1800000000}})"})
+        {
+            ANSEKAI_CHECK(ansekai::network::answered_from(nothing, key, kNow).empty());
+        }
+
+        ANSEKAI_CHECK(ansekai::network::plain_ip("::ffff:10.0.0.1") == "10.0.0.1" && ansekai::network::plain_ip("2001:db8::7") == "2001:db8::7" && ansekai::network::plain_ip("10.0.0.1") == "10.0.0.1");
     }
 } // namespace
 
@@ -280,8 +372,10 @@ int main()
     answers_have_a_limit();
     headers_stay_one_line();
     members_rest();
+    older_builds();
     certificates();
     addresses_stay();
+    answers_stay();
 
     std::puts("members tests passed");
 }

@@ -46,7 +46,8 @@ USAGE_PRODUCT = "pro_usage"
 
 # What the server asked the Paddle of the tests, the tests read it back
 paddle = {"customers": {}, "transactions": [], "subscriptions": {}, "patches": [], "charges": [], "portals": [], "notifications": [], "replays": [], "calls": [],
-          "charge_answer": "ok", "charged": [], "refusing": set(), "answering": threading.Event(), "holding": "/prices/", "looked_up": [], "no_products": False}
+          "charge_answer": "ok", "charged": [], "refusing": set(), "answering": threading.Event(), "holding": "/prices/", "looked_up": [], "no_products": False,
+          "links": {}, "links_asked": []}
 paddle["answering"].set()  # Cleared, calls under the path of holding are taken and never answered
 KEYS = ("Bearer pdl_sdbx_apikey_test", "Bearer pdl_live_apikey_test")
 ids = itertools.count(1)
@@ -142,6 +143,17 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
             return self.answer(200, [transaction for transaction in paddle["charged"] if transaction["subscription_id"] == wanted])
 
         self.hold()
+
+        # One transaction, of the account whose key asks: the sandbox knows nothing of production
+        if url.path.startswith("/transactions/"):
+            linked = paddle["links"].get((KEYS.index(self.headers.get("Authorization")), url.path.split("/")[2]))
+            paddle["links_asked"].append(url.path.split("/")[2])
+
+            if isinstance(linked, int):
+                return self.answer(linked, {"type": "request_error", "code": "forbidden", "detail": "the key pdl_sdbx_apikey_test may not read this"})
+
+            if linked:
+                return self.answer(200, linked)
 
         if url.path.startswith("/prices/"):
             price = url.path.split("/")[2]
@@ -1745,6 +1757,55 @@ def test_use_of_two_rows(admin, path):
         use.leave()
 
 
+def test_use_that_waits_with_scylla(admin, path):
+    """A network got a ScyllaDB while use of a server waited for the admin, and the server tells the same use there. Nobody pays before the admin looked, nor is held
+    back. And a server that stops telling is missed, also with ScyllaDB."""
+    if not WITH_SCYLLA:
+        return
+
+    import alerts  # Like the network tests above
+    import shares
+
+    use = UseOfMember(admin, path, "members.waits@example.com")
+    use.join(92)
+    heard = lambda title: alerts.waited("discord", title, 60)
+    page = lambda: json.loads(call("GET", "/api/admin/network/usage", cookie=admin, extra=use.head)[2])["apart"]
+    call("POST", "/api/admin/alerts", {"discordWebhook": f"http://127.0.0.1:{alerts.ALERTS_PORT}/discord"}, cookie=admin, extra=use.head)
+
+    try:
+        # It joined and nobody gave it the address of ScyllaDB: since then it told nothing
+        silent = heard(f"Problem: The use of accounts on {use.member.name} isn't counted")
+        check(silent is not None and "didn't tell ScyllaDB what it counted since 20" in silent["text"] and "ANSEKAI_SCYLLA_HOSTS" in silent["text"], f"the admins hear of a server that never told anything, got {silent}")
+        use.signs(runs=100000000)
+        use.settles(100, "what it tells counts")
+        main_sql("INSERT INTO usage_apart (account, kind, server, body, signature, told_at, dollars, since, heard) "
+                 f"SELECT '{use.account}', '{use.month}', '{use.member.name}', '{json.dumps({'runs': 3100000000})}', '', now, 600, now, now FROM (SELECT (extract(epoch FROM now()) * 1000)::bigint AS now) t")
+        shares.restart_main()  # With the address of ScyllaDB in its settings
+        check(heard(f"{use.member.name} tells more use than it should") is not None, "the admins hear of it, whichever way the servers share")
+        use.signs(runs=3100000000)
+        use.settles(100, "six hundred dollars wait")
+        wait_until(lambda: use.rules().get("waiting", {}).get(use.member.name, 0) > 0, f"the limits leave out what the server tells, got {use.rules()}", 40)
+        row = page()[0]
+        status, _, text = call("POST", "/api/admin/network/usage/decide", {"server": row["server"], "account": row["account"]["id"], "kind": row["kind"], "dollars": row["dollars"], "through": False},
+                               cookie=admin, extra=use.head)
+        check(status == 200 and page() == [], f"the admin throws it away, got {status} {text}")
+        use.settles(100, "and it stays off the bill")
+        check(heard(f"Resolved: {use.member.name} tells more use than it should") is not None, "nothing waits anymore")
+        use.signs(runs=3101000000)
+        use.settles(101, "what comes on top counts again")
+
+        # It tells everything for a while, and then nothing anymore although it is alive
+        title = f"The use of accounts on {use.member.name} isn't counted"
+        alerts.received.clear()
+        wait_until(lambda: use.signs(runs=3101000000) or alerts.waited("discord", f"Resolved: {title}", 1) is not None, "a server that tells is no problem", 40)
+        alerts.received.clear()
+        message = heard(f"Problem: {title}")
+        check(message is not None and "didn't tell ScyllaDB what it counted since" in message["text"] and "ANSEKAI_SCYLLA_HOSTS" in message["text"], f"the admins hear what is missing, got {message}")
+    finally:
+        use.leave()
+        call("POST", "/api/admin/alerts", {"discordWebhook": ""}, cookie=admin, extra=use.head)
+
+
 def test_use_counted_twice(admin, path):
     """The release before counted a server twice that went back to 1.18. It is taken back once the main knows which build the server runs, and nothing else is."""
     if not WITH_SCYLLA:
@@ -1791,6 +1852,129 @@ def test_use_counted_twice(admin, path):
     finally:
         use.leave()
 
+def test_payment_links(admin, path):
+    """A link of a mail of Paddle is opened without signing in: it says whose payment it is and no more, only for payments of this site, and a stranger who tries
+    links costs nobody anything."""
+    head = {"X-Ansekai-Admin": path}
+    visitors = itertools.count(1)
+
+    def look(transaction, cookie=None, client=None, query=None):
+        # Everybody from an address of their own unless the test says so, one address may only open a few
+        query = query if query is not None else urllib.parse.urlencode({"id": transaction})
+        status, headers, text = call("GET", f"/api/billing/link?{query}", cookie=cookie, extra={"X-Ansekai-Client": client or f"203.0.113.{next(visitors)}"})
+        return status, json.loads(text)
+
+    def linked(name, status="past_due", customer=None, live=False, **more):
+        transaction = "txn_01" + (name * 24)[:24]
+        paddle["links"][(1 if live else 0, transaction)] = {"id": transaction, "status": status, "customer_id": customer, "origin": "subscription_recurring", "custom_data": None, **more}
+        return transaction
+
+    def payments(body):
+        status, _, text = call("POST", "/api/admin/payments", body, cookie=admin, extra=head)
+        check(status == 200, f"the admin switches payments to {body}, got {status} {text}")
+
+    def customer_of(cookie):
+        return json.loads(call("POST", "/api/billing/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}, cookie=cookie)[2])["customerId"]
+
+    if not main_sql("SELECT email FROM users WHERE is_admin"):
+        main_sql("UPDATE users SET email = 'links.admin@example.com' WHERE is_admin")
+
+    payments({"environment": "sandbox"})
+    payments({"enabled": True})
+    paddle["links_asked"].clear()
+    payer, attacker = new_account("links.payer@example.com"), new_account("evil.links@example.com")
+    customer, other = customer_of(payer), customer_of(attacker)
+    victim = json.loads(call("GET", "/api/auth/me", cookie=payer)[2])["user"]["id"]
+    nothing = (404, {"error": "link_not_found"})
+
+    # What isn't an id of a transaction never reaches Paddle
+    wrong = ["", "txn_", "txn_01", "txn_" + "A" * 26, "txn_" + "a" * 27, "sub_" + "a" * 26, "txn_" + "a" * 20 + "/../x", "txn_" + "a" * 25 + "?", "txn_" + "a" * 25 + "\n", "txn_" + "a" * 25 + "'", "ş" * 15]
+    check([look(one) for one in wrong] == [nothing] * len(wrong) and look("", query="") == nothing and not paddle["links_asked"], f"only ids are asked for, got {paddle['links_asked']}")
+
+    # A renewal that failed: a stranger with the link can pay it, and hears whose it is without the name
+    renewal = linked("a", customer=customer)
+    seen = {"environment": "sandbox", "clientToken": "test_client_token", "state": "open", "account": "l•••@example.com", "yours": False}
+    check(look(renewal) == (200, seen), f"what the page needs and nothing more, got {look(renewal)}")
+    check(look(renewal, payer) == (200, {**seen, "yours": True}) and look(renewal, attacker) == (200, seen), "only the owner hears that it is theirs")
+    check(paddle["links_asked"] == [renewal], f"opened again it asks Paddle once, got {paddle['links_asked']}")
+    check([look(linked(letter, status=status, customer=customer))[1]["state"] for letter, status in (("b", "ready"), ("c", "billed"), ("d", "paid"), ("e", "completed"), ("f", "canceled"))]
+          == ["open", "open", "paid", "paid", "canceled"], "a payment that is done or over says so")
+
+    # A stranger builds links: the data he puts into his own transaction says that it is of somebody else, but the customer is his
+    trap = linked("g", status="ready", customer=other, origin="web", custom_data={"user_id": victim, "proof": "0" * 64})
+    check(look(trap)[1]["account"] == "e•••@example.com" and look(trap, payer)[1]["yours"] is False, f"the page says for whom it really is, got {look(trap)}")
+    check(look(linked("h", status="ready", customer="ctm_nobody", origin="web", custom_data={"user_id": victim})) == nothing, "one a browser made for no account of this site isn't opened")
+    check(look(linked("j", status="billed", customer="ctm_firm", origin="api"))[1]["account"] is None, "an invoice the admin wrote at Paddle is, and says that no account has it")
+    check(look("txn_01" + "k" * 24) == nothing, "a payment of another seller isn't there")
+
+    # The words of Paddle may tell about the key, they stay in the log
+    refused = "txn_01" + "m" * 24
+    paddle["links"][(0, refused)] = 403
+    check(look(refused) == (502, {"error": "paddle_error"}), f"got {look(refused)}")
+
+    # Real money and the sandbox don't mix, and with payments off nothing opens
+    live = linked("n", customer=customer, live=True)
+    check(look(live) == nothing, "a link of production opens nothing in the sandbox")
+    payments({"environment": "production"})
+    check(look(live)[1]["environment"] == "production" and look(live)[1]["clientToken"] == "live_client_token" and look(live)[1]["account"] is None, "and where real money is taken it does, its customers are others")
+    check(look(renewal) == nothing, "there a link of the sandbox opens nothing, also one it had seen")
+    payments({"environment": "sandbox"})
+    payments({"enabled": False})
+    asked = len(paddle["links_asked"])
+    check(look(renewal) == (404, {"error": "payments_off"}) and look("nonsense") == (404, {"error": "payments_off"}) and len(paddle["links_asked"]) == asked, "payments are off")
+    payments({"enabled": True})
+
+    # Paddle hangs: two of them wait, the next one is told to come back, and who buys isn't held up by strangers
+    time.sleep(60)  # The minute of the limit for all of them begins anew
+    paddle["holding"] = "/transactions/"
+    paddle["answering"].clear()
+    answers = []
+    waiting = [threading.Thread(target=lambda name=name: answers.append(look(linked(name, customer=customer))[0])) for name in ("p", "q")]
+
+    try:
+        for thread in waiting:
+            thread.start()
+
+        time.sleep(1)
+        started = time.time()
+        status, body = look(linked("r", customer=customer))
+        check(status == 503 and body["error"] == "paddle_busy" and time.time() - started < 2, f"the third one hears it at once, got {status} {body}")
+        bought = [call("POST", "/api/billing/topup", {"cents": 1000, "acceptTerms": True}, cookie=payer)[0] for _ in range(2)]
+        check(bought == [200, 200], f"somebody who is signed in buys meanwhile, got {bought}")
+    finally:
+        paddle["answering"].set()
+        paddle["holding"] = "/prices/"
+
+        for thread in waiting:
+            thread.join()
+
+    check(answers == [200, 200], f"and the two get theirs, got {answers}")
+
+    # Somebody tries one link after the other: his address is done after a few, and all addresses together after some more. The calls of the server itself go on
+    several = [look("txn_02" + format(number, "024d"), client="198.51.100.7")[0] for number in range(14)]
+    check(several == [404] * 10 + [429] * 4, f"ten of one address in a minute, got {several}")
+    status, body = look("txn_02" + "z" * 24, client="198.51.100.7")
+    check((status, body["error"], body["retryAfter"]) == (429, "too_many_links", 60), f"and it hears for how long, got {status} {body}")
+    check(look(linked("s", customer=customer))[0] == 200, "somebody else opens a link all the same")
+    before = len(paddle["links_asked"])
+    three = [look("txn_03" + format(number, "024d"), client=f"198.51.100.{20 + number % 3}")[0] for number in range(30)]
+    check(429 in three, f"three addresses use up what all share, got {three}")
+    check(look(linked("t", customer=customer))[0] == 200, "somebody who opens a single link still sees it")
+    many = [look("txn_04" + format(number, "024d"), client=f"198.18.{number // 200}.{number % 200 + 1}")[0] for number in range(100)]
+    asked = len(paddle["links_asked"]) - before
+    check(many.count(429) >= 60 and asked <= 60, f"with many addresses it ends too, got {asked} calls")
+    check(look(linked("u", customer=customer), attacker)[0] == 429, "for somebody who is signed in and buys nothing here as well")
+
+    # Whose renewal failed is signed in and subscribes: no stranger takes his place away, and he has no more than one himself
+    main_sql(f"INSERT INTO billing_subscriptions (id, user_id, customer_id, plan, billing_interval, status, environment, updated_at) VALUES ('sub_links', '{victim}', '{customer}', 'studio', 'month', 'past_due', 'sandbox', now())")
+    late = linked("v", customer=customer)
+    check(look(late, payer) == (200, {**seen, "yours": True}), "the page opens for the one who has to pay")
+    mine = [look("txn_05" + format(number, "024d"), payer)[0] for number in range(12)]
+    check(mine.count(429) == 3, f"ten in a minute from wherever he asks, got {mine}")
+    main_sql("DELETE FROM billing_subscriptions WHERE id = 'sub_links'")
+    check(call("POST", "/api/billing/topup", {"cents": 1000, "acceptTerms": True}, cookie=payer)[0] == 200, "buying goes on")
+
+
 def test_payments_of_many(admin, path):
     """Turning payments on and off is quick whatever the number of accounts, and holds nobody up."""
     head = {"X-Ansekai-Admin": path}
@@ -1817,7 +2001,7 @@ def test_payments_of_many(admin, path):
         slow = max(slow, time.time() - started)
 
     check(slow < 1.5, f"nobody waits for the measure, got {slow:.1f} s")
-    check(main_sql("SELECT count(*) FROM overage_use o JOIN users u ON u.id = o.user_id WHERE u.email LIKE 'many%' AND o.counted = '{}'") == "1500", "what they used until then has no price")
+    check(main_sql("SELECT count(*) FROM overage_use o JOIN users u ON u.id = o.user_id WHERE u.email LIKE 'many%' AND o.server <> '' AND o.counted = '{}'") == "1500", "what they used until then has no price")
     main_sql("DELETE FROM users WHERE email LIKE 'many%'")
 
     # They go while the server writes the rules of each of them: one that is gone is left out, whatever it was doing with it

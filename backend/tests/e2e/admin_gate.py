@@ -523,6 +523,8 @@ def walk_bodies(admin):
     asked = one(f"INSERT INTO plan_requests (user_id, kind, name, plan, purpose) VALUES ('{user}', 'individual', 'Dev', 'live', 'x') RETURNING id").splitlines()[0]
     jam = one("INSERT INTO jams (slug, name, code, seats, ends_at) VALUES ('snow', 'Snow', 'x', 10, now() + interval '9 days') RETURNING id").splitlines()[0]
     one(f"INSERT INTO ready_names (name, game_id, owner_id) VALUES ('moonfall', '{game}', '{user}')")
+    month = one("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM')")
+    one(f"INSERT INTO usage_apart (account, kind, server, body, signature, told_at, dollars, since, heard) VALUES ('{user}', '{month}', '{name}', '{{\"runs\": 1, \"at\": 1}}', 'x', 1, 512.4, 1, 0)")
     doc = one("SELECT id FROM docs ORDER BY position LIMIT 1")
     page = one(f"SELECT title FROM docs WHERE id = '{doc}'")
     site = {"public": True, "landing": False, "signIn": True, "signUp": True, "language": "en"}
@@ -540,6 +542,8 @@ def walk_bodies(admin):
         "network/lift": ({"member": name, "game": game}, "Moon", None),
         "network/scylla": ({"user": "reader", "password": "a secret word"}, "reader", None),
         "network/transport": ({"transport": "quic"}, "QUIC", None),
+        "network/usage/decide": ({"server": name, "account": user, "kind": month, "dollars": 512.4, "through": True}, "$512.40", None),
+        "network/games": ({"name": name, "takes": False}, name, None),
         "network/rollout": ({"action": "skip", "name": name}, "9.9.9", None),
         "setup": ({"language": "en", "public": True, "landing": True, "region": "Mars", "name": "x"}, "Mars", None),
         "users/hold": ({"userId": user, "status": "banned", "reason": "Because"}, "dev@example.com", None),
@@ -578,7 +582,7 @@ def test_admin_table():
         bodies = walk_bodies(admin)
         check(set(bodies) == set(critical), f"every critical route has a body here, {set(bodies) ^ set(critical)} differ")
         before = {what: node_sql(what) for what in ("SELECT count(*) FROM network_members", "SELECT status FROM users WHERE email = 'dev@example.com'", "SELECT count(*) FROM jams", "SELECT count(*) FROM docs",
-                                                    "SELECT count(*) FROM jam_gifts", "SELECT string_agg(p::text, ' ' ORDER BY id) FROM plans p", "SELECT site_settings::text FROM site_settings", "SELECT totp_secret IS NULL FROM users WHERE username = 'boss'")}
+                                                    "SELECT count(*) FROM jam_gifts", "SELECT count(*) FROM usage_apart", "SELECT string_agg(p::text, ' ' ORDER BY id) FROM plans p", "SELECT site_settings::text FROM site_settings", "SELECT totp_secret IS NULL FROM users WHERE username = 'boss'")}
         english = {}
 
         for route, (body, thing, _) in bodies.items():
@@ -590,7 +594,8 @@ def test_admin_table():
             check(admin.post(route, "a text")[0] == 400, f"{route} takes only an object")
             english[route] = answer["words"]
 
-        check(before == {what: node_sql(what) for what in before}, "and nothing changed")
+        after = {what: node_sql(what) for what in before}
+        check(before == after, f"and nothing changed, got {[(what, before[what][:300], after[what][:300]) for what in before if before[what] != after[what]]}")
 
         # What isn't always critical goes through when nothing critical is in it
         for route, (_, _, plain) in bodies.items():

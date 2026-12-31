@@ -6,7 +6,7 @@ Usage: python3 tests/e2e path/to/ansekai [suite or test ...]
 Without names every test runs in order, except the fuzzer and the soak that run only when named: tests/e2e build/ansekai fuzz or soak. A name is a suite like rooms or a test like test_webtransport (or webtransport),
 the tests it needs run before it. E2E_ONLY=test_x picks one like a name does.
 
-Usage of the network lives in ScyllaDB, the tests use the container of a developer:
+Usage of a network can live in ScyllaDB, the tests use the container of a developer. E2E_NO_SCYLLA=1 runs those that don't need one:
     docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
 
 The native SDK runs when SDKs/native/build/ansekai_smoke is built. WebTransport needs aioquic and is skipped without it, a real browser runs too with ANSEKAI_E2E_CHROMIUM and playwright-core in NODE_PATH.
@@ -42,12 +42,14 @@ import load
 import members
 import native
 import network
+import new_games
 import plans
 import players
 import ready_mail
 import realtime
 import rooms
 import server_code
+import shares
 import soak
 import storage
 import sync
@@ -198,10 +200,14 @@ PLAN = [
     Step(billing, billing.test_payments_switched, needs="admin"),
     Step(billing, billing.test_paddle_hangs, needs="admin"),
     Step(billing, billing.test_payments_of_many, needs="admin"),
+    Step(billing, billing.test_payment_links, needs="admin"),
     Step(billing, billing.test_payments_on_servers, needs="admin"),
     Step(billing, billing.test_use_of_members, needs="admin"),
     Step(billing, billing.test_use_of_two_rows, needs="admin"),
+    Step(billing, billing.test_use_that_waits_with_scylla, needs="admin"),
     Step(billing, billing.test_use_counted_twice, needs="admin"),
+    Step(shares, shares.test_new_name, needs="admin"),  # The main is alone in its network until the tests below
+    Step(shares, shares.test_back_to_before, needs="admin"),
     Step(plans, plans.test_plan_store, needs="admin"),
     Step(plans, plans.test_plan_page, needs="admin"),
     Step(plans, plans.test_plan_prices, needs="admin"),
@@ -211,11 +217,14 @@ PLAN = [
     Step(metrics, metrics.test_metrics, needs="admin"),  # Before the network tests leave members that new games could go to
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
+    Step(network, network.test_main_moves),
     Step(members, members.test_broken_member, needs="admin"),
     Step(members, members.test_member_trips, needs="admin"),
+    Step(new_games, new_games.test_new_games, needs="admin"),
     Step(members, members.test_member_quic, needs="admin"),
     Step(members, members.test_far_clock, needs="admin"),
     Step(members, members.test_forgotten_member, needs="admin"),
+    Step(members, members.test_member_addresses, needs="admin"),
     Step(members, members.test_older_member, needs="admin"),
     Step(members, members.test_silent_region, needs="admin"),
     Step(members, members.test_failing_writes, needs="admin"),
@@ -233,10 +242,16 @@ PLAN = [
     Step(members, members.test_home_takes_less, needs="admin"),
     Step(network, network.test_scylla_login, needs="admin"),
     Step(network, network.test_releases, needs="admin"),
+    Step(network, network.test_copies, needs="admin"),
     Step(network, network.test_rollouts, needs="admin"),
     Step(game_mail, game_mail.test_game_mail_nodes, needs="admin"),
     Step(ready_mail, ready_mail.test_ready_mail_nodes, needs="admin"),
     Step(usage, usage.test_costs_nodes, needs="admin"),
+    Step(shares, shares.test_use_over_main, needs="admin"),
+    Step(shares, shares.test_use_that_waited, needs="admin"),
+    Step(shares, shares.test_main_out_of_a_copy, needs="admin"),
+    Step(shares, shares.test_first_day, needs="admin"),
+    Step(shares, shares.test_made_up_use, needs="admin"),
     Step(jams, jams.test_jam_nodes, needs="admin"),
     Step(plans, plans.test_plans_nodes, needs="admin"),
     Step(plans, plans.test_plans_older_node, needs="admin"),
@@ -439,6 +454,7 @@ def main():
     releases = tempfile.TemporaryDirectory()
     environment.update({"ANSEKAI_RELEASES_PATH": releases.name, "ANSEKAI_RELEASE_STATE": f"{releases.name}/state",
                         "ANSEKAI_RELEASE_KEYS": f"{releases.name}/release-keys.json", "ANSEKAI_UPDATE_PATH": f"{releases.name}/update",
+                        "ANSEKAI_COPIES_PATH": f"{releases.name}/out",
                         "ANSEKAI_ROLLOUT_CHECK": "1", "ANSEKAI_MEMBERS_FILE": f"{releases.name}/members"})
 
     certificate = tempfile.TemporaryDirectory()

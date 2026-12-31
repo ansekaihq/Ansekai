@@ -136,7 +136,41 @@ def test_alerts(admin, path):
     with open(f"{server_environment['ANSEKAI_RELEASE_STATE']}/backup.json", "w") as file:
         file.write('{"at": 1, "ok": false, "good": 1, "message": "half a letter \\udcc4"}')
     check(waited("discord", "How the last backup of the database on") is not None, "a result nobody can read is told")
+
+    # The backup is good and its locked copy failed: that is another problem than a backup that failed
+    now = int(time.time())
+    backed_up(at=now, ok=True, good=now, message="", copy="it can't be locked (no space left)")
+    failed = waited("discord", "Problem: The locked copy of")
+    check(failed is not None and "no space left" in failed["text"], f"a copy that failed is told with its reason, got {failed}")
+    check(waited("discord", "Resolved: How the last backup of the database on") is not None, "while the backup itself is good")
+    backed_up(at=now, ok=True, good=now, message="", copy="")
+    check(waited("discord", "Resolved: The locked copy of") is not None, "and the good one after it")
     os.remove(f"{server_environment['ANSEKAI_RELEASE_STATE']}/backup.json")
+
+    # The copies of other servers this one keeps, ansekai-copies writes how they stand
+    def kept(servers, at=None):
+        path_ = f"{server_environment['ANSEKAI_RELEASE_STATE']}/copies.json"
+        json.dump({"at": int(time.time()) if at is None else at, "servers": servers}, open(path_ + ".part", "w"))
+        os.replace(path_ + ".part", path_)
+
+    good = {"server": "good.example", "newest": now, "problem": ""}
+    kept([good] + [{"server": f"far-{index}.example", "newest": 0, "problem": "none came yet" + "ğ" * 300} for index in range(5)])
+    told = waited("discord", "Problem: The copies of far-0.example, far-1.example, far-2.example and 2 more on")
+    check(told is not None and "none came yet" in told["text"] and "good.example" not in told["text"], f"copies that need a look are told by the names of their servers, got {told}")
+    kept([good])
+    check(waited("discord", "Resolved: The copies of far-0.example") is not None, "good ones end that")
+    kept([good], now - 7 * 3600)
+    check(waited("discord", "doesn't look for new copies of other servers") is not None, "a server that stopped asking is told")
+    kept([good])
+    check(waited("discord", f"Resolved: {main_sql('SELECT node_name FROM site_settings')} doesn't look for new copies") is not None, "and one that asks again")
+    kept([good, "no server", {"problem": 5}, {"problem": "without a name"}])
+    check(waited("discord", "Problem: The copies of  on") is not None, "whatever stands in the file, the server goes on")
+    kept([good])
+    check(waited("discord", "Resolved: The copies of  on") is not None, "and it is over with a good one")
+    open(f"{server_environment['ANSEKAI_RELEASE_STATE']}/copies.json", "w").write("half of")
+    check(waited("discord", "How the copies that") is not None, "one nobody can read is told")
+    os.remove(f"{server_environment['ANSEKAI_RELEASE_STATE']}/copies.json")
+    check(waited("discord", "Resolved: How the copies that") is not None, "a server that keeps none has nothing to tell")
 
     # A node that stops is down until it comes back, the admins hear both
     node, node_url = start_node(0)

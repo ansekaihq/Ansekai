@@ -8,6 +8,8 @@ import hashlib
 import hmac
 import http.client
 import http.server
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -97,7 +99,7 @@ def test_network(admin, path):
     status, _, text = call("POST", "/api/network/join", {"invite": invite, "name": "n7.example.com"}, extra={"X-Ansekai-Protocol": "9"})
     check(status == 426 and json.loads(text)["error"] == "protocol_unsupported", "a call in a format this build doesn't read is refused")
     status, body = network()
-    check(body["format"] == 3 and body["newestFormat"] == 3 and body["members"][0]["software"] == "1.25.1" and body["members"][0]["protocol"] == [2, 3],
+    check(body["format"] == 3 and body["newestFormat"] == 3 and body["members"][0]["software"] == "1.26.0" and body["members"][0]["protocol"] == [2, 3],
           "the network page shows the build and the formats of every member")
 
     # The join carries the keys of the network, a server outside a machine of a developer refuses plain HTTP
@@ -397,6 +399,128 @@ def test_network(admin, path):
     check(status == 201 and json.loads(text)["game"].get("home", MAIN_NAME) in (MAIN_NAME, ""), f"a new game stays on a server that answers, got {status} {text}")
     status, _, text = call("GET", f"/api/game?id={json.loads(text)['game']['id']}", cookie=owner)
     check(status == 200, f"and opens, got {status} {text}")
+
+
+def test_main_moves():
+    """The name of the main leads somewhere else for a time, like to a page that stands in front of it, and the main comes back at another address. Every member finds
+    it again within 90 seconds and without a restart, one too that nobody reaches before it wrote first."""
+    names = Names()
+    port = PORT + 10
+    main = f"http://main.moves.test:{port}"
+    quiet = f"http://quiet.moves.test:{PORT + 30}"
+    names.lead("main.moves.test", "127.0.0.1")
+    names.lead("quiet.moves.test", "127.0.0.9")  # Nobody listens for gossip there: the others know where it is only once it wrote
+    page = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)  # What answers in front of the main meanwhile, it sees what members send there
+    page.bind(("127.0.0.77", port + 5))
+    page.settimeout(0.2)
+    started = []
+
+    def ask(method, path, body=None, base=None, **more):
+        status, headers, text = call(method, path, body, base=base or f"http://127.0.0.1:{port}", **more)
+        return status, headers, json.loads(text) if text else {}
+
+    try:
+        process, base = start_node(0, before=names.before, ANSEKAI_NODE_NAME=main, ANSEKAI_GOSSIP_ADDRESS="127.0.0.1")
+        started.append(process)
+        status, headers, body = ask("POST", "/api/setup", {"username": "root", "password": "a good password", "email": "moves@example.com", "language": "en", "public": True, "landing": False, "region": "Europe"})
+        check(status == 201, f"a main under a name, got {status} {body}")
+        admin, head = session_cookie(headers), {"X-Ansekai-Admin": body["user"]["adminPath"]}
+        nodes = {}
+
+        for index, name, address in ((1, f"http://127.0.0.1:{PORT + 20}", "127.0.0.1"), (2, quiet, "127.0.0.4")):
+            process, url = start_node(index, before=names.before, ANSEKAI_GOSSIP_ADDRESS=address)
+            started.append(process)
+            nodes[name] = (index, process)
+            code = ask("POST", "/api/admin/network/invite", {"name": name}, cookie=admin, extra=head)[2]["code"]
+            status, _, body = ask("POST", "/api/setup", {"role": "node", "code": code, "name": name, "language": "en", "region": "Asia"}, base=url)
+            check(status == 201, f"{name} joins, got {status} {body}")
+
+        def seen(known=nodes):
+            members = ask("GET", "/api/admin/network", cookie=admin, extra=head)[2]["members"]
+            return {member["name"]: (member["status"], member["lastSeen"]) for member in members if member["name"] in known}
+
+        def of_main(index):
+            """What a node knows of the main: whether it lives, and where it answered it"""
+            status, addresses = sql(NODE_DATABASES[index], f"SELECT status, addresses -> 'at' FROM network_members WHERE name = '{main}'").split("|")
+            return status, set(json.loads(addresses or "{}"))
+
+        def until(condition, seconds, what):
+            ending = time.time() + seconds
+
+            while time.time() < ending:
+                if condition():
+                    return time.time() - (ending - seconds)
+
+                time.sleep(0.5)
+
+            check(False, what() if callable(what) else what)
+
+        until(lambda: all(status == "alive" and last > 0 for status, last in seen().values()) and all("127.0.0.1" in of_main(index)[1] for index, _ in nodes.values()), 30,
+              lambda: f"everybody hears everybody, got {seen()} {[of_main(index) for index, _ in nodes.values()]}")
+        of_quiet = lambda: set(json.loads(sql(NODE_DATABASES[0], f"SELECT addresses -> 'at' FROM network_members WHERE name = '{quiet}'") or "{}"))
+        until(lambda: of_quiet() == {"127.0.0.4"}, 10, lambda: f"the main knows where the quiet one is, although its name leads somewhere else, got {of_quiet()}")
+
+        # The page stands in front. Nobody runs after the name while the main answers where it is
+        names.lead("main.moves.test", "127.0.0.77")
+        time.sleep(4)
+        check({of_main(index)[0] for index, _ in nodes.values()} == {"alive"}, "a name that leads somewhere else moves nobody")
+
+        # The main goes, and what members ask for at the page they never take as its answer
+        stop_node(started[0])
+        gone = time.time()
+        copies = []
+
+        while time.time() - gone < 65:
+            try:
+                data, sender = page.recvfrom(65536)
+                copies.append((json.loads(data[17 + 128:])["f"], sender[0]))
+
+                # The page sends it on to the other one, as if it came from here
+                for to in (("127.0.0.1", PORT + 25), ("127.0.0.4", PORT + 35)):
+                    page.sendto(data, to)
+            except (TimeoutError, OSError):
+                pass
+
+        check({name for name, _ in copies} == set(nodes), f"both look whether the main is where its name leads, got {copies[-6:]}")
+        check(all(of_main(index) == ("dead", {"127.0.0.1"}) for index, _ in nodes.values()), f"nobody took the page for the main, got {[of_main(index) for index, _ in nodes.values()]}")
+        between = [sql(NODE_DATABASES[index], f"SELECT string_agg(name || (addresses ->> 'at'), ' ') FROM network_members WHERE role = 'node'") for index, _ in nodes.values()]
+        check(all("127.0.0." in text and "127.0.0.77" not in text for text in between), f"nor for another member, got {between}")
+        lines = open(started[1].environment["ANSEKAI_MEMBERS_FILE"]).read().splitlines()
+        check({"127.0.0.1", "127.0.0.4", "127.0.0.77"} <= set(lines), f"the places they answered from stay open beside the ones their names lead to, got {lines}")
+
+        # It comes back at a third address, without a note of where the others were: the quiet one has to find it
+        sql(NODE_DATABASES[0], "UPDATE network_members SET addresses = '{}'")
+        started[0].environment["ANSEKAI_GOSSIP_ADDRESS"] = "127.0.0.3"
+        back = time.time()
+        started[0], _ = start_node_again(started[0], 0)
+        time.sleep(3)
+        names.lead("main.moves.test", "127.0.0.3")
+        until(lambda: all(of_main(index)[0] == "alive" and "127.0.0.3" in of_main(index)[1] for index, _ in nodes.values()) and all(status == "alive" and last / 1000 > back for status, last in seen().values()),
+              90 * SLOWER - (time.time() - back), lambda: f"everybody finds it again within 90 seconds, got {[of_main(index) for index, _ in nodes.values()]} {seen()}")
+        print(f"    the main was found again after {time.time() - back:.0f} s")
+        check(all(process.poll() is None for _, process in nodes.values()), "nobody started again for it")
+        databases = ask("GET", "/api/admin/network/databases", cookie=admin, extra=head)[2]["members"]
+        first = next(name for name in nodes if name != quiet)  # The name of the quiet one leads nowhere, calls go by names
+        check(databases[first] and databases[first]["postgres"], f"calls go on too, got {databases}")
+
+        # Straight away at another place: the old one says nothing from one moment to the next
+        stop_node(started[0])
+        started[0].environment["ANSEKAI_GOSSIP_ADDRESS"] = "127.0.0.5"
+        names.lead("main.moves.test", "127.0.0.5")
+        back = time.time()
+        started[0], _ = start_node_again(started[0], 0)
+        until(lambda: all(of_main(index)[0] == "alive" and "127.0.0.5" in of_main(index)[1] for index, _ in nodes.values()), 90 * SLOWER, lambda: f"a move without a break too, got {[of_main(index) for index, _ in nodes.values()]}")
+        print(f"    and after {time.time() - back:.0f} s")
+    finally:
+        page.close()
+
+        for process in started:
+            stop_node(process)
+
+        names.close()
+
+        for database in NODE_DATABASES:
+            subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", database], stdout=subprocess.DEVNULL)
 
 
 def test_updates(admin, path, node, node_url):
@@ -1158,7 +1282,7 @@ def test_quotas(admin, node_url, homes):
     month = time.strftime("%Y-%m", time.gmtime())
     wait_until(lambda: any(int(row[1]) > 0 for row in scylla_rows(f"SELECT node, upload_bytes FROM {SCYLLA_KEYSPACE}.monthly_usage WHERE account = {user} AND month = '{month}'")),
                "the home writes its month for the bill", 45)
-    check(call("GET", "/api/network/usage", base=node_url)[0] == 404, "the main doesn't collect usage over HTTP anymore")
+    check(call("POST", "/api/network/usage", {"rows": []}, base=node_url)[0] == 404, "with ScyllaDB nobody tells usage over the main")
 
     # A server that is out stays on the bill for the months it was here, and writes none after them
     def spent():
@@ -1694,7 +1818,7 @@ def test_holds(admin, path, node, node_url):
             break
 
         time.sleep(0.5)
-    check(status == 200 and seen["server"]["software"] == "1.25.1" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
+    check(status == 200 and seen["server"]["software"] == "1.26.0" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
           "the observation page shows this server and ScyllaDB")
     check(home["status"] == "alive" and home["calls"]["total"] > 0 and home["games"] >= 1, f"and every member with the calls of the main to it, got {home}")
     check(seen["games"]["purged"] >= 1 and seen["accounts"]["total"] >= 3, "and the games and accounts")
@@ -1757,6 +1881,153 @@ def test_releases(admin, path):
           "a name can't reach another file")
     check(package("ansekai-19990101-000000.tar.gz")[0] == 404, "a package that isn't here")
 
+
+
+def keeps_a_copy(out):
+    # ansekai-copies with its folders in a folder of the test. In the test of the deploy it has a stand-in in front of it, here the real server
+    loader = importlib.machinery.SourceFileLoader("ansekai_copies", os.path.join(os.path.dirname(__file__), "../../../deploy/scripts/copies.py"))
+    copies = importlib.util.module_from_spec(importlib.util.spec_from_loader("ansekai_copies", loader))
+    sys.dont_write_bytecode = True
+    loader.exec_module(copies)
+
+    with tempfile.TemporaryDirectory() as files:
+        copies.ETC, copies.STATE, copies.KEPT, copies.SPARE = f"{files}/etc", f"{files}/state", f"{files}/kept", 0
+        os.makedirs(copies.ETC)
+        os.makedirs(copies.STATE)
+        os.makedirs(out)
+        key = Ed25519PrivateKey.generate()
+        public = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+
+        for name, text in (("ansekai.env", f"DATABASE_URL=postgresql://postgres:x@127.0.0.1:5432/{DATABASE}\nANSEKAI_INSECURE_NETWORK=true\n"), ("backup.pub", "age1pq1" + "q" * 200 + "\n"),
+                           ("copy-takes", f"{BASE} {public}\n"), ("secret.key", open(server_environment["ANSEKAI_SECRET_KEY_FILE"]).read())):
+            open(f"{copies.ETC}/{name}", "w").write(text)
+
+        def leaves(number, data, signer=key):
+            label = json.dumps({"server": BASE, "number": number, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "keys": copies.hash_of_keys()}).encode()
+            for ending, content in ((".age", data), (".json.sig", signer.sign(label)), (".json", label)):
+                open(f"{out}/{number}{ending}", "wb").write(content)
+
+        now, data = int(time.time()) - 100, os.urandom(600 * 1024 + 5)
+        kept = f"{copies.KEPT}/{urllib.parse.quote(BASE.split('://')[1], safe='.-')}"
+        leaves(now - 1, b"an older one")
+        leaves(now, data)
+        check(copies.take_all() == 0 and sorted(os.listdir(kept)) == [f"{now}.age", f"{now}.json", f"{now}.json.sig", "state"], f"the newest copy is kept whole, got {os.listdir(kept)}")
+        check(open(f"{kept}/{now}.age", "rb").read() == data, "byte for byte")
+        leaves(now + 1, b"of somebody else", Ed25519PrivateKey.generate())
+        check(copies.take_all() == 1 and not os.path.exists(f"{kept}/{now + 1}.age") and os.path.exists(f"{kept}/{now}.age"), "one that isn't signed by this server isn't")
+        said = json.load(open(f"{copies.STATE}/copies.json"))["servers"]
+        check(len(said) == 1 and said[0]["newest"] == now and "isn't signed with its key" in said[0]["problem"], f"and it says why, got {said}")
+
+        # Behind Cloudflare 443 is closed to servers, the port of the game clients isn't
+        asked = []
+
+        def closed(address, *_):
+            asked.append(address)
+            raise ConnectionRefusedError("closed")
+
+        copies.call = closed
+
+        for server in ("play.example.com", "play.example.com:8443"):
+            try:
+                copies.offered(server, "key")
+            except ConnectionRefusedError:
+                asked.append("silent")
+
+        check(asked == ["https://play.example.com", "https://play.example.com:4443", "silent", "https://play.example.com:8443", "silent"], f"both ports of a server are asked, got {asked}")
+
+    for name in os.listdir(out):
+        os.remove(f"{out}/{name}")
+
+
+def test_copies(admin, path):
+    # The locked copies of this server for the ones that keep them: only with the key of the network, byte for byte as they were signed, and no name
+    # reaches another file. ansekai-backup makes them as root, the test plays it here
+    key = f"ansekai-net:{main_sql('SELECT network_id FROM site_settings')}:{main_sql('SELECT network_secret FROM site_settings')}"
+    folder = server_environment["ANSEKAI_COPIES_PATH"]
+
+    def listed(given=key, **more):
+        status, _, text = call("GET", "/api/network/copies", extra={"X-Ansekai-Network-Key": given, **more} if given else {}, cookie=admin if given is None else None)
+        return status, json.loads(text) if status == 200 else text
+
+    def file(query, given=key, method="GET"):
+        request = urllib.request.Request(f"{BASE}/api/network/copies/file?{query}", headers={"X-Ansekai-Network-Key": given} if given else {}, method=method)
+
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+
+    check(listed(None)[0] == 403 and listed("ansekai-net:" + "0" * 32 + ":" + "0" * 64)[0] == 403, "an admin without the key of the network sees no copies")
+    check(listed() == (200, {"copies": []}), f"a server that makes none has none, got {listed()}")
+
+    # The program that takes them on another server, against this server itself: it finds the key of the network, checks the signature and keeps the copy
+    keeps_a_copy(folder)
+
+    # Five copies, the way ansekai-backup leaves them. More than a few pieces of the stream, and a size that isn't a whole number of them
+    now = int(time.time())
+    content = {}
+
+    for index in range(5):
+        number = now - 5 + index
+        content[number] = (os.urandom(700 * 1024 + index), json.dumps({"server": "a", "number": number, "note": "çok"}, ensure_ascii=False).encode(), os.urandom(64))
+
+        for ending, data in zip((".age", ".json", ".json.sig"), content[number]):
+            open(f"{folder}/{number}{ending}", "wb").write(data)
+
+    # What isn't a whole copy: one without its signature, a label that never ends, one that is no JSON, a name that is no number, a half written one
+    open(f"{folder}/{now + 1}.json", "w").write("{}")
+    for number, data in ((now + 2, b" " * 5000), (now + 3, b"half of")):
+        open(f"{folder}/{number}.json", "wb").write(data)
+        open(f"{folder}/{number}.json.sig", "wb").write(b"s" * 64)
+    open(f"{folder}/.part.{now + 4}.json", "w").write("{}")
+    open(f"{folder}/../secret.json", "w").write("{}")
+    open(f"{folder}/../secret.age", "w").write("secret")
+    open(f"{folder}/notes.age", "w").write("secret")
+
+    status, body = listed()
+    check(status == 200 and [(entry["copy"].encode(), bytes.fromhex(entry["signature"])) for entry in body["copies"]] ==
+          [content[number][1:] for number in sorted(content, reverse=True)], f"the newest first, each text as it was signed, got {status} {body}")
+    check(file(f"number={now - 5}") == (200, content[now - 5][0]), "a copy comes whole")
+    check(file(f"number={now - 5}", None)[0] == 403 and file(f"number={now - 5}", "wrong")[0] == 403, "and only with the key")
+    check(file(f"number={now - 5}", method="DELETE")[0] in (404, 405) and os.path.exists(f"{folder}/{now - 5}.age"), "nobody deletes one from outside")
+
+    for name in ("../secret", "..%2fsecret", "notes", f"{now - 5}.age", f"{now - 5}%00", f"0{now - 5}", "-1", "", f".part.{now + 4}", f"%2e%2e%2f{folder.split('/')[-1]}%2f{now - 5}"):
+        check(file(f"number={name}")[0] in (400, 429), f"the name {name!r} reaches no file")
+
+    # Two that never read what they asked for hold the places of their address, a third one hears so. The places come back when they go
+    with open(f"{folder}/{now + 5}.age", "wb") as big:
+        big.truncate(64 << 20)
+
+    held = []
+
+    for _ in range(2):
+        connection = http.client.HTTPConnection(BASE.split("//")[1], timeout=20)
+        connection.request("GET", f"/api/network/copies/file?number={now + 5}", headers={"X-Ansekai-Network-Key": key})
+        check(connection.getresponse().status == 200, "a copy of 64 MB begins to come")
+        held.append(connection)
+
+    check(file(f"number={now - 5}")[0] == 503, "one address takes two copies at once and no more")
+
+    for connection in held:
+        connection.close()
+
+    ending = time.time() + 15
+
+    while (status := file(f"number={now - 5}")[0]) == 503 and time.time() < ending:
+        time.sleep(1)
+
+    check(status == 200, f"the places come back with the connections, got {status}")
+
+    # A member that was broken into has the key as well: it can't make this server send a copy over and over
+    for _ in range(40):
+        status, body = file(f"number={now - 4}")
+
+        if status == 429:
+            break
+
+    check(status == 429 and json.loads(body)["retryAfter"] > 0, f"an address takes a few copies in an hour and no more, got {status}")
+    check(listed()[0] == 200, "it can still ask what there is")
 
 
 def test_rollouts(admin, path):
@@ -1841,8 +2112,8 @@ def test_rollouts(admin, path):
         check(status == 200 and main_sql(f"SELECT count(*) FROM network_removed WHERE name = '{node_url}'") == "0", f"the admin forgets the old member, got {status} {text}")
         check(main_sql("SELECT gossip_key FROM site_settings") != gossip_key, "the keys it knew turn all the same")
         key = f"ansekai-net:{main_sql('SELECT network_id FROM site_settings')}:{main_sql('SELECT network_secret FROM site_settings')}"
-        check(call("POST", "/api/setup", {"role": "node", "code": join_code(admin, path, node_url), "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
-              "a node joins")
+        status, _, text = call("POST", "/api/setup", {"role": "node", "code": join_code(admin, path, node_url), "name": node_url, "language": "en", "region": "Europe"}, base=node_url)
+        check(status == 201, f"a node joins, got {status} {text}")
         wait_for(lambda: any(item["name"] == node_url and item["status"] == "alive"
                              for item in json.loads(call("GET", "/api/admin/network", cookie=admin, extra=head)[2])["members"]), "the main sees the node alive")
 

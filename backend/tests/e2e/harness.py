@@ -85,7 +85,7 @@ SCYLLA_CONTAINER = os.environ.get("E2E_SCYLLA_CONTAINER", "ansekai-scylla-dev") 
 SCYLLA_KEYSPACE = f"ansekai_test{SUFFIX}"
 
 
-WITH_SCYLLA = not os.environ.get("E2E_NO_SCYLLA")  # Without it a server keeps logs and usage for itself, the network tests need it
+WITH_SCYLLA = not os.environ.get("E2E_NO_SCYLLA")  # Without it the servers share usage over the main and keep logs for themselves, test_network needs it
 
 
 SLOWER = float(os.environ.get("E2E_SLOWER", "1"))  # A server built with a sanitizer runs a few times slower, a time it must keep grows by this
@@ -499,7 +499,48 @@ def stop_nodes():
     nodes.clear()
 
 
-def start_node(index, wait=True, **values):
+class Names:
+    """Names that lead where the test says, for the servers that start with it. A name server gives other addresses from one minute to the next, and glibc reads
+    /etc/hosts anew for every name: a container of CI lets root write its own, anybody else gives the servers a file of their own in its place."""
+
+    def __init__(self):
+        self.names = {}
+        self.own = None  # What stood in the real file
+        self.before = []  # The command in front of the one of a server
+
+        if os.geteuid() == 0:
+            self.path = "/etc/hosts"
+
+            with open(self.path) as file:
+                self.own = file.read()
+        else:
+            handle, self.path = tempfile.mkstemp(prefix="ansekai-e2e-hosts-")
+            os.close(handle)
+            self.before = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c", 'mount --bind "$0" /etc/hosts && exec "$@"', self.path]
+
+        self.write()
+
+    def write(self):
+        lines = "".join(f"{ip} {name}\n" for name, ip in self.names.items())
+
+        # In place, the servers have the file itself and not its name
+        with open(self.path, "r+") as file:
+            file.write((self.own or "127.0.0.1 localhost\n") + lines)
+            file.truncate()
+
+    def lead(self, name, ip):
+        self.names[name] = ip
+        self.write()
+
+    def close(self):
+        if self.own is None:
+            os.unlink(self.path)
+        else:
+            self.names = {}
+            self.write()
+
+
+def start_node(index, wait=True, before=(), **values):
     # Another server on its own ports and database, the main of the tests is the seed; wait=False gives it back while it starts
     port = PORT + 10 * (index + 1)
     files = tempfile.TemporaryDirectory()
@@ -522,7 +563,7 @@ def start_node(index, wait=True, **values):
                    "ANSEKAI_UPDATE_EMPTY": "2",
                    **values}
     # E2E_NODE_BINARY is another build for the nodes: servers of two versions run side by side for days while a release goes out
-    process = subprocess.Popen([os.environ.get("E2E_NODE_BINARY") or sys.argv[1]], env=environment)
+    process = subprocess.Popen([*before, os.environ.get("E2E_NODE_BINARY") or sys.argv[1]], env=environment)
     process.files = files
     process.environment = environment
     nodes.append(process)
@@ -616,6 +657,9 @@ def main_sql(text):
 
 
 def cql(statement):
+    # A run without a ScyllaDB leaves the one of a developer alone
+    check(WITH_SCYLLA, "this test needs a ScyllaDB, the run has none")
+
     user, _, password = os.environ.get("E2E_SCYLLA_LOGIN", "").partition(":")
     command = ["docker", "exec", SCYLLA_CONTAINER, "cqlsh", *(["-u", user, "-p", password] if user else []), "-e", statement]
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout

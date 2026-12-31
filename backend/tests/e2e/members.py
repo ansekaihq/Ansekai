@@ -29,7 +29,7 @@ def raw_public(private):
 class Member:
     """A server of the network the test plays: it joined with a code and has its own key, its answers and its silence are up to the test."""
 
-    def __init__(self, admin, path, region, offset=50):
+    def __init__(self, admin, path, region, offset=50, **joining):
         self.port = PORT + offset
         self.name = f"http://127.0.0.1:{self.port}"
         self.region = region
@@ -52,7 +52,7 @@ class Member:
         code = join_code(admin, path)
         self.network = code.split(":")[1]
         body = {"protocol": {"oldest": 2, "newest": 3}, "memberKey": raw_public(self.key), "network": self.network, "invite": code.split(":")[2], "name": self.name,
-                "region": region, "gossipPort": self.port + 5}
+                "region": region, "gossipPort": self.port + 5, **joining}
         status, _, text = call("POST", "/api/network/join", body)
         check(status == 200, f"the member joins, got {status} {text}")
         joined = json.loads(text)
@@ -138,13 +138,16 @@ class Member:
         return {"n": self.name, "r": "node", "g": self.region, "p": self.port + 5, "s": "alive", "i": self.incarnation, "c": self.certificate, "k": stamp,
                 "v": {"software": self.software, "oldest": 2, "newest": self.newest, "peer": self.peer}}
 
-    def say(self, message, first=None):
+    def packet(self, message, first=None):
         # One packet of gossip in the second format, it starts with the member itself
         body = json.dumps({"f": self.name, "ts": int(time.time() * 1000), "u": [first or self.itself()], **message}).encode()
         head = b"\x02"
         signature = signed_by(self.private, self.network.encode() + head + body)
         mac = hmac.new(self.gossip_key.encode(), self.network.encode() + head + signature + body, hashlib.sha256).digest()[:16]
-        self.udp.sendto(head + mac + signature + body, ("127.0.0.1", GOSSIP_PORT))
+        return head + mac + signature + body
+
+    def say(self, message, first=None):
+        self.udp.sendto(self.packet(message, first), ("127.0.0.1", GOSSIP_PORT))
 
     def gossip(self):
         last = 0
@@ -746,28 +749,36 @@ def test_forgotten_member(admin, path):
     try:
         wait_for(lambda: status() == "alive" and any(message["t"] == "ack" for _, message in member.packets), "the main hears the member")
 
-        # The row is held while both want it, the one that forgets first
-        holder = subprocess.Popen(["psql", *ADMIN, "-d", DATABASE, "-qtA"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        holder.stdin.write(f"BEGIN;\nSELECT 1 FROM network_members WHERE name = '{member.name}' FOR UPDATE;\n\\echo held\n")
-        holder.stdin.flush()
+        # The row is held while both want it, the one that forgets first. The main pings one server a round, and this one may be a few rounds away: then the
+        # one that forgets gave up waiting for the row before the main saw anything, and both begin anew
+        for _ in range(8):
+            wait_for(lambda: status() == "alive", "the main hears the member before it goes")
+            holder = subprocess.Popen(["psql", *ADMIN, "-d", DATABASE, "-qtA"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            holder.stdin.write(f"BEGIN;\nSELECT 1 FROM network_members WHERE name = '{member.name}' FOR UPDATE;\n\\echo held\n")
+            holder.stdin.flush()
 
-        while holder.stdout.readline().strip() != "held":
-            check(holder.poll() is None, "the session of the test holds the row")
+            while holder.stdout.readline().strip() != "held":
+                check(holder.poll() is None, "the session of the test holds the row")
 
-        member.quiet = True
-        forgotten = []
-        forget = threading.Thread(target=lambda: forgotten.append(call("POST", "/api/admin/network/remove", {"name": member.name, "forget": True}, cookie=admin, extra=head)[0]))
-        forget.start()
-        ending = time.time() + 2.5
+            member.quiet = True
+            forgotten = []
+            forget = threading.Thread(target=lambda: forgotten.append(call("POST", "/api/admin/network/remove", {"name": member.name, "forget": True}, cookie=admin, extra=head)[0]))
+            forget.start()
 
-        while status() == "alive" and time.time() < ending:
-            time.sleep(0.05)
+            while status() == "alive" and not forgotten:
+                time.sleep(0.05)
 
-        seen = status()
-        time.sleep(0.2)
-        holder.stdin.close()
-        holder.wait()
-        forget.join()
+            seen = status()
+            time.sleep(0.2)
+            holder.stdin.close()
+            holder.wait()
+            forget.join()
+
+            if forgotten != [503]:
+                break
+
+            member.quiet = False
+
         check(forgotten == [200] and seen == "suspect", f"the main saw it go while the admin forgot it, got {forgotten} and {seen}")
         time.sleep(1)
         check(main_sql(f"SELECT count(*) FROM network_members WHERE name = '{member.name}'") == "0", "nothing writes the old server down again")
@@ -776,6 +787,140 @@ def test_forgotten_member(admin, path):
     finally:
         member.close()
         main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+class Elsewhere:
+    """Somebody at another address of this machine who sends and hears packets of gossip."""
+
+    def __init__(self, ip, port):
+        self.address = (ip, port)
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.bind(self.address)
+        self.udp.settimeout(0.05)
+        self.heard = []  # The messages of the main and when they came
+
+    def say(self, packet):
+        self.udp.sendto(packet, ("127.0.0.1", GOSSIP_PORT))
+
+    def listen(self, answer=None):
+        # Everything that waits, each ping can get an answer
+        while True:
+            try:
+                message = json.loads(self.udp.recvfrom(65536)[0][17 + 128:])
+            except socket.timeout:
+                return
+
+            self.heard.append((time.time(), message))
+
+            if answer and message["t"] == "ping":
+                self.say(answer(message["q"]))
+
+    def close(self):
+        self.udp.close()
+
+
+def test_member_addresses(admin, path):
+    """Where a member is: only an answer to a ping of this server, signed, moves it, and only that keeps an address open in the firewall. Whoever sends its packets
+    again from somewhere else, or passes them on, gets neither, and a server that is taken out keeps nothing open."""
+    head = {"X-Ansekai-Admin": path}
+    member = Member(admin, path, "Faraway", 76)
+    other = Member(admin, path, "Faraway", 63)
+    stranger = Elsewhere("127.0.0.66", member.port + 5)
+    file = server_environment["ANSEKAI_MEMBERS_FILE"]
+
+    def answered(name):
+        return json.loads(main_sql(f"SELECT addresses FROM network_members WHERE name = '{name}'") or "{}").get("at", {})
+
+    def listed():
+        return [line for line in open(file).read().splitlines() if not line.startswith("#")] if os.path.exists(file) else []
+
+    def status(name):
+        members = json.loads(call("GET", "/api/admin/network", cookie=admin, extra=head)[2])["members"]
+        return next((item["status"] for item in members if item["name"] == name), None)
+
+    def pings(since=0):
+        return [at for at, message in stranger.heard if message["t"] == "ping" and at >= since]
+
+    def as_the_member(seq):
+        # With a higher number each time, as a member does that hears it is taken for dead
+        member.incarnation += 1
+        return member.packet({"t": "ack", "q": seq})
+
+    try:
+        wait_for(lambda: set(answered(member.name)) == {"127.0.0.1"} and set(answered(other.name)) == {"127.0.0.1"}, "both answer where they are")
+        kept = main_sql(f"SELECT addresses FROM network_members WHERE name = '{member.name}'")
+        check(main_sql("SELECT gossip_key FROM site_settings") not in kept, "the key of gossip isn't in there")
+
+        # Somebody who saw a packet of the member sends it again from his own address, all the time and always a fresh one
+        started = time.time()
+
+        while time.time() - started < 6:
+            stranger.say(member.packet({"t": "ping", "q": 5}))
+            stranger.listen()
+            time.sleep(0.05)
+
+        asked = len(pings())
+        check(1 <= asked <= 12, f"the main asks him who he is, a few times and not for each packet, it was {asked}")
+        del member.packets[:]
+        wait_for(lambda: sum(message["t"] == "ping" for _, message in member.packets) >= 2, "the main goes on to ask the member where it is")
+        check(set(answered(member.name)) == {"127.0.0.1"} and status(member.name) == "alive", f"nothing moved, got {answered(member.name)}")
+
+        # He passes what he gets on to the member and its answers back, so each ping is answered with its key. It answers where it is too, and stays there
+        started = time.time()
+
+        while time.time() - started < 6:
+            stranger.say(member.packet({"t": "ping", "q": 6}))
+            stranger.listen(lambda seq: member.packet({"t": "ack", "q": seq}))
+            time.sleep(0.05)
+
+        check(len(pings(started)) >= 1 and set(answered(member.name)) == {"127.0.0.1"}, f"a way over somebody else isn't where a member is, got {answered(member.name)}")
+
+        # An answer to a ping nobody sent him, and one without the number of the ping
+        stranger.say(member.packet({"t": "ack", "q": 1}))
+        stranger.say(member.packet({"t": "ack"}))
+
+        # The member moves for real: nobody answers at the old place, and its name still leads there
+        member.quiet = True
+        moved = time.time()
+
+        while time.time() - moved < 90 and "127.0.0.66" not in answered(member.name):
+            stranger.say(member.packet({"t": "ping", "q": 7}))
+            stranger.listen(as_the_member)
+            time.sleep(0.2)
+
+        check("127.0.0.66" in answered(member.name), f"the main follows it, got {answered(member.name)}")
+        since = time.time()
+        shown = 0
+
+        # The firewall opens the new place within a minute although no name leads there, and it stays alive
+        while time.time() - since < 75 and not shown:
+            stranger.listen(as_the_member)
+            shown = "127.0.0.66" in listed()
+
+        check(shown and status(member.name) == "alive" and len(pings(since)) >= 2, f"its new place is open and it is alive, got {listed()} {status(member.name)}")
+
+        # The other one is made to have that address too, as if a server that is in it had passed its packets on for a while. It says nothing meanwhile
+        other.quiet = True
+        time.sleep(1.5)
+        main_sql(f"UPDATE network_members o SET addresses = m.addresses FROM network_members m WHERE m.name = '{member.name}' AND o.name = '{other.name}'")
+        check(call("POST", "/api/admin/network/remove", {"name": member.name}, cookie=admin, extra=head)[0] == 200, "the admin takes the member out")
+        since = time.time()
+
+        while time.time() - since < 75 and "127.0.0.66" in listed():
+            stranger.say(member.packet({"t": "ping", "q": 8}))
+            stranger.listen(lambda seq: member.packet({"t": "ack", "q": seq}))
+            time.sleep(0.2)
+
+        check("127.0.0.66" not in listed(), f"nothing of it stays open, whoever it claimed to be, got {listed()}")
+        check("127.0.0.66" in answered(other.name), "the note of before is still there, under a key that is no more")
+    finally:
+        stranger.close()
+
+        for one in (member, other):
+            one.close()
+            call("POST", "/api/admin/network/remove", {"name": one.name, "forget": True}, cookie=admin, extra=head)
+            main_sql(f"DELETE FROM network_members WHERE name = '{one.name}'")
+            main_sql(f"DELETE FROM network_removed WHERE name = '{one.name}'")
 
 
 def test_older_member(admin, path):
