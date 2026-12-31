@@ -79,6 +79,16 @@ The two API endpoints are in the backend/Next API layer, not in this part (uncle
 
 The render: a "bridge" picture (app mark, a lock on a wire, the Ansekai mark), a title where `{app}` in `words.title` is replaced by the bold app name, chips (the tag and "returns to host", `words.returns` with `{host}` replaced by `detail.client.redirectHost`), a lead text, the signed-in account (first letter of name or email), the scope groups with `role="switch"` checkboxes, the games section (if the user has no games it shows `words.noGames`; otherwise a two-button radio group and, for "some", a chip per game), the `words.unverified` warning (the app is not verified), the error line, and the two buttons. Edge case: the avatar uses `detail.user.name || detail.user.email`.
 
+### `Ansekai/frontend/src/app/pay/` — the page of a payment link
+
+`https://<site>/pay` is the default payment link at Paddle, which puts `?_ptxn=<transaction>` behind it in its mails. Nobody signs in here.
+
+#### `PayPage`, `Payment` (`page.tsx`)
+Server components. Read the transaction from `_ptxn` or `payment` and the language from `lang` (else the one of the site), ask the backend with `getPaymentLink`, and give both to `PayForm`. `robots` keeps search engines out.
+
+#### `PayForm({ id, link, words, names, language, email })` (`pay-form.tsx`)
+Client component. A link that isn't `open` shows a title and a sentence for its state and loads nothing of Paddle. An open one says first whose payment it is: yours, the account with the first letter of its email, or none of this site, with the address of who sells for questions. Then it renames `_ptxn` in the address to `payment`, so loading the page again still works and Paddle.js doesn't open it by itself, and opens the transaction in the element `paddle-payment` (`inlineCheckout`). `checkout.completed` shows the thanks, `checkout.error` that Paddle can't open it, with a button to try again. In the sandbox a line says that no money moves.
+
 ### `Ansekai/frontend/src/app/connect/page.tsx` — the /connect server page
 
 Server component. Sets `metadata` (title "Connect an app · Ansekai", `robots: { index: false }` so search engines skip it).

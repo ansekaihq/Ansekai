@@ -349,13 +349,13 @@ Styles `.trigger`, `.panel`, `.field`, `.hue`, `.code`, `.warning`, `.swatches` 
 ### `Ansekai/frontend/src/components/ui/confirm-dialog.tsx`
 
 #### `ConfirmDialogProps`
-`title`, optional `subject` (what will go, own line), `text`, `action` (confirm button words), `pending`, `cancel` (default "Cancel"), `waiting` (default "One moment..."), `onConfirm`, `onClose`.
+`title`, optional `subject` (what will go, own line), `text`, `points` (what happens then, one line each above the text), `calm` (it can be taken back any time, so its button isn't red), `action` (confirm button words), `pending`, `cancel` (default "Cancel"), `waiting` (default "One moment..."), `onConfirm`, `onClose`.
 
 #### `ConfirmDialog(props)`
-Asks before something that cannot be undone. It uses the native `<dialog>`: an effect calls `showModal()` on mount, so the parent shows it by rendering it and drops it from the tree when closed. `onClose` fires on the native close event (Escape, or Cancel's `modal.close()`). Cancel has `autoFocus` so Enter never confirms by accident. Both buttons are disabled while `pending`; the confirm button then shows `waiting`. `useId` links the title to `aria-labelledby`. Confirm does not close the dialog itself; the parent decides after its work. Used in value editor, script area, realtime browser, plugin editor, loop editor, file browser and others under `app/dashboard/games/[gameId]`.
+Asks before something that cannot be undone or that others feel. It uses the native `<dialog>`: an effect calls `showModal()` on mount, so the parent shows it by rendering it and drops it from the tree when closed. `onClose` fires on the native close event (Escape, or Cancel's `modal.close()`). Cancel has `autoFocus` so Enter never confirms by accident. Both buttons are disabled while `pending`; the confirm button then shows `waiting`. `useId` links the title to `aria-labelledby`. Confirm does not close the dialog itself; the parent decides after its work. Used in value editor, script area, realtime browser, plugin editor, loop editor, file browser and others under `app/dashboard/games/[gameId]`.
 
 ### `Ansekai/frontend/src/components/ui/confirm-dialog.module.css`
-Styles `.modal`, `.subject`, `.text`, `.actions`, `.cancel`, `.danger`.
+Styles `.modal`, `.subject`, `.points`, `.text`, `.actions`, `.cancel`, `.calm`, `.danger`.
 
 ### `Ansekai/frontend/src/components/ui/empty.tsx`
 
@@ -439,11 +439,14 @@ Styles `.menu`, `.back`, `.menuGroup` and the links.
 #### `SwitchProps`
 `label`, optional `text` (small explanation), `checked`, `onChange(checked)`.
 
+#### `Switch({ label, checked, disabled, onChange })`
+Only the switch, for a list whose rows say what it is about, like the servers of the Network page. `label` is its name for who can't see the row.
+
 #### `SwitchRow(props)`
 A whole row that flips: a `<button role="switch">` with the words on the left and a track and knob on the right; the click works anywhere on the row. Used in the admin payments panel, the admin panel, the docs editor and the setup form.
 
 ### `Ansekai/frontend/src/components/ui/switch.module.css`
-Styles `.row`, `.words`, `.track`.
+Styles `.bare`, `.row`, `.words`, `.track`.
 
 ## world
 

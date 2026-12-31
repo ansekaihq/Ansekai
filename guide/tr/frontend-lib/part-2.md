@@ -318,8 +318,10 @@ Paddle nesnesinin kullanılan kısmını tanımlar: `Environment.set("sandbox"|"
 CDN adresi; olay dinleyicilerinin bir `Set`'i; ve önbelleğe alınmış promise (script bir kez yüklensin diye).
 
 #### `export function loadPaddle(environment, token)`
-Paddle nesnesinin bir promise'ini döndürür. `loading ??=` kullanır, böylece ikinci çağrı aynı promise'i döndürür (not: farklı token veya ortamla yapılan sonraki çağrılar yok sayılır). Adımlar: `window.Paddle` zaten varsa `ready` çalıştırılır; yoksa `document.head`'e bir `<script async>` etiketi eklenir. `ready`, `window.Paddle` yoksa `Paddle.js didn't load` ile reddeder (reject), istenirse sandbox ortamını ayarlar, token ve her olayı tüm dinleyicilere ileten bir olay geri çağrısıyla `Initialize` çağırır, sonra çözer (resolve). Script hatasında `loading = null` yapılır (yeniden deneme mümkün olsun diye) ve reddeder. Yalnızca tarayıcıda. Çağıranlar: `checkout-form.tsx`, `balance-view.tsx`.
-Sınır durumu: `ready`, onload sonrasında nesne eksik olduğu için reddederse `loading` sıfırlanmaz.
+Paddle nesnesinin bir promise'ini döndürür. `loading ??=` kullanır, böylece ikinci çağrı aynı promise'i döndürür (not: farklı token veya ortamla yapılan sonraki çağrılar yok sayılır). Önce sayfanın adresinden `?_ptxn=` parametresini çıkarır (`dropTransaction`): Paddle.js, orada yazan işlemi başlar başlamaz açar, yani başkasının ödemesini taşıyan bir bağlantı bir hesabın istediği checkout'un üstünde dururdu. Adımlar: `window.Paddle` zaten varsa `ready` çalıştırılır; yoksa `document.head`'e bir `<script async>` etiketi eklenir. `ready`, `window.Paddle` yoksa `Paddle.js didn't load` ile reddeder (reject), istenirse sandbox ortamını ayarlar, token ve her olayı tüm dinleyicilere ileten bir olay geri çağrısıyla `Initialize` çağırır, sonra çözer (resolve). Script hatasında `loading = null` yapılır (yeniden deneme mümkün olsun diye) ve reddeder. Yalnızca tarayıcıda. Çağıranlar: `checkout-form.tsx`, `balance-view.tsx`. `pay/pay-form.tsx` de çağırır. `paddle.test.ts` içinde test edilir.
+
+#### `export function inlineCheckout(frame)`
+Sayfanın içinde, `frame` sınıfını taşıyan öğede duran bir checkout'un ayarları. Orada kimse müşteriyi değiştiremez (`allowLogout: false`).
 
 #### `export function onPaddleEvent(listener)`
 Bir dinleyici ekler ve onu kaldıran bir işlev döndürür. Bir `useEffect` içinde kullanın ve kaldırıcıyı döndürün.
@@ -429,8 +431,11 @@ Sayfaların yardımcılarından ayrı tutulmuştur: proxy (`proxy.ts`) bunu herh
 #### `export type AdminState`, `export type LockedState`
 `AdminState`: `Site` artı `adminPath`, `region`, `nodeName`, `nameLocked`, isteğe bağlı `heartbeatUrl`, `secondStep` (false: admin önce ikinci adımı kurar) ve `gate` (bu sunucu kodları soruyor mu). `plans` alanında yaşayan her plan vardır, artık kimsenin satın alamadıkları da. `LockedState`, admin tarafını henüz açmamış bir oturumun duyduğu her şeydir: `locked: true`, `needs` (`password`, `second` ve `mail`'den hangilerinin eksik olduğu), yalnızca ilk harfi görünen `email`, `language` ve `adminPath`.
 
+#### `export type PaymentLink`, `export async function fetchPaymentLink(id, cookie, client)`
+`/pay` sayfası için GET `/api/billing/link?id=`. Durum `open` (ortam, checkout'un token'ı, `o•••@example.com` biçiminde hesap ya da null, ve giriş yapmış olanın hesabı olup olmadığı ile), `paid`, `canceled`, `off` (ödemeler kapalı), `gone` (bu sitenin bir ödemesi değil) ya da `busy` (cevap yok ya da çok kişi soruyor) olur. Asla fırlatmaz. `site.ts` içindeki `getPaymentLink(id)` onu isteğin başlıklarıyla çağırır.
+
 #### `export type NetworkMember`
-Gossip'in (sunucular arası mesaj alışverişi) bir üyeden duyduğu şey: `name`, `role`, `region`, `joinedAt`, `status` (`alive`/`suspect`/`dead`/`unknown`), `lastSeen` (milisaniye, 0 hiç demek), `software` (çalıştırdığı build), `protocol` (`[number, number]` veya null; okuduğu biçimler; software ve protocol, üye söyleyene kadar boştur), `peerPort`, `update` (`{ deadline, rooms }` veya null: yeni bir sürüme geçen üye yeni oda almaz, mevcut odalar ms cinsinden son tarihe kadar biter), `signs` (ana sunucunun sertifikasının içine imzaladığı, kendine ait bir anahtarla imzalar; öncesinden bir üyede yalnızca gossip anahtarı vardır).
+Gossip'in (sunucular arası mesaj alışverişi) bir üyeden duyduğu şey: `name`, `role`, `region`, `joinedAt`, `status` (`alive`/`suspect`/`dead`/`unknown`), `lastSeen` (milisaniye, 0 hiç demek), `software` (çalıştırdığı build), `protocol` (`[number, number]` veya null; okuduğu biçimler; software ve protocol, üye söyleyene kadar boştur), `peerPort`, `update` (`{ deadline, rooms }` veya null: yeni bir sürüme geçen üye yeni oda almaz, mevcut odalar ms cinsinden son tarihe kadar biter), `signs` (ana sunucunun sertifikasının içine imzaladığı, kendine ait bir anahtarla imzalar; öncesinden bir üyede yalnızca gossip anahtarı vardır), `takesGames` (bölgesinin yeni oyunları onda açılır) ve `games` (orada kaç oyunun yaşadığı).
 
 #### `export type PeerTransport`
 `"http" | "tcp" | "quic"`.

@@ -7,6 +7,7 @@ Detailed per-symbol docs: [guide/en/frontend-app-small](../../../guide/en/fronte
 ```
  src/proxy.ts  --(pages set, site role, public flag)-->  route folders
    connect/page.tsx -> connect/consent-form.tsx (client) -> /api/oauth/approve | /api/oauth/deny
+   pay/page.tsx -> pay/pay-form.tsx (client) -> backend GET /api/billing/link, then Paddle.js
    terms|privacy|refunds/page.tsx -> components/legal/legal-page (LegalPage, legalMetadata)
    engines|compare|guides/[slug]/page.tsx -> components/pages/article (Article, articleMetadata, articleSlugs) -> lib/pages
    llms.txt/route.ts -> getSite, siteOrigin, publicOffers, listed, monthlyPrice, landingContent, pages
@@ -60,6 +61,7 @@ None in this module. It runs in the Next.js server (async) and in the browser. T
 
 - The proxy answers 404 when the server is not set up, is a node, or is not public.
 - `/connect` is `robots: { index: false }`, needs a logged-in user, and passes the user's cookie to the backend.
+- `/pay` is `robots: { index: false }` and needs nobody to be signed in: whoever got the link by mail pays there. It shows the account with the first letter of its email, or that the payment belongs to none, before a card is typed; the amount and the rest stand in the checkout of Paddle.
 - `getOAuthRequest` checks the id shape (`/^[0-9a-f-]{36}$/`) before calling the backend.
 - The form can only show scopes listed in `groups`; the real decision is by the backend (unclear: backend code is outside this module). Scopes in `changing` are labeled as able to change a game. The form warns that the app is not verified (`words.unverified`).
 - The redirect after approve or deny comes from the backend response, which checked it; the form follows it only when its scheme leaves the page (`leavesThePage`: no `javascript:`, `data:` and similar).

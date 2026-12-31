@@ -224,6 +224,9 @@ A thread of its own inside `run`: it reads the prices once at the start and then
 #### `public_offers(const Request &)` -> Response
 Route `GET /api/billing/offers` for the landing page. No account needed. Answers `{enabled:false}` when payments are off or no plan that is sold has a price, else `{enabled:true, intervals, offers}` where `intervals` maps plan -> list of intervals.
 
+#### `link(const Request &)` -> Response
+Route `GET /api/billing/link?id=txn_...` for the page of a payment link, nobody has to be signed in. 404 `payments_off` while payments are off, else `payment_link::look` ([part 3](part-3.md)) in the environment that runs. It goes on when nothing is sold any more: a renewal that failed still has to be paid.
+
 #### `struct Unpaid`
 What an account used above its plan and didn't pay: `cents` (all of it), `taken_back` (the part that went back through the bank, a card can't pay that again), `asking` (Paddle didn't answer one of the charges yet, it may be paid already).
 
@@ -367,16 +370,41 @@ Compares the environment payments run in (empty while they are off) with the ope
 Once a minute: `usage::told_until`, then `usage::measure` for a hundred accounts at a time, and `note` writes what changed. The first round of a span needs the numbers of every server. Until it went through nothing is charged or held back, and after 20 minutes the admins hear that it waits for ScyllaDB. A round that fails in the middle is done again. True when the rules of the accounts change: use has a price from now on, or a server told its part.
 
 #### `note(...)` (private)
-For each server of an account: what is new since `seen`. It goes to `counted` of the environment when `money::counts_since` says that payments ran since the server was heard last (`seen_at`, or `billing_servers.told_at` for an account that did nothing since), else it stays free. A server counts from a minute after the start (`kMargin`): clocks differ a little and use waits some seconds in memory. One line per account (`db::line_up`), and none once the span ended.
+For each server of an account: what is new since `seen`. What the admin threw away and the server took back since (`Told::at_most`) is no use that was seen, so it comes off `seen` first. The new use goes to `counted` of the environment when `money::counts_since` says that payments ran since the server was heard last (`seen_at`, or `billing_servers.told_at` for an account that did nothing since), else it stays free. A server counts from a minute after the start (`kMargin`): clocks differ a little and use waits some seconds in memory. One line per account (`db::line_up`), and none once the span ended. With ScyllaDB a month of a server that still waits for the admin is left out (`undecided_of`), and `rest` counts what has a price there in its place.
 
 #### `waiting_of(...)`, `tell_late(...)` (private)
-Members that didn't tell everything since the start. Their part of an account is left out of the limits. The admins hear of one that lives and is late for 20 minutes.
+Members that didn't tell everything since the start. Their part of an account is left out of the limits. The admins hear of one that lives and is late for 20 minutes, also of one that told everything before and says nothing anymore, over the main and with ScyllaDB. `heard_since` is when this server could hear them last: a time without ScyllaDB is no silence of theirs. While payments are off `look_for_late` looks for servers that tell the main nothing, the space of a plan counts over all of them.
 
 #### `measure_one(database, user_id)`
 The same for one account at once, before something of it is charged.
 
 #### `priced(...)`, `rest(...)`
 `priced` is what has a price in an environment, by server. `rest` is for the limits: what is free on each server, and the servers that wait. Both are numbers and not dollars, so regions that count more do so as they are now, for the free part too.
+
+#### `servers_of(database)`, `rows_kept(...)`, `keep(...)` (private)
+`steps::Servers` out of `billing_servers`, `network_members` and the names that left: this server under its own name, and without ScyllaDB which servers count (`counts_from`). `rows_kept` reads the rows of an account in a month, with the row under the empty name folded into the one of this server; `keep` writes a row, and for this server the one under the empty name beside it. `name_rows` does that once after each start for rows a release before this wrote.
+
+#### `start_counting(...)` (private)
+Without ScyllaDB: a server whose first whole round was measured counts from here on, what it told until then stays free. It has to be left out of the rules for a round before that. Its rows go to the other servers from then on.
+
+#### `rename(database, from, to)`
+This server gets another name (`network.cpp`, the setup of the admin side): its rows go there in the same transaction. It holds the settings first, `note` holds them for reading and leaves an account alone whose numbers were read under another name.
+
+#### `write_off(...)`, `had_price(database, server, since)`, `refresh_later(user_id)`
+`write_off` takes numbers of a month as seen without a price, for use the admin threw away or that had no price when it came. `had_price` says that: the server had told everything until `since`, counted by then, and the payments of now ran already. `refresh_later` puts an account on the list of `for_moved`.
+
+### `include/ansekai/billing/steps.hpp` and `src/billing/steps.cpp` — the rules of it, without the database
+
+`Servers`, `Paid`, `Kept`, `Step`: what the functions below need of the network, the payments and a kept row. `billing_test.cpp` runs them over the months of a small network.
+- `step_of(servers, server, kept, told)`: what is new in the numbers, whether they are the first ones of a membership, and whether they are late. This server's own numbers never begin again. Two moments of joining less than a second apart are one membership: it was copied to another main.
+- `count(...)`: the row after it. What is new has a price when payments ran since the server was heard last and the server counts.
+- `unnamed(kept)`, `fold(named, unnamed, joined)`, `to_fold(...)`: the row under the empty name that releases before this read and write. It says of which server it is by the moment that one joined, another main leaves it alone.
+- `renamed(kept, before)`: the row under another name, on top of what a server that had the name before used.
+
+### `include/ansekai/billing/use_page.hpp` and `src/billing/use_page.cpp` — the use on the servers, on the Network page
+
+- `GET /api/admin/network/usage`: `overMain`, `payments`, `servers` (`toldAt`, `countsFrom`), `apart` (what waits, `member_store::apart`), `over` and `overCount` (`usage::over_plan`, a hundred at most).
+- `POST /api/admin/network/usage/decide` `{server, account, kind, dollars, through}`, a critical action with its words from here. `dollars` is what the admin saw: when more waits by now than a quarter and 20 dollars on top, letting it through gives 409 `use_changed`. Nothing there gives 404 `nothing_waits`. Thrown away, or without a price when it came (`had_price` with `Apart::heard`), it goes through `write_off`. The rules of the account are written in the same transaction: the limits know that it is free in the moment they count it.
 
 #### `keep_used(database, user_id)`
 Called by `set_account_limit` before a lower limit is written, under the lock of the user row. Writes what each open month used above the plan until now into `overage_floors` (`GREATEST` keeps the higher value). So a lower limit holds only what comes after it, what was used before stays owed whenever the next charge comes.
@@ -498,6 +526,7 @@ Registers all routes, all `RouteMode::Blocking` (they may wait on the database o
 |---|---|---|
 | GET | `/api/billing` | `state` |
 | GET | `/api/billing/offers` | `public_offers` |
+| GET | `/api/billing/link` | `link` |
 | POST | `/api/billing/checkout` | `checkout` |
 | POST | `/api/billing/cancel` | `cancel(request, true)` |
 | POST | `/api/billing/resume` | `cancel(request, false)` |

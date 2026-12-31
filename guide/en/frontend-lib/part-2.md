@@ -318,8 +318,10 @@ Describes the part of the Paddle object used: `Environment.set("sandbox"|"produc
 The CDN address; a `Set` of event listeners; and the cached promise (so the script loads once).
 
 #### `export function loadPaddle(environment, token)`
-Returns a promise of the Paddle object. It uses `loading ??=` so a second call returns the same promise (note: later calls with a different token or environment are ignored). Steps: if `window.Paddle` already exists, run `ready`; else add a `<script async>` tag to `document.head`. `ready` rejects with `Paddle.js didn't load` if `window.Paddle` is missing, sets the sandbox environment when asked, calls `Initialize` with the token and an event callback that forwards every event to all listeners, then resolves. On script error it resets `loading = null` (so a retry is possible) and rejects. Browser only. Callers: `checkout-form.tsx`, `balance-view.tsx`.
-Edge: if `ready` rejects because the object is missing after onload, `loading` is not reset.
+Returns a promise of the Paddle object. It uses `loading ??=` so a second call returns the same promise (note: later calls with a different token or environment are ignored). First it takes `?_ptxn=` out of the address of the page (`dropTransaction`): Paddle.js opens the transaction it names as soon as it starts, so a link with the payment of somebody else would stand over the checkout an account asked for. Steps: if `window.Paddle` already exists, run `ready`; else add a `<script async>` tag to `document.head`. `ready` rejects with `Paddle.js didn't load` if `window.Paddle` is missing, sets the sandbox environment when asked, calls `Initialize` with the token and an event callback that forwards every event to all listeners, then resolves. On script error it resets `loading = null` (so a retry is possible) and rejects. Browser only. Callers: `checkout-form.tsx`, `balance-view.tsx`, `pay/pay-form.tsx`. Tested in `paddle.test.ts`.
+
+#### `export function inlineCheckout(frame)`
+The settings of a checkout inside the page, in the element with the class `frame`. Nobody changes the customer there (`allowLogout: false`).
 
 #### `export function onPaddleEvent(listener)`
 Adds a listener and returns a function that removes it. Use it in a `useEffect` and return the remover.
@@ -429,8 +431,11 @@ GET `/api/admin/state` with the request `cookie`, header `x-ansekai-admin: path`
 #### `export type AdminState`, `export type LockedState`
 `AdminState`: `Site` plus `adminPath`, `region`, `nodeName`, `nameLocked`, optional `heartbeatUrl`, `secondStep` (false: the admin sets the second step up first) and `gate` (does this server ask for the codes). Its `plans` are all living ones, also those nobody can buy any more. `LockedState` is all a session hears that didn't open the admin side yet: `locked: true`, `needs` (what is missing of `password`, `second` and `mail`), `email` with only its first letter, `language` and `adminPath`.
 
+#### `export type PaymentLink`, `export async function fetchPaymentLink(id, cookie, client)`
+GET `/api/billing/link?id=` for the page `/pay`. The state is `open` (with the environment, the token of the checkout, the account as `o•••@example.com` or null, and whether it is the one that is signed in), `paid`, `canceled`, `off` (payments are off), `gone` (no payment of this site) or `busy` (no answer, or too many ask). Never throws. `getPaymentLink(id)` in `site.ts` calls it with the headers of the request.
+
 #### `export type NetworkMember`
-What gossip (the message exchange between servers) heard of a member: `name`, `role`, `region`, `joinedAt`, `status` (`alive`/`suspect`/`dead`/`unknown`), `lastSeen` (milliseconds, 0 means never), `software` (build it runs), `protocol` (`[number, number]` or null; formats it reads; software and protocol are empty until it said so), `peerPort`, `update` (`{ deadline, rooms }` or null: a member taking a new release gets no new rooms, existing rooms end by the deadline in ms), `signs` (signs with a key of its own that the main signed into its certificate; a member from before only has the key of gossip).
+What gossip (the message exchange between servers) heard of a member: `name`, `role`, `region`, `joinedAt`, `status` (`alive`/`suspect`/`dead`/`unknown`), `lastSeen` (milliseconds, 0 means never), `software` (build it runs), `protocol` (`[number, number]` or null; formats it reads; software and protocol are empty until it said so), `peerPort`, `update` (`{ deadline, rooms }` or null: a member taking a new release gets no new rooms, existing rooms end by the deadline in ms), `signs` (signs with a key of its own that the main signed into its certificate; a member from before only has the key of gossip), `takesGames` (new games of its region open on it) and `games` (how many live there).
 
 #### `export type PeerTransport`
 `"http" | "tcp" | "quic"`.

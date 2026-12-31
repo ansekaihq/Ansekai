@@ -53,7 +53,7 @@ Two kinds of guide files exist for every module:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | The build recipe. Builds `ansekai_core` and the executable `ansekai`. `cmake/luau-saturate.cmake` and `cmake/luau-time.cmake` patch Luau after download, `cmake/box2d-pairs.cmake` and `cmake/box2d-hits.cmake` Box2D, `cmake/jolt-trees.cmake` Jolt |
 | `src/` and `include/ansekai/` | The source (`.cpp`) and the headers (`.hpp`), one folder per module |
-| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (215 files at the time of writing, the last is `215_refused_trials.sql`). [guide](../backend-migrations/README.md) |
+| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (219 files at the time of writing, the last is `219_network_docs.sql`). [guide](../backend-migrations/README.md) |
 | `cql/` | Four CQL files for ScyllaDB: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Unit tests, the end to end tests in Python, and fuzzers. [guide](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Local development files: test certificates, mail logo, and the default folders where Kura keeps files and the disk cache |
@@ -128,7 +128,8 @@ Each row: the module, what it does in one line, then its guide and architecture 
 | `ses.sh` | Makes what the addresses for games need in an AWS account, run in AWS CloudShell |
 | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template` | Templates written onto the server |
 | `systemd/` | Services and timers (backend, panel, docs, firewall, certs, backup, OS check, release check...) |
-| `scripts/` | `backup.sh`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` |
+| `restore.sh` | The backup keys and the locked copies, on the owner's computer |
+| `scripts/` | `backup.sh`, `copies.py`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` |
 | `guard/` | A firewall template and kernel settings |
 | `errors/` | Static error pages |
 | `watch/` | A Cloudflare Worker that checks servers from outside and warns you |

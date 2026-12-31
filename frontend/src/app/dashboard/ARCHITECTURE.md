@@ -49,7 +49,7 @@ None. Server components run per request; client components run on the browser's 
 ## Failure and recovery
 
 - No user: `Overview` redirects to `/login`; the notices and avatar render nothing.
-- `getGames()` throws if main answers non-OK (unclear: which error boundary catches it; none in this folder). `getRegions()` returns an empty list on failure.
+- `getGames()` throws if main answers non-OK (unclear: which error boundary catches it; none in this folder). `getRegions()` returns an empty list on failure, and only regions with a server that takes new games; `open: false` in its answer means that there is none, then the panel says so in place of the button.
 - Create game errors are shown in the dialog and the user can retry. `pending` always resets.
 - Logout always navigates away, even if the request failed.
 - A game with `pending` stays until a later refresh (no polling here).

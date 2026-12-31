@@ -79,7 +79,7 @@ router -> critical::guard() (2.8) -> handler -> (admin) admin_of(): header X-Ans
 any thread: alerts::raise/clear/tell  -> events queue (max 1000, in memory)
                     |
 alerts::run thread, every 5 s
-   check()   each 30 s: disk, os updates, backup, database, scylla, 5xx, slow, dead members (main)
+   check()   each 30 s: disk, os updates, backup, copies of others, database, scylla, 5xx, slow, dead members (main)
    deliver():  main -> take(event)       node -> POST /api/network/alert to the main
                                                  (an event leaves the queue once it was told)
    remind():   main only  "Problem" / "Still a problem" (30 min) / "Resolved"
@@ -183,7 +183,7 @@ search_docs (mcp.cpp)
 | State | Where | Notes |
 |---|---|---|
 | Site settings | table `site_settings` (one row) and `current` (`shared_ptr<const Settings>`, mutex) | refresh with `site::load` |
-| Secret key | file `secret_key_path` (default `/etc/ansekai/secret.key`, 64 hex letters), read once by `secrets::configure` | made by `install.sh`; back it up apart from the database backups, a backup that leaks with its key gives both |
+| Secret key | file `secret_key_path` (default `/etc/ansekai/secret.key`, 64 hex letters), read once by `secrets::configure` | made by `install.sh`; never keep it beside a plain backup of the database, a backup that leaks with its key gives both; in a locked copy they lie together |
 | Alert queue `events`, `raised`, `active` | memory in `alerts.cpp`, one mutex | lost on restart; a problem that still holds is raised again by `check` |
 | Crash marker | file `<storage folder>/.running` | written by `started`, removed by `stopping` |
 | Telegram offset, bot name | memory in `notify.cpp` | `bot_mutex` guards the name |

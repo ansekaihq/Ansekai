@@ -473,6 +473,9 @@ Ortada ayrılan bir taraf yazmayı hemen bitirir. Kalırsa 8 MB eksiksiz varır.
 #### `members_rest()`
 Arka arkaya üçüncü cevapsız çağrı bir üyeyi dinlendirir, cevap alan bir çağrı sayımı baştan başlatır ve başka bir üye etkilenmez.
 
+#### `older_builds()`
+Sürümlerle, arkalarında bir release numarasıyla ve sürüm olmayan metinlerle `protocol::is_older`.
+
 #### `certificates()`
 Bir sertifikanın herhangi bir alanındaki sayı, null, liste ya da nesne onu sertifika olmaktan çıkarır, istisna fırlatmadan. Öncesinde 2100 yılından bir sertifika varken `certify` ondan bir saniye sonrasını verir.
 

@@ -19,19 +19,19 @@ proxy.ts --izin verir--> page.tsx --çizer--> setup-form.tsx --fetch--> backend 
 
 Main:
 ```
-welcome > language > role(+region, code) > admin > access > [verify] > done
-                                      |        |         |
-                         checkAdmin() |        | finish()| verify()
-                         (sadece yerel)|       v         v
-                                      |  POST /api/setup  POST /api/account/email/code
-                                      |   -> user.adminPath, code.ticket
-                                      |  resend(): POST /api/account/email {email,password}
+welcome > language > role(+code) > games(+region) > admin > access > [verify] > done
+                                                 |        |         |
+                                    checkAdmin() |        | finish()| verify()
+                                    (sadece yerel)|       v         v
+                                                 |  POST /api/setup  POST /api/account/email/code
+                                                 |   -> user.adminPath, code.ticket
+                                                 |  resend(): POST /api/account/email {email,password}
 ```
 Node:
 ```
-welcome > language > role(+region, code) > node > done
-                                       | join(): POST /api/setup {token, role:"node", code, name, language, region}
-                                       v  -> members (done ekranında gösterilir)
+welcome > language > role(+code) > games(+region) > node > done
+                                                  | join(): POST /api/setup {token, role:"node", code, name, language, region, takesGames}
+                                                  v  -> members (done ekranında gösterilir)
 ```
 `finish` cevabında `code.ticket` yoksa sihirbaz `verify` adımını atlar ve `done`'a gider.
 
@@ -46,7 +46,7 @@ Yok. Tarayıcı olay döngüsünde çalışır. `pending`, çift gönderimi enge
 ## Hata ve toparlanma
 
 - Ağ hatası veya JSON olmayan cevap: `body` `null` olur, kullanıcı `words.failed` görür ve tekrar gönderebilir.
-- Bilinen hata kodları (`invalid_username`, `username_taken`, `invalid_password`, `invalid_email`) kullanıcıyı `admin` adımına döndürür; `invalid_region` ve `wrong_setup_token` `role` adımına döndürür. Diğer kodlar `words.errors[code]` veya `words.failed` gösterir.
+- Bilinen hata kodları (`invalid_username`, `username_taken`, `invalid_password`, `invalid_email`) kullanıcıyı `admin` adımına döndürür; `invalid_region` `games`, `wrong_setup_token` ise `role` adımına döndürür. Diğer kodlar `words.errors[code]` veya `words.failed` gösterir.
 - Ortada yenileme: state kaybolur, sihirbaz baştan başlar. Kurulum bitmişse `proxy.ts` başka yere yönlendirir.
 - Son ekrandaki panoya kopyalama hatası ele alınmaz (`copied` sadece false kalır).
 
@@ -68,7 +68,7 @@ Bu klasör için frontend birim testi yok. Backend tarafını `backend/tests/e2e
 ## Nasıl eklenir / değiştirilir
 
 1. **Main'e yeni adım**: `flows.main` içine ekle, bir `step === "..."` bloğu ekle, `go(...)` ve geri düğmelerini bağla, `dictionaries[*].setup` içine metinleri ekle, alanı state'e ve `finish` gövdesine ekle, backend `site.cpp` içindeki `setup` fonksiyonunu güncelle. `welcome` ilk, `done` son kalmalı (`questions` = uzunluk eksi 2).
-2. **Yeni hata kodu**: her dilde `errors` metni ekle; önceki bir adıma aitse `finish` içindeki `setStep("admin")` veya `setStep("role")` koluna ekle.
+2. **Yeni hata kodu**: her dilde `errors` metni ekle; önceki bir adıma aitse `finish` içindeki `setStep("admin")`, `"games"` veya `"role"` koluna ekle.
 3. **Yeni dil**: `@/lib/i18n` içinde `languages` ve `dictionaries`'e ekle.
 4. **`access` adımına yeni anahtar**: bir `useState`, bir `SwitchRow` ve değeri `finish` gövdesine.
 5. **Node katılımını değiştir**: `join` gövdesini ve `members` tipini düzenle; backend `members` döndürmeli.

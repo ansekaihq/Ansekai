@@ -71,7 +71,7 @@ file -> readVideo: does this browser play it, size, length, first frame -> pictu
                   -> the scene stands in the list, nobody else sees it
 "save"            -> POST /api/admin/hero {order, scenes} -> the landing shows it, files no scene has any more are deleted
 ```
-Polling: `Network`/`AdminRollout` every 3 s, `Observe` 5 s, `useDatabases` (which databases every server reaches) 15 s, `AdminMetrics` 60 s, each with an `active` flag or `AbortController`. `AdminMail` asks every 2 s, but only while a check runs, and goes on after an answer that got lost.
+Polling: `Network`/`AdminRollout` every 3 s, `Observe` 5 s, `useDatabases` (which databases every server reaches) and `ServerUseCard` (`admin-use.tsx`, what accounts use on the servers) 15 s, `AdminMetrics` 60 s, each with an `active` flag or `AbortController`. `AdminMail` asks every 2 s, but only while a check runs, and goes on after an answer that got lost.
 
 Addresses of ours for the mails of games (`admin-mail.tsx`):
 ```
@@ -116,7 +116,7 @@ Browser JavaScript is single-threaded; there are no locks. The real risk is a la
 - `page.tsx` sets `robots: { index: false, follow: false }`.
 - `dangerouslySetInnerHTML` is used for the docs markdown preview; safety depends on `renderMarkdown` (outside this module).
 - Opening, confirming, the second step and the test of the alerts count as sign ins in the rate limit of the backend (`kAuthPaths` in `site.cpp`), one address gets few of them in a minute.
-- Destructive buttons often have no confirm (incidents, listings, servers, rejects). `cancelPlan` uses `window.confirm`; network actions, docs delete, and in `AdminMail` turning the addresses off, stopping a developer and taking a name away use `ConfirmDialog`. What the server holds for critical asks for the codes after that.
+- Destructive buttons often have no confirm (incidents, listings, servers, rejects). `cancelPlan` uses `window.confirm`; network actions, docs delete, and in `AdminMail` turning the addresses off, stopping a developer and taking a name away use `ConfirmDialog`. Switching new games off on a server says first where they go then (`stopPoints`), its button isn't red because it can be turned on again. What the server holds for critical asks for the codes after that.
 - The key for Amazon never comes to this page, only the region and the domain. What needs rights in the AWS account, like lifting a stop of Amazon, is a command to copy and not a button.
 
 ## 8. Performance limits

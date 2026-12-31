@@ -83,6 +83,7 @@ Each row links to the part file that explains every function of that file. The p
 | `e2e/metrics.py` | graphs and Prometheus `/metrics` | [part 3](part-3.md#ansekaibackendtestse2emetricspy--graphs-and-prometheus-metrics) |
 | `e2e/native.py` | native SDK, Godot and Unity end-to-end tests | [part 3](part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-and-unity-end-to-end-tests) |
 | `e2e/network.py` | members, gossip, rooms across servers, quotas, holds, releases, rollouts | [part 4](part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts) |
+| `e2e/new_games.py` | which servers take new games, and a game that is made while one is switched off | [part 4](part-4.md#ansekaibackendtestse2enew_gamespy--which-servers-take-new-games) |
 | `e2e/oauth.py` | OAuth 2.1 and the MCP server | [part 4](part-4.md#ansekaibackendtestse2eoauthpy--oauth-21-and-the-mcp-server) |
 | `e2e/operations.py` | the admin Operations page with a fake outside world | [part 4](part-4.md#ansekaibackendtestse2eoperationspy--the-admin-operations-page-with-a-fake-outside-world) |
 | `e2e/players.py` | tokens, guests, Google, guest cleanup, player list and actions, Player Data | [part 4](part-4.md#ansekaibackendtestse2eplayerspy--tokens-guests-google-guest-cleanup-player-list-and-actions-player-data) |
@@ -101,6 +102,7 @@ Each row links to the part file that explains every function of that file. The p
 | `e2e/stress.py` | 64 clients on kept connections, no request may hang | [part 6](part-6.md#ansekaibackendtestse2estresspy--64-clients-on-kept-connections-no-request-may-hang) |
 | `e2e/sync.py` | tests of synced objects (moves, cheating, server-owned objects, interest, SDK) | [part 7](part-7.md#ansekaibackendtestse2esyncpy--tests-of-synced-objects-moves-cheating-server-owned-objects-interest-sdk) |
 | `e2e/usage.py` | usage numbers and the storage wall | [part 7](part-7.md#ansekaibackendtestse2eusagepy--usage-numbers-and-the-storage-wall) |
+| `e2e/shares.py` | use over many servers without ScyllaDB | [part 7](part-7.md#ansekaibackendtestse2esharespy--use-over-many-servers-without-scylladb) |
 | `e2e/website.py` | the site: setup, admin side, scenes of the landing, docs, status, pre-registration, numbers | [part 7](part-7.md#ansekaibackendtestse2ewebsitepy--the-site-setup-admin-side-docs-status-pre-registration-numbers) |
 | `e2e/wire.py` | the binary format of rooms, and QUIC varints, as a client writes them | [part 7](part-7.md#ansekaibackendtestse2ewirepy--the-binary-format-of-rooms-and-quic-varints-as-a-client-writes-them) |
 | `e2e/worlds.py` | world files, uploads, versions, and rooms with worlds | [part 7](part-7.md#ansekaibackendtestse2eworldspy--world-files-uploads-versions-and-rooms-with-worlds) |

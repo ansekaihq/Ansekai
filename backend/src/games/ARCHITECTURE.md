@@ -13,7 +13,7 @@ Terms: Ansekai = the game backend. Tsunagi = its io_uring network engine. Kura =
     +-- limit.cpp   (enforce_game_limit = apply_game_limit + cut local clients)
 ```
 
-- `routes.cpp` validates input and calls setters. It also calls outside: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `game_mail::post::release_name`, `limits::parse_policy`, `mail`.
+- `routes.cpp` validates input and calls setters. It also calls outside: `homes::place/hold/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `game_mail::post::release_name`, `limits::parse_policy`, `mail`.
 - `modules.cpp` forwards token and guest settings to `players::`.
 - `games.cpp` uses `auth::plan_or_free`, `auth::plan_store::hold` and `usage::account_totals`.
 - `limit.cpp` uses `loops::stop_game` and `players::follow_hold`.
@@ -27,6 +27,7 @@ POST /api/games -> create()
   clean_name, homes::place
   Transaction (outer)
      create_game (inner = SAVEPOINT): lock user row, count (or the free place of a jam), INSERT
+     homes::hold: does the picked server still take new games? If not, homes::place again
      UPDATE games SET home, region, state
   commit  (row lock freed)
   remote home? homes::open_remote -> ok: state ready (201)

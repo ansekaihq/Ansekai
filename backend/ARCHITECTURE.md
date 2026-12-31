@@ -63,7 +63,7 @@ SIGTERM -> signal thread
 ## State and where it lives
 
 - Memory: usage meter, loop and room log buffers, sessions (`link::SessionTable`), rooms, loops. Lost on crash up to about 5 s of numbers (the reason for the ticker and the final write).
-- Database: PostgreSQL (migrations in `backend/migrations`), ScyllaDB (`backend/cql`) for network usage and logs.
+- Database: PostgreSQL (migrations in `backend/migrations`), ScyllaDB (`backend/cql`) for usage and logs of a network that has one; without it the servers share usage over the main.
 - Files: `.env` and `migrations/` found through the baked absolute path `ANSEKAI_SOURCE_DIR`; `storage/` and `cache/` default under it unless `config.storage_path`/`cache_path` are set. `<storage path>.crashes` holds whose code ran when the server died (`core/crashes`).
 
 ## Threads and locks

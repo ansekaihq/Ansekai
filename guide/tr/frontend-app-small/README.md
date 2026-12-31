@@ -37,6 +37,7 @@ Onları kim çağırır: tarayıcılar, tarayıcı botları ve (`/connect` için
 | `connect/page.tsx` | Sunucu sayfası: isteği, girişi, süre dolmasını kontrol eder | [part-1](part-1.md#ansekaifrontendsrcappconnectpagetsx--connect-sunucu-sayfası) |
 | `jam/[slug]/page.tsx` | Bir game jam'in sayfası | [frontend-jams](../frontend-jams/part-1.md#bir-jamin-sayfası) |
 | `engines`, `compare`, `guides`: `[slug]/page.tsx` | Motor sayfalarının, karşılaştırmaların ve rehberlerin üç rotası | [part-1](part-1.md#ansekaifrontendsrcappenginescompareguidesslugpagetsx-motor-sayfaları-karşılaştırmalar-ve-rehberler) |
+| `pay/page.tsx`, `pay/pay-form.tsx` | Paddle'ın bir ödeme bağlantısının sayfası, onu maille alan herkes için | [part-1](part-1.md#ansekaifrontendsrcapppay--bir-ödeme-bağlantısının-sayfası) |
 | `llms.txt/route.ts` | Modeller için metin: planlar, fiyatlar, bağlantılar | [part-1](part-1.md#ansekaifrontendsrcappllmstxtroutets--dil-modelleri-için-metin) |
 | `privacy/page.tsx` | Gizlilik sayfası | [part-1](part-1.md#ansekaifrontendsrcappprivacypagetsx--gizlilik-sayfası) |
 | `refunds/page.tsx` | İade politikası sayfası | [part-1](part-1.md#ansekaifrontendsrcapprefundspagetsx--iade-politikası-sayfası) |

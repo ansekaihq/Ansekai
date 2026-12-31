@@ -62,14 +62,17 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 |---|---|---|
 | Kök anahtar (`root.key`, parola) | yalnız sahibin bilgisayarında | sürüm anahtarları listesini imzalar; onu tutan her sunucuya kod gönderebilir |
 | Sürüm anahtarı | main, `/etc/ansekai/release.key` | manifestleri imzalar |
+| Yedek anahtarları (iki tane, her biri parolalı) | sahibin bilgisayarı ve ikinci bir yer, asla bir sunucu değil | her sunucunun her kilitli kopyasını açar; ikisi de kaybolursa hiçbir kopya açılmaz |
 | Bilet özel anahtarı, ağ sırrı, gossip anahtarı, üye sırları | veritabanı `site_settings`, `network_members.secret` (main), AES-256-GCM ile kilitli | üye çağrısı sahteciliği, üye imzalama, sürüm indirme |
 | ScyllaDB şifresi | veritabanı `site_settings.scylla_password`, AES-256-GCM ile kilitli, her sunucuda; ya da env dosyası | ortak kullanım ve logları okuyup yazmak |
 | Admin doğrulayıcı sırları | veritabanı `users.totp_secret`, `users.totp_pending`, AES-256-GCM ile kilitli | admin ikinci adımını geçmek |
 | Bir adminin e-postası | sunucunun dışında bir posta kutusu, adresi `users.email` içinde | admin tarafını açan ve kritik işleri onaylayan kodlar oraya gider; parola ve uygulama olmadan oraya kod gitmez |
 | Bir oturumun açık admin tarafı | veritabanı `sessions.admin_until`, en çok 8 saat | her şeye bakmak ve sıradan olanı değiştirmek |
 | Admin tarafının biletleri | veritabanı `admin_confirms`: biletin, kodun ve isteğin SHA-256'sı ve sözler, 10 dakika | admin tarafını açmak ya da tek bir kritik işi geçirmek |
-| Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar, oyuncuların kodları ve maillerinin altındaki linkler ondan gelen anahtarlarla yapılır; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
-| Ağ anahtarı (`ansekai-net:...`) | her üyenin `site_settings` tablosu | sürüm indirmek; kimseyi ağa almaz |
+| Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar, oyuncuların kodları ve maillerinin altındaki linkler ondan gelen anahtarlarla yapılır; düz bir veritabanı yedeğinin yanında tutma, anahtarıyla birlikte sızan bir yedek ikisini de verir; kilitli kopyada birlikte dururlar |
+| Bir sunucunun kopyalarını imzalayan anahtar | her sunucuda `/etc/ansekai/backup-sign.key`, root 600 | o sunucu adına kopyalar; hiçbirini açmaz |
+| Sunucuların kilitli kopyaları | sunucunun kendisinde `/var/backups/ansekai-out`, iki başka sunucuda `/var/backups/ansekai-copies`, sahibin bilgisayarı | yedek anahtarıyla, oyuncu dosyaları ve sürüm anahtarı dışında bir sunucunun her şeyi; anahtarsız boyutları ve zamanları |
+| Ağ anahtarı (`ansekai-net:...`) | her üyenin `site_settings` tablosu | sürüm ve kilitli kopya indirmek; kimseyi ağa almaz, hiçbir kopyayı açmaz |
 | Katılım kodu (`ansekai-join:...`) | admine bir kez gösterilir, veritabanında SHA-256'sı vardır (`network_invites`) | tek bir sunucuyu bir kez ve bir saat içinde ağa alır |
 | Ana veritabanı (PostgreSQL) | main | hesaplar, oyunlar, oyuncular, fatura durumu |
 | Oyun API anahtarı | tasarım gereği açık | oyunu seçer; hiçbir şeyi kanıtlamaz |
@@ -127,6 +130,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 - Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256, bir üyenin en fazla 16 bağlantısı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn; çıkarılan bir üye bağlantısını kaybeder), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
 - Katılım: yalnız main'de, adminin yaptığı bir kodla: bir kez, bir saat içinde, admin isterse tek bir adres için. Kodu kullanmak ve üyeyi yapmak tek bir transaction'dır. Kod main'in açık anahtarını taşır ve yeni sunucu onunla imzalanmamış hiçbir cevabı kabul etmez. Alınmış ya da kaldırılmış bir ad, kod ne olursa olsun reddedilir (`network_removed`); unutulan bir üyenin anahtarı hiçbir şeyi açmaz (`network_forgotten`). Admin katılan her sunucuyu duyar.
 - Anahtarlar: bir üye ortak anahtarları, sırrının HMAC kanıtı ve anahtarının ağ, ad ve zaman üzerindeki imzasıyla ister (60 sn); yeni üye anahtarı eskisiyle imzalanmalı. `admin_remove` ve `admin_renew` ortak anahtarları yeniler, node'lar onları hemen alır.
+- Hesapların kullanımı: her sunucu, hesapların onda ne kullandığını ötekilere bildirir; ScyllaDB üzerinden ya da ScyllaDB'si olmayan bir ağda main üzerinden (`POST /api/network/usage`, `usage/member_store.cpp`). Main üzerinden yalnız kendi anahtarı olan bir üye cevap alır, aynı anda tek çağrı ve dakikada 240, her birinde 500 satır. Main bir satırı yalnız, kendi oyun listesine göre o sunucuda oyunu olan bir hesap için tutar. Bir hesabın bir sunucudaki kullanımı saatte 20 dolar artabilir (`usage/brake.cpp`), bir hesap orada 1 TB tutabilir: üstü bekler, admin karar verene kadar kimseye yazılmaz ve kimseye söylenmez; bu karar kritik bir eylemdir. Bir kerede ne kadarının gelebileceği, sunucunun her şeyi ne zamana kadar söylediğine bağlıdır; bu, şimdiye ait ve hiç geri gitmeyen bir andır. Öncekinden azını söyleyen bir sunucu kimseye yer açmaz: limitler, fatura gibi, en büyük sayılarla sürer. Adminler bunu ve oyunu olmayan hesapların kullanımını bildiren bir sunucuyu duyar. Bir sunucu yalnız onda oyunu olan hesapları duyar ve imzaları kendisi doğrular; main'e inandığı şey, şimdi daha azını söyleyen bir sunucunun en büyük sayılarıdır, hesapların kuralları da zaten main'den gelir.
 - ScyllaDB: giriş ve TLS (`ANSEKAI_SCYLLA_CA`). Her sunucu kullanım satırlarını üye anahtarıyla ağ, hesap, ay, sunucu ve sayılar üzerinde imzalar; fatura ve limitler yalnız doğru imzalı üye satırlarını sayar, sıfırın altında hiçbir şey, yenisinin yerindeki eski bir satır ve gelecekten bir satır sayılmaz (`usage/shared.cpp`). Aynı adla yeniden katılan bir sunucu sıfırdan sayar; önceki anahtarıyla yazılmış bir satır, yenisi bir şey söylediğinde artık bir şey söylemez.
 - Adlar gerçek alan adı olmalı (`allowed_address`); `insecure_network` bunu yalnız geliştirici makinelerinde gevşetir.
 
@@ -134,14 +138,20 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 
 SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar belleği, 60 sn zaman sapması sınırı ve format 2'de üye anahtarıyla imza var. Bilinmeyen üyeler veya değişen rol/bölge için sertifika gerekir; üyenin kendi build bilgisi yalnız kendisinden kabul edilir; "down" iddiası 30 sn içinde iki suçlayan ister; başkasının ilettiği "alive" üyenin kendi damgasını ister. Başka türdeki alanlar eksik sayılır ve okunamayan bir paket hiçbir şeyi bitirmez. Bir sunucu, ayakta olduğunu söylediği sayıyı yeniden başlatmanın ötesinde tutar, saati ne yaparsa yapsın (`network/ARCHITECTURE.md` bölüm 6).
 
+Bir üyenin nerede olduğu yalnız kendi cevaplarından çıkar: DNS'ten gelen bir adrese ve imzalı bir paketin geldiği adrese, kullanılanın yanında yalnızca sorulur, her birine kendi numarasıyla; ve sadece tam o adresten, imzalı ve o numarayla gelen bir cevap sayılır. Önce adın götürdüğü adres, sonra kullanılan gelir; bir başkası ancak ikisi de cevap vermezse yerine geçer (`network/gossip.cpp` içindeki `try_address` ve `settle`). Firewall listesinde (`write_members`) adların götürdüğü adresler ve, adı başka yere götürürken üyenin cevap verdiği adresler bir gün boyunca durur: bir üye için bunlardan 4, adından gelen 8 adres, yalnız düz IP'ler, gelecekten hiçbir şey. Gossip anahtarının bir işaretini taşırlar, bu yüzden çıkarılan bir sunucu açık hiçbir şey bırakmaz.
+
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
 | S | Sahte node katılır | bir kez ve bir saat geçerli katılım kodu, yalnız main kabul eder, admine bildirim (`network/network.cpp`) |
 | S | Yeni bir sunucuya main gibi davranan bir sunucu | kod main'in açık anahtarını taşır, sertifika ve bilet anahtarı onunla eşleşmeli (`join_main`) |
-| S | ScyllaDB'de uydurma kullanım | satırlar kendi sunucusunca imzalı (`usage/shared.cpp`) |
+| S | Bir sunucunun adına uydurma kullanım | satırlar kendi sunucusunca imzalı (`usage/shared.cpp`) |
+| T | Hesaplara kullanım uyduran, main'i bununla boğan ya da eski satırları yeniden gönderen bir üye | yalnız orada oyunu olan hesaplar, dolar cinsinden bir hız ve üstünde admin (`usage/brake.cpp`), aynı anda tek çağrı, eski bir satır yenisinin yerini hiç almaz, bir kez görülen yeniden ücretlendirilmez (`billing/steps.cpp`). Bekleyen kullanım, ancak geldiğinde fiyatı varsa ücretlendirilir (`counted::had_price`) |
 | T | İletilen ya da tekrar gönderilen üye çağrısı | imzada alıcı ve bir kez kullanılan sayı (`rooms/network.cpp`); çalışmış olabilecek bir çağrı ancak ikinci seferinde bir şey yapmıyorsa yeniden gider, bir yolculuğun yazmaları, onlarla birlikte kaydedilen numaralar taşır ve home yeniden başlamış olsa da bir kez çalışır; cevabı kaybolan, sayan bir yazmayı başka kimse çalıştırmaz |
 | D | Yavaş bir oyun, bir sunucuya giden yolculukları ve başlatmaları ötekilerden alır | yolculukları uzun süren oyunların kendilerine ait yerleri vardır, bir home'a 3; bir oyunun bir sunucuda aynı anda tek başlatması, world'lü başlatmalar ötekilerden ayrı; bir oyunun beklediği şey sunucu hakkında geri kalanlara bir şey söylemez |
 | S | Sahte gossip | MAC + tekrar + imza + sertifika |
+| S | Bir üyenin paketinin başka bir adresten yeniden gönderilmesi ya da paketlerinin aktarılması, onun adresi olmak veya firewall'a girmek için | adres kendine gelen bir ping'e cevap vermek zorundadır ve üye kendisinin cevap verdiği yerde kalır (`network/gossip.cpp`); ne gelirse gelsin saniyede en çok 8 adrese sorulur |
+| S | Bir üyenin adı bir süre başka birine götürür | ona yalnızca sorulur ve cevap verecek anahtarı yoktur; üye cevap verdiği yerde kalır |
+| E | Çıkarılan bir sunucu, başka bir üyenin adı altında firewall'da kalır | adresler yalnız cevap verdikleri gossip anahtarı altında sayılır ve anahtar giden her sunucuyla değişir |
 | S | Sahte üye çağrısı | imzalı biletler, Ed25519 arayan imzası; TCP'de imzalı hello, QUIC'te çağrının başında yalnız tek bir bağlantıda geçen imza (`network/peers.cpp`, `webtransport/server.cpp` içindeki `take_hello`) |
 | D | Üye portunda bir yabancı | TCP: 5 sn içinde hello, hello'suz 256 bağlantı; QUIC: 5 sn ve 64 KiB içinde imza, adres başına 256 bağlantı, Retry; ikisinde de bir üyenin çağrıları kuyruğun ve thread'lerin bir kısmını alır; QUIC'te çağrıları çalıştığından hızlı gönderen üye bekler |
 | T | Değiştirilmiş node çağrısı | imza bilet metnini kapsar; peer çerçeveleri AEAD |
@@ -262,6 +272,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `GET /api/jams`, `POST /api/jams/join`, `POST /api/jams/game` | giriş yapmış kullanıcı | `request_user`; askıdaki hesap katılamaz ve oyun taşıyamaz; sadece kendi oyunları kendi jam'lerinin yerine girer, hesabın satırı tutularak, ve plana asla yerinden fazla oyun gelmez; tek giriş yolu koddur ve sabit zamanda karşılaştırılır, linki herkese açık olabilir, bu yüzden kaç kişinin gireceğini yer sayısı söyler; kişilik yerler satır tutularak alınır ve kodla açılan hesap yerini aynı transaction'da alır, ön kayıt açıkken de | katılma ve oyun taşıma: hesap başına dakikada 10'ar |
 | `/api/admin/jams*` | admin | `admin_of` (başkasına 404); itch.io adresleri bir şey çekilmeden önce jam'in adına indirilir; logo en çok 400 KB'tır ve türü baytlarından anlaşılır; bir hediye en çok 24 aylık ücretli bir plan ya da kişi başına en çok 1000 dolardır, sadece jam'de olan ve yasaklı olmayanlara, her birine bir kez gider, aynısı bir dakika içinde ikinci kez kabul edilmez | arama: dakikada 20 |
 | `/api/admin/mail*` | admin | `admin_of` (diğerlerine 404); anahtar ancak aynı ayarlarla yapılan bir kontrol geri dönünce açılır; bir geliştiriciye verilen sayı Amazon'un aldığını geçmez | site limiti |
+| `GET /api/billing/link` | Paddle'ın bir ödeme bağlantısını elinde tutan herkes | ödemeler açık; yalnız doğru biçimde bir id; yalnız çalışan ortamda bu sitenin bir işlemi, bir tarayıcının bizim olmayan bir müşteri için yaptığı reddedilir; durumu, checkout'un herkese açık token'ını ve hesabı e-postasının ilk harfiyle söyler | adres başına dakikada 10, bütün yabancılar birlikte 30, sonra her hat için bir tane olmak üzere 30 daha, aboneliği olan bir hesap için ayrı bir sayaç, aynı anda 2 istek Paddle'ı bekler |
 | `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
 | `GET /api/admin/state`, `POST /api/admin/unlock`, `/unlock/code`, `/lock` | oturumu admin tarafını açmamış admin | `admin_before_unlock` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404; durum yalnız ne verileceğini söyler, e-postanın yalnız ilk harfini | açma için `auth_limit`; bir admin için 15 dakikada 10 yanlış, bilet başına 5 deneme, 10 dakikada 5 posta |
 | `POST /api/admin/confirm` | tarafı açık admin | `admin_of`; parola ve uygulama, tablodaki kritik bir yol ve sözleri kurulabilen bir gövde için | açmadaki gibi |
@@ -270,7 +281,8 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/plan-requests` | sahip | giriş; yalnız satılan ve hesabınkinden pahalı bir planı alır; admin route'ları yukarıdaki gibidir, onaylamak kritiktir | site sınırı |
 | `/api/oauth/*`, `/oauth/*`, `/mcp` | bölüm 10'a bakın | | |
 | `/mcp/docs` | site herkese açıksa herkes | yok, `Authorization` başlığı okunmaz | bir adresten dakikada 60 çağrı (IPv6'da /64 başına), 16 KB gövde, 500 baytlık bir soru |
-| `/api/game/ticket`, `/api/regions` | sahip / herkes | giriş ve sahiplik | site sınırı |
+| `/api/game/ticket`, `/api/regions` | sahip / giriş yapmış kullanıcı | giriş ve sahiplik; bölgeler, yeni oyun kabul eden bir sunucusu olanlardır | site sınırı |
+| `POST /api/admin/network/games` | admin, yalnız main'de | `admin_of`, kritik; ağın bir sunucusu ve bir evet ya da hayır. Kodun sözleri, yeni oyunların o zaman nereye gideceğini söyler | site sınırı |
 | `/metrics` | yerel panel veya scraper | `is_local` veya bearer token | yok |
 | `/api/health`, `/api/site*`, `/api/docs*` | herkes | yok | `/api/site` site sınırından muaf |
 | `GET, POST /api/mail/choices` | bir mailin altındaki linkin sahibi, node'da da | linkin sunucuca kilitlenmiş anahtarı | bir link için dakikada 30 basış |
@@ -280,7 +292,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 
 | Route | Kim çağırabilir | Auth kontrolü |
 |---|---|---|
-| `POST /api/network/join` | yeni üye, yalnız main'de (node 404 cevaplar) | katılım kodu (hash'i, kullanılmamış, bir saatten genç, bu ad için), ad, bölge, format, üye anahtarı, alınmamış, kaldırılmamış |
+| `POST /api/network/join` | yeni üye, yalnız main'de (node 404 cevaplar) | katılım kodu (hash'i, kullanılmamış, bir saatten genç, bu ad için), ad, bölge, format, üye anahtarı, alınmamış, kaldırılmamış; yeni oyun kabul edip etmediği bir evet ya da hayırdır, admin sonra değiştirir |
 | `POST /api/network/mail/send`, `/api/network/mail/name` | bir üye, yalnız main'de | üye bileti; yalnız bu üyede yaşayan bir oyun için. Main sahibi, planı, adresi ve bütün limitleri kendi veritabanından okur |
 | `POST /api/network/key`, `/rekey` | üye | üye sırrıyla HMAC kanıtı ve üye anahtarının imzası; yeni anahtar eskisiyle imzalı; `/rekey` bilet ister |
 | `POST /api/network/update` | main'den node'a | bilet |
@@ -472,9 +484,10 @@ Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdur
 
 - **Webhook'lar** (`POST /api/billing/paddle`): `signed_by_paddle`, `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı karşılaştırma, iki yönde 300 sn pencere kontrol eder. Diğer ortamın olayları `{ignored}` döner. Art arda 5 reddedişten sonra faturalama Paddle'a sorar ve admini uyarabilir. Hiçbir planda olmayan bir fiyata taşınan bilinen bir abonelik planını korur ve admin uyarı alır. Yeni bir abonelik yalnızca müşterisi burada oluşturulmuşsa, custom data'sı checkout'un proof'unu (hesap ve müşteri üzerinde bir HMAC, sabit zamanlı karşılaştırma) taşıyorsa ve fiyatı satıştaysa plan verir; başka her abonelik bırakılır ve admin uyarı alır. JSON alanları `text` ve `amount_of` ile okunur, tuhaf şekillerde asla hata atmaz.
 - **Tarayıcı girdisi**: giriş, ödemeler açık, JSON, aralıklar (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, durdurma tabanları), şartlar kabul, oyun sahipliği; hesap başına saatte 10 bakiye yükleme denemesi (`kTopupsPerHour`), 20 checkout ve 20 müşteri sayfası (`kCallsPerHour`) ve reddedilen bir tahsilat için 3 yeniden deneme (`kRetriesPerHour`); Paddle'a sorulmadan önce sayılır.
+- **Ödeme bağlantıları** (`/pay`, `GET /api/billing/link`, `billing/payment_link.cpp`): Paddle'ın mailleri oraya götürür ve kimse giriş yapmaz. Sayfa, kart yazılmadan önce ödemenin kimin hesabı için olduğunu söyler; bunu sunucunun oluşturduğu müşteriden bilir, bir işlemle birlikte gelen veriden asla. Bir frame içinde duramaz. Panelin hiçbir sayfası, Paddle.js'in adreste yazan işlemi açmasına izin vermez (`lib/paddle.ts`), böylece başkasının ödemesini taşıyan bir bağlantı bir hesabın checkout'unun üstüne hiçbir şey koyamaz.
 - **Sırlar**: Paddle API anahtarı ve webhook sırrı asla loglanmaz; ödemeler, planlar ve fiyatlar değiştikten sonra her admin bunu duyar. Kart verisi Ansekai'ye hiç ulaşmaz.
 - **Admin**: ödemeler, planlar, fiyatlar, gelir ve ödeme anahtarı admin route'larıdır (diğer herkese 404). Bir plan yapmak, fiyatlamak, satmak ve silmek ve ödemeleri taşımak kritiktir (bölüm 4). Gövde, adminin karar verdiği durumu adıyla söyler (`revision`) ve bu, bütün planlar ve fiyatlar tutulurken yeniden karşılaştırılır (`billing/plan_routes.cpp`): onaylanmış bir değişiklik kimsenin bakmadığı bir şeyin üstüne düşmez, aynı anda gelen ikisinden biri yapılır. Bir fiyat kodu ilk kaydedildiği plana ve aralığa kalıcı olarak aittir, yani ödeyen kimse bir kod yüzünden başka bir plana taşınmaz. Bir kod, Paddle'da bir adresin parçası olmadan önce yalnızca harf, rakam ve alt çizgidir.
-- **Harcama kontrolü**: plan limitleri, aşım ve durdurmalar (`usage::over_limit`) giriş ve kayıtlar sürerken maliyetli işi durdurur (`players/routes.cpp` kapısı). Plan üstü kullanım etkin bir abonelik ister. Bir tahsilat iki kez reddedilince Paddle ödendiğini söyleyene kadar, bir chargeback gelince banka ödemeyi geri verene kadar durur; aboneliğin, son tahsilatın yapıldığı son gününde de durur. Daha yüksek bir limit altında kullanılan, limit düştükten sonra da borç olarak kalır (`overage_floors`). Kullanımın yalnızca ödemeler çalışırken fiyatı vardır (`billing/counted.cpp`), bir sunucu onu ne kadar geç söylerse söylesin; bir Solo ayını da hiçbir kart ödemez.
+- **Harcama kontrolü**: plan limitleri, aşım ve durdurmalar (`usage::over_limit`) giriş ve kayıtlar sürerken maliyetli işi durdurur (`players/routes.cpp` kapısı). Plan üstü kullanım etkin bir abonelik ister. Bir tahsilat iki kez reddedilince Paddle ödendiğini söyleyene kadar, bir chargeback gelince banka ödemeyi geri verene kadar durur; aboneliğin, son tahsilatın yapıldığı son gününde de durur. Daha yüksek bir limit altında kullanılan, limit düştükten sonra da borç olarak kalır (`overage_floors`). Kullanımın yalnızca ödemeler çalışırken fiyatı vardır (`billing/counted.cpp`), bir sunucu onu ne kadar geç söylerse söylesin; bir Solo ayını da hiçbir kart ödemez. Bir sunucunun, ilk tam turu main'e ulaşana kadar bildirdiğinin de fiyatı yoktur. Her sunucu faturada kendi adıyla durur, önceki bir sürüm onun yanındaki bir satırı okur; böylece ne başka bir ad ne de geri dönmek bir ayı iki kez ücretlendirir.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -486,6 +499,9 @@ Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdur
 | S | Uydurma müşteri ya da hesap taşıyan abonelik | checkout proof'u, burada oluşturulmuş müşteri, satıştaki fiyat; yoksa plan yok |
 | R | Ödenmeyen plan üstü kullanım | iki ret ya da bir chargeback sonrası durur, düşürülen limitler için tabanlar, hesap başına bir deneme |
 | D | Tek hesabın Paddle çağrılarını tüketmesi | Paddle'a sorulmadan önce hesap başına saatlik limitler |
+| S | Birine başkasının hesabı için ödeme yaptıran bir bağlantı | sayfa hesabı e-postasının ilk harfiyle söyler ya da hiçbirine ait olmadığını yazar; ödemenin müşterisi orada değiştirilemez |
+| D | Yabancıların durmadan ödeme bağlantısı açması | adres başına ve hepsi için birlikte az sayıda, bir cevap 30 sn saklanır, ve kendilerine ait 2 yerleri vardır, satın alanların yerini asla almazlar |
+| I | İşlem id'lerini denemek | 26 rastgele harf, az deneme, ve isim ya da tutar içermeyen bir cevap |
 | S | Artık satılmayan bir fiyatla elle açılan bir checkout | yeni bir abonelik yalnızca satılan bir fiyatla başlar, ya da fiyat değiştikten veya planı durdurulduktan sonraki bir gün içinde (`prices::still_sold`) |
 | D | İptalleri ve yenilemeleri durdurmak için son fiyatı kaldırmak | anahtarlar oradayken ve herhangi bir fiyat bir kez satıldıysa sürerler (`prices::runs`) |
 | D | Paddle'ın takılması | herkese açık fiyatları kendi thread'i okur, hiçbir istek onları beklemez; bir satın alma, bir iptal ya da adminin bir kodu için aynı anda 3 istek bekler, sonraki 503 `paddle_busy` alır |
@@ -548,7 +564,7 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 - Bir sürüm ancak sağlık kontrolünden sonra kurulmuş sayılır: o zamana kadar denemededir, main onu kimseye vermez ve herhangi bir adımda duran kurulum önceki sürümle ya da bir sonraki başlangıçtaki kontrolle biter; o başlangıç unit'leri ve betikleri de tamamlar. Kaybolan bir terminal hiçbir şeyi durdurmaz. Bir sunucunun ne çalıştırdığını, programının klasörü söyler.
 - Bir sürümün migration'ları geçişten önce sunucunun kullanıcısıyla çalışır, veritabanının parolası ortamda kalır.
 - Cloudflare Worker (`deploy/watch/worker.js`) bant dışı bir çalışma süresi uyarısıdır.
-- `deploy/test/run.sh`, iki Debian 13 konteynerinde 44 adım çalıştırır; sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri, symlink değiştirici, başka kullanıcıların kilitleri ve klasörleri, yarıda kesilen kurulumlar ve 1.18.0'dan güncellemeler dahil.
+- `deploy/test/run.sh`, iki Debian 13 konteynerinde 52 adım çalıştırır; sahte, kesik ya da eski kilitli kopyalar ve onlarla taşırmaya çalışan bir sunucu, sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri, symlink değiştirici, başka kullanıcıların kilitleri ve klasörleri, yarıda kesilen kurulumlar ve 1.18.0'dan güncellemeler dahil.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -566,6 +582,30 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 Yedekler: `deploy/scripts/backup.sh` yalnız root'un okuduğu (700) `/var/backups/ansekai` klasörüne gece dökümü alır, 14 gün tutar, en yeni üçü hep kalır. Başarısız olan, sonucu okunamayan ya da iki gece gelmeyen bir yedek uyarı verir. `ansekai` rolüyle geri yüklenir.
 
 ---
+
+### Başka sunuculardaki kilitli kopyalar
+
+Sahibin yedek anahtarları `/etc/ansekai/backup.pub` içindeyse `backup.sh` her gece dökümü, `secret.key` dosyasını, ayarları ve sertifikaları tek dosyaya kilitler ve hakkında söyleneni imzalar. İki başka sunucu onu `ansekai-copies` ile alır; kurulumu ve açmayı sahibi `deploy/restore.sh` ile yapar. O dosya olmadan sunucudan hiçbir şey çıkmaz. Burada güvenilmeyenler: kopyayı saklayan sunucu, kopyanın geldiği sunucu ve aralarındaki hat.
+
+- **Kim açabilir**: yalnızca sahibi. Anahtarlar sahibin bilgisayarında yapılır, hiçbir zaman bir sunucuda ya da açık halde bir diskte durmaz. Kilit ML-KEM-768 ile X25519'dur, daha zayıf anahtarlar reddedilir; bugün alınan bir kopyayı ileride kuantum bilgisayar da açamaz. Sürüm anahtarı hiçbir kopyada yoktur.
+- **Kim alabilir**: ağ anahtarı olan (`network/copies.cpp`), bir adres için saatte 30 dosya. Boyutları, zamanları ve makinenin ne olduğunu öğrenir.
+- **Kim koyabilir**: saklayan, root'un sahibinden aldığı imza anahtarlarına inanır. Önce imza gelir, sonra ad, yalnızca artan ve saatten ileride olmayan bir numara, boyut, kilitlendiği anahtarlar ve dosyanın hash'i.
+- **Kim kaldırabilir**: dışarıdan hiç kimse, böyle bir yol yoktur. Kopyalar yaşlarıyla gider; yaş, kimsenin geri alamayacağı numaralarla sayılır. Sınırın üstünde yeni kopyalar iki yeri paylaşır ve eskiler kalır; içine girilmiş bir sunucu yalnızca o iki yeri çöple doldurabilir. Diskte 3 GB ya da onda biri, hangisi büyükse, boş kalır.
+- **Sunucu programı** (`ansekai` kullanıcısı) yalnızca kendi sunucusunun kopyalarını okur: başkalarınınkini, imza anahtarını ve çalan adresleri okuyamaz. Saklayanın unit'i yetkisiz (capability olmadan) çalışır ve iki klasöre yazar.
+- **Alarm sessizliktir**: saklayan, yeni kopya gelince dışarıdaki bir adresi çağırır; yani ne yok olan ne de yalan söyleyen bir sunucu sahibinin duymasını engelleyebilir. Çağrıyla birlikte sunucular hakkında hiçbir şey gitmez.
+- **Sahibin bilgisayarı** hiçbir şeyi bir sunucunun sözüyle almaz: etiketler bildiği anahtarlarla kontrol edilir, kopyadan yalnızca tanınan dosyalar çıkar, döküm yetkisiz ve ağsız bir kullanıcı olarak çalışır, SSH agent olmadan gider, ve yeni imza anahtarı olan sunucuya ancak adı yazılınca inanılır. Önceki anahtar bundan sonra yalnızca o andan önceki kopyaları kanıtlar. Her çağrının bir süresi ve boyutu vardır, sorulan adresler sahibin kendi listesinden gelir; bu yüzden içine girilmiş bir sunucu sahibi başka bir sunucunun kopyasından alıkoyamaz.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Başka sunucu adına kopya | her sunucu için sahibin verdiği imza anahtarı; ad imzalı metindedir |
+| T | Kopya kesilir, değiştirilir ya da yerine eskisi konur | imzalı metinde hash ve boyut, yalnızca artan numara, diskte ad ancak son bayttan sonra |
+| T | İçine girilmiş sunucu iyi kopyaları dışarı iter | kopyalar yalnızca yaşlarıyla gider, sınır durdurur ama silmez |
+| R | Bir sunucu farklı kişilere farklı kopya imzalar | `restore.sh list` onları karşılaştırır |
+| I | Kopya saklayan sunucunun içine girilir | kopyalar kilitlidir, anahtar orada değildir |
+| I | Ağ anahtarı başka adrese gider | sertifikası kontrol edilen HTTPS, yönlendirme izlenmez |
+| D | Sunucu çöp gönderir, bayt damlatır ya da sonu yoktur | her sunucu ve kopya için sınır, her biri için süre, önce yere bakılır, biri diğerini bekletmez |
+| D | Bir üye gün boyu kopya indirir | bir adres ve herkes için sınırlar, saatte ve aynı anda |
+| E | Kopyanın içindeki, sahibin bilgisayarında çalışır | yalnızca tanınan dosyalar, yetkisiz kullanıcı olarak, varsa ağsız konteynerde geri konur |
 
 ## 12. Oyunların mailleri
 

@@ -9,7 +9,7 @@ Modül çoğunlukla bash betiklerinden oluşur; yanında systemd unit'leri, Cadd
 1. Bir sunucuyu kaynaktan (`push.sh` + `install.sh`) ya da imzalı paketten (`install.sh --package`) **kurar**.
 2. **Sürüm çıkarır**: main bir kez Debian 13 konteynerinde derler, paketler ve imzalar (`release.sh`, `release-keys.sh`).
 3. **Dağıtır**: paketi diğer sunuculara gönderir (`ship.sh`) ya da node kendisi çeker (`release.sh update` ve `take`).
-4. **Her sunucuda zamanlayıcılar**: gece veritabanı yedeği, diğer üyeler için güvenlik duvarı, güvenlik güncellemesi sayacı, sertifika kopyası.
+4. **Her sunucuda zamanlayıcılar**: başka sunucular için kilitli kopyasıyla gece veritabanı yedeği, başkalarının kopyalarını almak, diğer üyeler için güvenlik duvarı, güvenlik güncellemesi sayacı, sertifika kopyası.
 5. **Test ve izleme**: `test/run.sh` her şeyi iki Debian konteynerinde çalıştırır; `watch/worker.js` her sunucuyu dışarıdan yoklar.
 6. **Oyunlar için adresler**: `ses.sh`, main'in oyunların maillerini Amazon SES üzerinden göndermesi için gerekenleri bir AWS hesabında oluşturur.
 
@@ -46,6 +46,8 @@ AWS CloudShell: ses.sh  --- altı satır, elle ---> main'in ansekai.env dosyası
 | `release-keys.sh` | Kök anahtar aracı: `init`, `sign`, `show` | [part-1](part-1.md#ansekaideployrelease-keyssh--kök-anahtar-aracı-sahibin-bilgisayarında-çalışır-asla-bir-sunucuda-değil) |
 | `release.sh` | Sürüm derleme, imzalama, doğrulama, uygulama, drain, geri alma, bulma ve alma | [part-1](part-1.md#ansekaideployreleasesh--sürümleri-derler-imzalar-doğrular-kurar-geri-alır-ve-dağıtır) |
 | `scripts/backup.sh` | Gece PostgreSQL dökümü, 14 gün saklar | [part-1](part-1.md#ansekaideployscriptsbackupsh--gece-postgresql-dökümü-14-gün-saklar) |
+| `scripts/copies.py` | `ansekai-copies`: başka sunucuların kilitli kopyalarını alır ve saklar | [part-1](part-1.md#ansekaideployscriptscopiespy--başka-sunucuların-kilitli-kopyalarını-saklar) |
+| `restore.sh`, `age.sha256` | Yedek anahtarları, kimin kopyasını kim saklar, bir kopyayı açmak (`keys`, `list`, `try`); age'in toplamları | [part-1](part-1.md#ansekaideployrestoresh--kilitli-kopyalar-sahibin-bilgisayarından) |
 | `scripts/migrate.sh` | Bir sürümün migration'larını ona geçilmeden önce çalıştırır | [bölüm-1](part-1.md#ansekaideployscriptsmigratesh--bir-sürümün-migrationları-ona-geçilmeden-önce) |
 | `scripts/firewall.sh` | Gossip ve peer portlarını üyelere açar | [part-1](part-1.md#ansekaideployscriptsfirewallsh--gossip-ve-üye-çağrısı-portlarını-diğer-sunuculara-açar) |
 | `scripts/os-check.sh` | Bekleyen güvenlik güncellemelerini sayar | [part-1](part-1.md#ansekaideployscriptsos-checksh--bekleyen-güvenlik-güncellemelerini-sayar) |
@@ -53,10 +55,11 @@ AWS CloudShell: ses.sh  --- altı satır, elle ---> main'in ansekai.env dosyası
 | `ses.sh` | Oyunların adresleri için Amazon SES'te domain'i, kuyruğu ve anahtarı oluşturur | [part-1](part-1.md#ansekaideploysessh--oyunların-adreslerinin-amazon-seste-istediği-her-şey) |
 | `ship.sh` | Main'in son sürümünü diğer sunuculara gönderir (önce canary, sonra dalgalar) | [part-1](part-1.md#ansekaideployshipsh--mainin-son-sürümünü-diğer-sunuculara-gönderir) |
 | `uninstall.sh` | Ansekai'yi sunucudan kaldırır (`--purge` veriyi de siler) | [part-1](part-1.md#ansekaideployuninstallsh--ansekaiyi-bir-sunucudan-kaldırır) |
-| `test/run.sh` | İki Debian konteynerinde uçtan uca test (44 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
+| `test/run.sh` | İki Debian konteynerinde uçtan uca test (52 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
 | `test/stub/main.py` | `/api/network/release` sunan sahte main | [part-1](part-1.md#ansekaideployteststubmainpy--dağıtım-testi-için-sahte-main) |
 | `test/stub/server.mjs` | Sahte panel ("panel" cevabı verir) | [part-1](part-1.md#ansekaideployteststubservermjs--sahte-panel) |
 | `test/stub/docs.mjs` | Sahte docs (sayfalarını sunucudan ister) | [part-1](part-1.md#ansekaideployteststubdocsmjs--sahte-docs) |
+| `test/stub/answers.py` | Bir programın sorduğunu yazar, parola gibi | [part-1](part-1.md#ansekaideployteststubanswerspy--klavyedeki-biri) |
 | `watch/worker.js` | Sunucuları dışarıdan izleyen Cloudflare Worker | [part-1](part-1.md#ansekaideploywatchworkerjs--her-sunucuyu-dışarıdan-izleyen-cloudflare-worker) |
 | `watch/worker.test.mjs` | Worker testleri (`node --test`) | [part-1](part-1.md#ansekaideploywatchworkertestmjs--izleyicinin-testleri-node---test) |
 | Sabitler, portlar, sınırlar | Bütün sayıların tek tablosu | [part-1](part-1.md#ayarlar-sabitler-ve-sınırlar) |
@@ -78,6 +81,7 @@ AWS CloudShell: ses.sh  --- altı satır, elle ---> main'in ansekai.env dosyası
 - **Onaylı**: açılan bir node yalnızca canary'nin yeterince uzun çalıştırdığı bir sürümü alır; main bir sürümü ancak kendisinde cevap verdikten sonra dağıtır.
 - **Sağlık**: herhangi bir HTTP cevabı "yaşıyor" sayılır, sadece "bağlantı yok" ölüdür.
 - **Oyunlar için adresler**: mailler sahibin bir Amazon hesabından gider; anahtarı yalnızca tek bir domain'den gönderebilir ve tek bir kuyruğu okuyabilir. O yalnızca main'dedir. Admin tarafının Mail sayfasındaki bir kontrol iyi geçmeden hiçbir şey gitmez.
+- **Kilitli kopyalar**: her gece bir sunucu veritabanını ve ayarlarını yalnızca sahibinde olan bir anahtar için kilitler, imzalar ve iki başka sunucu onu alır. Saklayabilirler, açamazlar. Eskiler yaşlarıyla gider, başka hiçbir şeyle değil; yenisi gelmeyince dışarıdaki bir adres çalar.
 
 ## Yeni biri için okuma sırası
 

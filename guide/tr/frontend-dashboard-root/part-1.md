@@ -60,10 +60,10 @@ Bir istemci bileşenidir. Hangi bağlantının geçerli olduğunu bilmek için `
 Bu bölümdeki en çok mantığı barındıran istemci bileşenidir. Veriyi `page.tsx` içinden alır, listeyi kendisi çekmez.
 
 #### `GamesPanelProps` (tip)
-Alanlar: `games: Game[]` (hesabın oyunları), `gameLimit: number | null` (null, limit yok demektir), `regions: Region[]`, `defaultRegion: string`. `Game` ve `Region`, `@/lib/auth` içinden gelir. Bir `Game` şunlara sahiptir: `id`, `name`, isteğe bağlı `locked`, `createdAt`, `region`, `down`, `pending`. Bir `Region` şunlara sahiptir: `name`, `servers`, `healthy` (cevap veren sunucular) ve `probe` (ping süresini ölçmek için sağlıklı bir sunucunun adresi; boş string sitenin kendisi demektir; null hiçbirinin cevap vermediği anlamına gelir).
+Alanlar: `games: Game[]` (hesabın oyunları), `gameLimit: number | null` (null, limit yok demektir), `regions: Region[]`, `defaultRegion: string`, `closed: boolean` (şu anda hiçbir sunucu yeni oyun kabul etmiyor), `words` (kapalı bölgeler ve yeni oyunlar hakkında yazdıkları, sitenin dilinde `dictionaries` içinden gelir). `Game` ve `Region`, `@/lib/auth` içinden gelir. Bir `Game` şunlara sahiptir: `id`, `name`, isteğe bağlı `locked`, `createdAt`, `region`, `down`, `pending`. Bir `Region`, yeni oyun kabul eden bir sunucusu olan bölgedir ve şunlara sahiptir: `name`, `servers` (bu sunucular), `healthy` (cevap veren sunucular) ve `probe` (ping süresini ölçmek için sağlıklı bir sunucunun adresi; boş string sitenin kendisi demektir; null hiçbirinin cevap vermediği anlamına gelir).
 
 #### `errorMessages` (sabit)
-`/api/games` tarafından gönderilen hata kodlarını kullanıcıya gösterilen metne eşler: `invalid_name` (ad 1 ile 60 karakter arası olmalı), `name_taken`, `game_limit`, `unknown_region`, `region_down`, `node_down`. Metin yalnızca İngilizcedir (panelin bu bölümü, layout'un aksine çevrilmemiştir).
+`/api/games` tarafından gönderilen hata kodlarını kullanıcıya gösterilen metne eşler: `invalid_name` (ad 1 ile 60 karakter arası olmalı), `name_taken`, `game_limit`, `unknown_region`, `region_down`, `node_down`. Metin yalnızca İngilizcedir (panelin bu bölümü, layout'un aksine çevrilmemiştir). `region_closed` ve `new_games_closed` ise `words` içinden gelir, bu yüzden sitenin dilini izler.
 
 #### `defaultError` (sabit)
 "Something went wrong. Try again." Hata kodu `errorMessages` içinde yoksa veya gövde JSON değilse kullanılır.
@@ -86,7 +86,7 @@ Bölge adının altındaki metin. `healthy` 0 ise: "Down right now". Değilse "N
 #### `closeOnBackdrop(event)`
 `<dialog>` üzerindeki tıklama işleyicisidir. Yerleşik bir dialog'un arka planına (backdrop) tıklamak, dialog öğesinin kendisine tıklamak sayılır. Fonksiyon, tıklama hedefinin dialog olduğunu ve tıklama koordinatlarının dialog'un kutusunun dışında kaldığını (`getBoundingClientRect`) denetler, ancak ondan sonra `close()` çağırır. Bu, formun içindeki tıklamaların onu kapatmasını önler.
 
-#### `GamesPanel({ games, gameLimit, places, plan, regions, defaultRegion })`
+#### `GamesPanel({ games, gameLimit, places, plan, regions, defaultRegion, closed })`
 Bileşenin kendisi. `places`, hesabın henüz oyunu olmayan game jam'leridir: bir tane bile varsa yeni oyun penceresi oyunun hangi jam için olduğunu sorar ([frontend-jams](../frontend-jams/part-1.md#bir-oyun-hangi-jam-için)), planın doluluğu da onlar sayılmadan hesaplanır. `plan`, planın adıdır. State ve ref'ler:
 - `router`, `useRouter()` ile alınır, `refresh()` için kullanılır.
 - `modal`, `<dialog>` öğesine ref.
@@ -95,10 +95,10 @@ Bileşenin kendisi. `places`, hesabın henüz oyunu olmayan game jam'leridir: bi
 
 İç fonksiyon `open()`: ad, hata ve ping'leri temizler; bölgeyi seçer: varsa ve sağlıklı sunucuları varsa varsayılan bölge, yoksa sağlıklı sunucusu olan ilk bölge, o da yoksa yine varsayılan; `showModal()` çağırır; sonra `probe` değeri null olmayan her bölge için beklemeden `timePing(probe)` (`@/lib/ping` içinden) başlatır ve her sonucu geldikçe `pings` içine koyar. Böylece her bölge kartı, o bölge cevap verir vermez kendi sayısını gösterir.
 
-İç fonksiyon `submit(event)`: normal form gönderimini durdurur; `pending` ayarlar; `error` temizler; `fetch("/api/games", POST, JSON { name, region? })` yapar. `region` anahtarı yalnızca en az bir bölge varsa gönderilir. `response.ok` ise dialog'u kapatır ve `router.refresh()` çalıştırır. Değilse gövdeden `{ error }` okur (JSON ayrıştırması başarısız olursa null) ve eşlenen mesajı gösterir. Fırlatılan bir fetch hatası (ağ yok) "Can't reach the server. Check your connection." gösterir. En sonunda `pending` false olur. `pending` her yolda (başarı, hata cevabı, fırlatılan fetch) sonunda tekrar false olur.
+İç fonksiyon `submit(event)`: normal form gönderimini durdurur; `pending` ayarlar; `error` temizler; `fetch("/api/games", POST, JSON { name, region? })` yapar. `region` anahtarı yalnızca en az bir bölge varsa gönderilir. `response.ok` ise dialog'u kapatır ve `router.refresh()` çalıştırır. Değilse gövdeden `{ error }` okur (JSON ayrıştırması başarısız olursa null) ve eşlenen mesajı gösterir; sayfa çizildikten sonra bölge ya da bütün sunucular kapatıldıysa sayfayı da yeniler, böylece bir sonraki seçim kalanlar arasından olur. Fırlatılan bir fetch hatası (ağ yok) "Can't reach the server. Check your connection." gösterir. En sonunda `pending` false olur. `pending` her yolda (başarı, hata cevabı, fırlatılan fetch) sonunda tekrar false olur.
 
 Çizim (render):
-- `<h2>Games</h2>` içeren başlık. `full` ise `/dashboard/plans` adresine "Upgrade to add more" bağlantısı, değilse `open` çağıran bir "Create game" düğmesi.
+- `<h2>Games</h2>` içeren başlık. `full` ise `/dashboard/plans` adresine "Upgrade to add more" bağlantısı, değilse `open` çağıran bir "Create game" düğmesi. `closed` iken düğme yoktur; bir satır yeni oyunların kapalı olduğunu ve var olanların sürdüğünü söyler.
 - `aria-labelledby="create-title"` ve `onClick={closeOnBackdrop}` olan `<dialog>`. İçinde bir form bulunur: "x" kapatma düğmeli başlık; bir Name girdisi (`maxLength={60}`, zorunlu, autofocus); bölge varsa, oyunun seçilen bölgedeki bir sunucuda kalıcı olarak kalacağını açıklayan bir "Region" fieldset'i. Her bölge, `role="radiogroup"` içinde bir `<button role="radio">` olup `aria-checked` taşır, `healthy === 0` ise devre dışıdır ve `data-health` alır. Bir bölge adını, bir ping rozetini (yalnızca `probe !== null` ise) ve sunucu metnini gösterir. Ping rozeti beklerken "··· ms", ping null ise "no answer", değilse "N ms" gösterir; `data-speed` değeri `speedOf(ping)` ile gelir (80 ms altı "fast", 180 altı "ok", yoksa "slow"). Sonra bir hata paragrafı (`role="alert"`) ve Cancel/Create düğmeleri; Create, pending sırasında devre dışıdır ve "Creating..." yazar.
 - Hiç oyun yoksa boş durum: "No games yet" yazısıyla birlikte mühendis resmi `/characters/engineer.webp`.
 - Aksi halde bir `<ul>` listesi. Her öğe `/dashboard/games/{id}` adresine bağlanır; adın ilk harfini (büyük harfle) içeren renkli bir rozet, adı, "Created {date}" ve ek satırlar gösterir: `locked` için "Stopped: over the game limit of your plan."; `pending` için "Opening on a server of {region}..." ; `down` olup `pending` olmayan için "This node has a problem, we are working on it." Ayarlıysa `game.region` değerini gösteren bir bölge çipi (chip) bulunur.
@@ -147,7 +147,7 @@ Yukarıdaki her şeyin stilleri (sayfa, header, nav, oyun listesi, dialog, plan 
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `errorMessages` | 6 kod | `games-panel.tsx` içinde API hata kodundan kullanıcı metnine |
+| `errorMessages` | 8 kod | `games-panel.tsx` içinde API hata kodundan kullanıcı metnine |
 | `defaultError` | "Something went wrong. Try again." | yedek hata metni |
 | `tones` | 6 pastel renk | rozet arka planları |
 | name `maxLength` | 60 | `invalid_name` metniyle uyumlu (1 ile 60) |
@@ -163,7 +163,7 @@ Yukarıdaki her şeyin stilleri (sayfa, header, nav, oyun listesi, dialog, plan 
 - `DashboardNav` içindeki `plans` prop'u varsayılan olarak true'dur. Layout onu yalnızca "unlimited" planı için false geçirir. `getCurrentUser()` null dönerse `user?.plan !== "unlimited"` true olur, yani plan bağlantıları görünür.
 - `Chrome`, `HeldNotice`, `PlanNotice` ve `Overview` her biri `getCurrentUser()` işlevini ayrı ayrı çağırır, bu yüzden bir istek `/api/auth/me` adresine birkaç kez gidebilir.
 - `GamesPanel`, oluşturmadan sonra sunucudan hiçbir şey kopyalamaz; `router.refresh()` çağrısına güvenir. `pending` durumundaki bir oyun, sonraki bir yenilemeye kadar görünür kalır (bu dosyada yoklama (polling) yoktur).
-- `games-panel.tsx` ve `page.tsx` içindeki hata metinleri sabit kodlanmış İngilizcedir, layout ve nav ise `dictionaries` üzerinden çevrilir. Yeni bir dil eklemek bunları çevirmez.
+- `games-panel.tsx` ve `page.tsx` içindeki hata metinleri sabit kodlanmış İngilizcedir, layout ve nav ise `dictionaries` üzerinden çevrilir. Yeni bir dil eklemek bunları çevirmez. Yalnızca `words` içindekiler, yani kapalı bölgeler ve yeni oyunlar hakkındaki metinler `dictionaries` içindedir.
 - `closeOnBackdrop` iki denetime de ihtiyaç duyar (hedef dialog'dur, tıklama dikdörtgenin dışındadır). Dikdörtgen denetimi kaldırılırsa, formun iç boşluğundaki (padding) her tıklama onu kapatır.
 - `region` yalnızca `regions.length > 0` ise gönderilir. Bir oyun, o bölgenin sunucusunda kalıcı olarak kalır.
 - `hold` bildirimi plan bildirimini gizler. Askıdaki bir kullanıcı yalnızca ilkini görür.

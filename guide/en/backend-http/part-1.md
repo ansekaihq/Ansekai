@@ -52,7 +52,7 @@ Constant, 16 KB. The biggest request (head + body) accepted on normal routes, an
 Constant, 640 KB. The limit for POSTs to the paths in `kLargeRequestPaths`. The comment says 64 KB of code and 512 KB of Kumi graph (Kumi is the visual scripting that compiles to Luau) fit. Also used by `server.cpp` to compute `kMaxPending`.
 
 #### `kLargeRequestPaths`
-`std::array<std::string_view, 13>` of path prefixes that may carry big bodies: `/api/game/plugins`, `/api/game/loops`, `/api/game/rooms`, `/api/game/mail` (templates and their pictures), `/api/game/content`, `/api/admin/content`, `/api/admin/docs`, `/api/account/avatar` (its route itself takes at most 256 KB), `/mcp`, `/api/network/rooms`, `/api/network/data` and `/api/network/mail` (the calls between servers, when they go over HTTP; the last one is a mail with its pictures on its way to the main), `/api/admin/jams/logo` (at most 400 KB). A prefix match is used, so `/api/game/plugins/anything` also gets the big limit. Only POST requests count.
+`std::array<std::string_view, 14>` of path prefixes that may carry big bodies: `/api/game/plugins`, `/api/game/loops`, `/api/game/rooms`, `/api/game/mail` (templates and their pictures), `/api/game/content`, `/api/admin/content`, `/api/admin/docs`, `/api/account/avatar` (its route itself takes at most 256 KB), `/mcp`, `/api/network/rooms`, `/api/network/data` and `/api/network/mail` (the calls between servers, when they go over HTTP; the last one is a mail with its pictures on its way to the main), `/api/network/usage` (what the accounts of a server use), `/api/admin/jams/logo` (at most 400 KB). A prefix match is used, so `/api/game/plugins/anything` also gets the big limit. Only POST requests count.
 
 #### `kMaxBodySize`
 2^48 bytes. No body is this big, also none of a streaming route. A `Content-Length` above it is refused before anybody calculates with it, so a sum of sizes never runs over.
@@ -224,6 +224,10 @@ Held by a pool job that comes back to the loop with a post: `Returning(jobs)` ra
 `std::function<std::expected<std::shared_ptr<Exchange>, Response>(const Request &, uint64_t body_size, StreamContext)>`. Runs on the pool with the head only. Returning a `Response` (the unexpected side) means "no" and none of the body is read by the route.
 
 ### `backend/src/http/stream.cpp` — default behavior
+
+### `backend/include/ansekai/http/file_stream.hpp` and `backend/src/http/file_stream.cpp`: a file as an answer
+
+`stream_file(context, path, content_type, held)` gives an `Exchange` that answers with a file of this machine, read in pieces of 256 KiB (`kPieceBytes`) on the thread pool while the loop sends them. Empty when there is no plain file it can open, the route says 404 then. The path is one the caller made: check a name of a request before it gets here. `held` stays until the answer is over, like a place of a limit (`core::Places`). Used by the packages of releases and by the locked copies.
 
 #### `Exchange::write`
 Default: `done(true)`. Throws the piece away.
@@ -532,7 +536,7 @@ Finally `loop.run()`.
 ## How to change it
 
 1. **Add a normal route.** In the module that owns the feature (for example `src/<module>/routes.cpp`), call `server.router().add("POST", "/api/...", handler, RouteMode::Blocking)`. Use `Blocking` if it touches the database or hashes; use `Inline` only for memory-only work. Return `error_response(status, "code")` for errors. No change in `src/http` is needed.
-2. **Allow a bigger body.** Add the path prefix to `kLargeRequestPaths` in `request.hpp` and increase the array size (the `13` in `std::array<..., 13>`). The limit is `kMaxLargeRequestSize` (check `kMaxPending` in `server.cpp` grows with it). Your handler should still check its own smaller limit.
+2. **Allow a bigger body.** Add the path prefix to `kLargeRequestPaths` in `request.hpp` and increase the array size (the `14` in `std::array<..., 14>`). The limit is `kMaxLargeRequestSize` (check `kMaxPending` in `server.cpp` grows with it). Your handler should still check its own smaller limit.
 3. **Add a streaming route (big upload or download).** Write a class that derives from `Exchange` (override `write` if you take a body, `finish`, and `read` if the answer has a `length`), then register with `router.add_stream(method, path, open)` as `storage/routes.cpp` does. `open` runs on the pool; return a `Response` to refuse. Use the `StreamContext` to do slow work on `blocking` and return to the loop with `loop.post`; the job captures `Returning(context.jobs)` and stands in the group `game:<id>` when it is of a game.
 4. **Add a status code text.** Add a `case` in `status_text` in `response.cpp`.
 5. **Change a limit or a timeout.** Edit the constants at the top of `server.cpp` (timeouts, stream pacing) or `ServerOptions` defaults in `server.hpp`. Pool size and queue come from `ServerOptions`, filled by `main.cpp` from config.

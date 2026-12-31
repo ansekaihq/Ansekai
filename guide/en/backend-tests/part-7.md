@@ -173,6 +173,34 @@ Needs the admin and starts a node. The games of an account here and there stand 
 - After 5.5 s the counts are in the database table `realtime_usage` and not counted twice.
 Side effects: direct `psql` through the inner `sql` helper (`subprocess` with `ADMIN` and `DATABASE`), edits `users.storage_bytes`, deletes a game row. Fragile spot: the fixed sleep of 5.5 s waits for the periodic flush of counters.
 
+### `Ansekai/backend/tests/e2e/shares.py` — use over many servers without ScyllaDB
+
+All of them need the admin. `without_scylla` starts the main without a ScyllaDB for them when the run has one, and with it again afterwards. `counted(user, server)` is what has a price in `overage_use`, `seen` what the main saw, `counts` whether a server counts already. A run of a plugin costs twenty cents a million, so the tests write `plugin_usage` and know the dollars.
+
+#### `class Teller`
+A member the test plays (`Member` of `members.py`) that tells what the test wants. `row(...)` signs a row, also under another name or with another key, `send(...)` posts them like a member, `tells(...)` is a whole round.
+
+#### `test_use_over_main(admin, path)`
+A main and two nodes, an account with a game on each. 180 million runs stand on one bill, every server says the same dollars, and the game of each is held back for what all used together. The regions of a game reach the main, also when they changed while its server was down, and stay when the game is deleted. Nothing counts twice after a start of the main or of a node. A plan that is full in the west is full on the main, an account over it stands on the page of the admin and can still save less. The main stands still for a while, a node that starts again meanwhile still holds the account back, and what was used comes after it. Two servers leave, their month stays.
+
+#### `test_use_that_waited(admin, path)`
+Payments are off and a member runs 1.24.0: the alert comes all the same. Then six hundred dollars wait three times: from while payments were off, from the sandbox before the admin went to production, and from now. Let through, only the last one has a price.
+
+#### `test_first_day(admin, path)`
+Payments run since ever. A member says that it runs 1.24.0 and tells nothing: the alert names it, its release and the update, the rules leave it out. Then it is updated and tells fifty million runs in parts: they don't count, neither before nor after it said that this is all. Two of the three million that come later do. A second account has a hundred dollars in that first round: they wait, and let through they are as free as the rest.
+
+#### `test_made_up_use(admin, path)`
+What a member can do with its key. Every bad row leaves the database as it was. 500 dollars at once wait, time and small steps don't change that, the others don't hear of it, and the admin throws it away or lets it through: a decision about another amount than the one it saw is refused. Until when it told everything can't be a moment of long ago or of tomorrow, whole months don't fit at once behind it. What was thrown away and is taken back makes no room and hides no use: thirty dollars on the main stay over a plan of twenty, and what comes on top of the real numbers has its price. Thrown away once more the server counts on from there. Another member that joins under the same name can't use what the one before told. Forty calls at once get one answer at a time and count once. It hears of its own accounts only.
+
+#### `test_main_out_of_a_copy(admin, path)`
+Takes the SQL out of `deploy/README.md` that a main out of a copy gets before its first start, and runs it for a member while the main is stopped. The member isn't heard from the first moment on, and the main itself can't be taken out with it.
+
+#### `test_back_to_before(admin, path)`
+Takes the SQL of `hand_back` out of `deploy/release.sh` and runs it on the rows of a stopped main: everything stands under no name with its price, a second run changes nothing, two rows come together number by number, and the server of now goes on from it.
+
+#### `test_new_name(admin, path)`
+The rows are put back to how a release before leaves them, then the main starts, gets another name, its old one and the other one again. Fifty million runs stay fifty.
+
 ### `Ansekai/backend/tests/e2e/jams.py` — game jams
 
 Has an itch.io of its own (`FakeItch` on `PORT + 46`) with the page of one jam. It can be down, or keep the server off its pages.

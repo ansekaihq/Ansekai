@@ -48,7 +48,7 @@ part-1 içinde işe yarar başlıklar: [Baştan sona nasıl çalışır](part-1.
 - **Landing**: sitenin herkese açık ön sayfası. Anahtarı, kullanıcı dokunana kadar erişim seçimini izler (`landingTouched`).
 - **Ticket**: backend bir e-posta kodu yolladığında verdiği jeton. `verify` adımı onu kodla birlikte geri yollar.
 - **adminPath**: backend'in döndürdüğü gizli admin paneli yolu. Son ekranda gösterilir.
-- **Region (bölge)**: "Europe" gibi serbest metin, bu sunucunun bulunduğu yer. `role` adımında yazılır, en sonda gönderilir.
+- **Region (bölge)**: "Europe" gibi serbest metin, bu sunucunun bulunduğu yer. `games` adımında, bu sunucuda yeni oyun açılıp açılmayacağı sorusunun yanında yazılır, en sonda gönderilir.
 - **Kurulum kodu (setup code)**: `install.sh`'ın yeni bir sunucu için yazdığı kod (`ANSEKAI_SETUP_TOKEN`). `role` adımında sorulur, onsuz kurulum bitmez.
 - **Katılım kodu**: bir node'u main'in ağına bir kez ve bir saat içinde alan kod. Admin onu main'in Ağ sayfasında yapar.
 

@@ -42,7 +42,7 @@ __main__.py
   |      |   -> test_peer_strangers -> test_quotas -> test_delete_games
   |      |   -> test_holds -> test_updates -> test_member_keys
   |      |   -> test_gossip_attacks   (called from inside)
-  |-- Step test_releases, test_rollouts
+  |-- Step test_releases, test_copies, test_rollouts
   |-- Step test_operations
 ```
 
@@ -124,6 +124,14 @@ Main'i, veritabanında bir ay ilerideki bir gossip numarasıyla yeniden başlat�
 #### `test_forgotten_member(admin, path)`
 Bir `psql` oturumu üyenin satırını tutar. Admin üyeyi unutur ve satırı bekler, sonra üye susar; main onun yeni durumunu yazmak ister ve arkada bekler. Oturum bitince satır gitmiş olmalı ve geri gelmemelidir; temiz bir sunucu aynı adla katılır.
 
+#### `test_member_addresses(admin, path)`
+Makinenin başka bir adresindeki biri (`Elsewhere`, `127.0.0.66`) bir üyenin taze paketlerini yeniden gönderir. Main ona birkaç kez kim olduğunu sorar ve üyeye bulunduğu yerde sormaya devam eder. Sonra üyenin anahtarıyla cevap verir, paketleri aktaran biri gibi: üye kendi yerinden de cevap verir ve orada kalır. Ancak gerçek üye susunca onun adresi olur, adresi bir dakika içinde firewall dosyasına girer ve üye yeniden ayakta sayılır. Başka bir üyeye, şimdiki gossip anahtarı altında onun adresini taşıyan bir not yazılır. Admin ilkini çıkarır, anahtar değişir ve not hâlâ dururken adres dosyadan gider.
+
+### `Ansekai/backend/tests/e2e/new_games.py` — hangi sunucular yeni oyun kabul eder
+
+#### `test_new_games(admin, path)`
+`Member` ile üç sunucu oynar, ilki kurulumunda hayır demiştir. Açık sunucusu olmayan bir bölge sunulmaz ve açık olanlarla birlikte 409 `region_closed` verir. Yalnızca admin, ağın bir sunucusu ve bir evet ya da hayırla değiştirir; ağın hiçbir haberi anahtarı çevirmez. Ağın kendiliğinden geri getirdiği bir satırın anahtarı kapalıdır. Kapalı bir sunucunun oyunları sürer. Main kapalıyken bölge söylemeyen bir çağrı açık olana gider; hepsi kapalıyken bir oyun yapmanın her yolu 409 `new_games_closed` verir: panel, bir jam (yeri boş kalır), bir program ve MCP üzerinden bir asistan. Sonda yarışlar: `psql`, oyunu yapılırken bir hesabın satırını tutar ve admin o sırada seçilen sunucuyu kapatır, oyun başka birine ya da hiçbir yere gider; ve anahtar, yazılmakta olan bir oyunu bekler.
+
 ### `Ansekai/backend/tests/e2e/network.py` — üyeler, gossip, sunucular arası odalar, kotalar, hold'lar, sürümler, rollout'lar
 
 Bu dosyada 15 test fonksiyonu ve 5 küçük yardımcı vardır. Paket sahteciliği yaptığı için çok şey import eder (kripto, soketler, subprocess). Import'ları `import worlds` ile (`test_room_network` içinde bir dünya dosyası yüklemek için bir kez kullanılır) ve üç yıldızlı import ile biter. Bu testlerin hepsi tüm test kurulumunu gerektirir (bir main, docker konteynerinde ScyllaDB, node'lar için ikinci ve üçüncü bir Postgres veritabanı, `NODE_DATABASES`). `harness.py` içinde tanımlı diğer kullanılan adlar: `MAIN_NAME` (main'in diğer üyelerce bilinen adresi), `GOSSIP_PORT` (4105), `PEER_PORT` (4107), `BASE`, `DATABASE`, `ADMIN` (psql yönetici argümanları), `server_environment`, `SCYLLA_KEYSPACE`, `SCYLLA_CONTAINER`, `PANEL`.
@@ -151,6 +159,9 @@ Büyük hikâye testi. `admin` yönetici çerezidir, `path` gizli yönetici yolu
 
 Yan etkiler: süreç başlatır ve öldürür, veritabanlarına yazar, sahte UDP gönderir. Risk: çok sayıda zamanlama beklemesi (`test_homes` içinde 70 sn'ye kadar), bu yüzden yavaştır.
 Düğüm yeniden başlamadan önce dosyalarının yanına bir ölüm kaydı yazılır: main orada neyin dinlendiğini gösterir ve yönetici onu yalnızca main üzerinden kaldırır.
+
+#### `test_main_moves()`
+Kendine ait bir main ve iki node, `harness.Names` adları altında: yalnızca bu sunucuların okuduğu, `/etc/hosts` yerine geçen bir dosya (`unshare`; testler bir konteynerde root olarak çalışıyorsa gerçek dosya). Bir node'un adı kimsenin dinlemediği bir yere götürür, yani ona ancak önce o yazınca ulaşılabilir. Main'in adı makinenin başka bir adresine yönlendirilir; test orada dinler ve her paketi diğerlerine gönderir: kimse onu main sanmaz ve üyelerin cevap verdiği yerler firewall dosyasında kalır. Main, diğerlerinin nerede olduğuna dair bir not olmadan üçüncü bir adreste geri gelir ve herkes onu yeniden başlatmadan 90 saniye içinde bulur. Sonra ara vermeden bir kez daha taşınır.
 
 #### `test_updates(admin, path, node, node_url)`
 
@@ -194,7 +205,7 @@ En uzun test: main'in bir oyunu, başka bir bölgedeki bir node üzerinde oda ç
 
 #### `test_quotas(admin, node_url, homes)`
 
-Bulut kayıt kotasının sunucular arasında sayıldığını kanıtlar. Her sunucu ScyllaDB `signed_usage` tablosuna kendi imzalı satırını (ve `account_usage` içine imzasız birini) yazar. Kontroller: node ve main satırlarını yazar; `/api/game/usage` içindeki `storage.accountUsed` her iki toplama eşittir; ağda hiç olmamış sunucuların satırları sayılmaz; çıkarılmış bir sunucunun satırı da (anahtarı `network_removed` içinde, `http://elsewhere.test`) sayılmaz; üye olunca sayılır ve hesabı plan sınırına (500 GB) yaklaştırır ve bunun üzerindeki bir yazma 403 `storage_full` verir, geri kalan kullanılabilir. ScyllaDB 17 saniye duraklatıldığında (`docker pause`) bir sunucu kalanın yalnızca eşit bir kısmını (üçte birini) kullanır; duraklatma kaldırılınca planın tamamı yine sayılır. Son olarak bir oyuncu yüklemesi fatura için `monthly_usage` içine bir satır yazar ve node üzerindeki `/api/network/usage` 404 verir (kullanım artık HTTP üzerinden gitmez). Bir node'daki bir oyunun hile raporları oyuncuların e-postalarını paneldeki sahibe gösterir, bir deploy anahtarına göstermez.
+Bulut kayıt kotasının sunucular arasında sayıldığını kanıtlar. Her sunucu ScyllaDB `signed_usage` tablosuna kendi imzalı satırını (ve `account_usage` içine imzasız birini) yazar. Kontroller: node ve main satırlarını yazar; `/api/game/usage` içindeki `storage.accountUsed` her iki toplama eşittir; ağda hiç olmamış sunucuların satırları sayılmaz; çıkarılmış bir sunucunun satırı da (anahtarı `network_removed` içinde, `http://elsewhere.test`) sayılmaz; üye olunca sayılır ve hesabı plan sınırına (500 GB) yaklaştırır ve bunun üzerindeki bir yazma 403 `storage_full` verir, geri kalan kullanılabilir. ScyllaDB 17 saniye duraklatıldığında (`docker pause`) bir sunucu kalanın yalnızca eşit bir kısmını (üçte birini) kullanır; duraklatma kaldırılınca planın tamamı yine sayılır. Son olarak bir oyuncu yüklemesi fatura için `monthly_usage` içine bir satır yazar ve node üzerindeki `POST /api/network/usage` 404 verir (onu yalnız ScyllaDB'si olmayan bir ağın main'i alır, bkz. `shares.py`). Bir node'daki bir oyunun hile raporları oyuncuların e-postalarını paneldeki sahibe gösterir, bir deploy anahtarına göstermez.
 
 #### `fresh_key()`
 
@@ -243,6 +254,9 @@ Hesaplar üzerindeki yönetici hold'larını (suspend, ban) kanıtlar. Node'u d�
 #### `test_releases(admin, path)`
 
 Node'lar için sürüm indirme rotalarını kanıtlar. `/api/network/release`, `X-Ansekai-Network-Key` içinde ağ anahtarı gerektirir (yoksa ya da yanlışsa 403, sürüm yoksa 404). Test, `ANSEKAI_RELEASES_PATH` ve `ANSEKAI_RELEASE_KEYS` içine `latest.json`, `latest.json.sig`, sürüm anahtarları ve onların `.sig` dosyalarını yazar; rota bunları bayt bayt döndürür (imzalar hex olarak). `/api/network/release/package?name=` 900 KB artı 17 baytlık bir dosyayı bütün olarak akıtır, anahtar gerektirir, başka dosyalara ulaşabilecek adları (`../`, kodlanmış eğik çizgi, `.sig`) 400 ile reddeder ve eksik bir paket için 404 verir. `release.sh` imzaları kendisi kontrol eder, sunucu etmez.
+
+#### `test_copies(admin, path)`
+Önce `keeps_a_copy`, `deploy/scripts/copies.py` içindeki gerçek programı klasörleri testin bir klasöründe olacak şekilde bu sunucuya karşı çalıştırır: veritabanındaki ağ anahtarını açar, en yeni kopyayı bütün alır ve başkasının imzaladığını bırakır. Sonra test `ansekai-backup` rolünü oynar ve `ANSEKAI_COPIES_PATH` içine beş kilitli kopya koyar; yanlarında imzasız bir etiket, çok uzun bir etiket, JSON olmayan bir etiket ve başka adlı dosyalar vardır. Ağ anahtarı olmadan hiçbir şey gelmez, admin için de. Listede beşi vardır, en yeni önce, imzalarıyla bayt bayt. Birden çok parçalık bir kopya bütün gelir. `..` içeren, uzantılı, null baytlı ya da sayı olmayan adlar 400 alır, `DELETE` hiçbir şeyi değiştirmez, ve kopya üstüne kopya alan bir adres `retryAfter` ile 429 alır ama listeyi yine sorabilir.
 
 #### `test_rollouts(admin, path)`
 

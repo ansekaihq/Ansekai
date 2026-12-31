@@ -41,6 +41,7 @@ Its architecture is in [ARCHITECTURE.md](../../../frontend/src/app/%5Badmin%5D/A
 | `[admin]/admin-payments.tsx` | Paddle on/off, sandbox or production | [part](part-1.md#ansekaifrontendsrcappadminadmin-paymentstsx--paddle-onoff-sandbox-or-production) |
 | `[admin]/admin-rollout.tsx` | Signed release rollout to nodes | [part](part-1.md#ansekaifrontendsrcappadminadmin-rollouttsx--roll-a-signed-release-out-to-the-nodes) |
 | `[admin]/admin-servers.tsx` | Join codes, databases of each server, login of ScyllaDB | [part](part-1.md#ansekaifrontendsrcappadminadmin-serverstsx--join-codes-the-databases-of-each-server-and-the-login-of-scylladb) |
+| `[admin]/admin-use.tsx` | Use of accounts on the servers: since when each counts, what waits, who is over its plan | [part](part-1.md#ansekaifrontendsrcappadminadmin-usetsx--what-accounts-use-on-the-servers) |
 | `[admin]/admin-security.tsx` | Second factor (authenticator app) for admin login | [part](part-1.md#ansekaifrontendsrcappadminadmin-securitytsx--second-step-for-the-admin-login-authenticator-app) |
 | `[admin]/second-step-gate.tsx` | The page of an admin without a second step: `AdminSecurity` plus a continue button | [part](part-1.md#ansekaifrontendsrcappadminsecond-step-gatetsx--the-page-an-admin-without-a-second-step-sees) |
 | `[admin]/video-file.ts` | Reads a video before it is sent (`readVideo`) | [part](part-1.md#ansekaifrontendsrcappadminvideo-filets-what-the-panel-finds-out-about-a-video-before-it-is-sent) |

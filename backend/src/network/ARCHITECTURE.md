@@ -32,6 +32,7 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 - **sockets** has the blocking work on sockets and name servers, every function with a time it ends at. peers, quic_client, gossip and network use it.
 - **protocol** gives `sending()`: the newest format every living member can read, computed from gossip health.
 - **releases / rollouts / updating** are the update chain: the main's `rollouts::run` asks a node (`/api/network/release/take`), the node's `releases::take` writes `take.json`, an outside root program installs, and `updating::refresh` shows the "about to update" state.
+- **copies** gives a member the locked copies of this server: `GET /api/network/copies` (what is said of each with its signature, the newest first, eight at most) and `GET /api/network/copies/file?number=`. `ansekai-backup` makes them as root and only the key of the owner opens them. The server reads them from `copies_path` and changes nothing, there is no route that takes or deletes one. Whoever has the network key may ask, 240 lists and 30 files an hour for one address, and two files at once. What an asker does with them is in the [deploy architecture](../../../deploy/ARCHITECTURE.md).
 
 Reading: [gossip](../../../guide/en/backend-network/part-1.md#backendsrcnetworkgossipcpp--the-gossip-loop-swim-like-member-watcher-over-udp), [homes](../../../guide/en/backend-network/part-1.md#backendsrcnetworkhomescpp--where-games-live-and-how-the-main-talks-to-members), [network](../../../guide/en/backend-network/part-2.md#backendsrcnetworknetworkcpp--membership-certificates-keys-and-admin-routes), [peers](../../../guide/en/backend-network/part-2.md#backendsrcnetworkpeerscpp--the-fast-road-between-members), [quic client](../../../guide/en/backend-network/part-3.md#backendsrcnetworkquic_clientcpp--a-quic-client-on-its-own-thread-one-stream-per-call), [releases](../../../guide/en/backend-network/part-3.md#backendsrcnetworkreleasescpp--the-routes-that-give-out-the-signed-release-and-let-the-main-order-a-take), [rollouts](../../../guide/en/backend-network/part-3.md#backendsrcnetworkrolloutscpp--the-mains-loop-that-takes-a-release-to-the-nodes), [updating](../../../guide/en/backend-network/part-3.md#backendsrcnetworkupdatingcpp--the-this-server-is-about-to-update-state).
 
@@ -70,7 +71,8 @@ news about  status or region change -> persist() on the Worker thread -> network
 
 ```
 panel -> games/routes.cpp (main)
-   homes::place(db, region)      fewest games, healthy first; row written 'pending'
+   homes::place(db, region)      of those that take new games: fewest games, healthy first
+   homes::hold(db, placement)    still true in the transaction that writes the row 'pending'
    homes::open_remote(...)       POST /api/network/games  (ticket "create") to the home
         201 -> games.state = 'ready', account revision recorded once the home says that it took all of the account
         fail -> stays 'pending'; homes::run -> sweep_pending retries every 10 s,
@@ -131,6 +133,8 @@ rollouts::step every rollout_check_seconds
 | Home of a game, pending/ready, `home_stopped`, `purged` | table `games` | `place`, `open_remote`, `sweep_pending`, `stop_remote` |
 | Account copy on a node, delivered revision | `users` (node) and `account_deliveries` (main) | `push_user`, `deliver_account`, `store_user`, `store_jam_games`, `store_mail` |
 | Rollouts | tables `rollouts` and `rollout_members` (migration `113_rollouts.sql`) | main only |
+| Which servers take new games | `network_members.takes_games` on the main | `join`, `create` and `admin_games` write it, only `place`, `hold`, `default_region` and `regions` read it; gossip never changes it, and a row it has to write itself takes none until the admin says so |
+| Where a member answered in the last day | `network_members.addresses`, on every server its own | written by gossip (`note_answer`), read by `write_members` and at the start of gossip; it carries a mark of the gossip key |
 | Live gossip view | memory: gossip `State` (loop thread) and a published copy for `health()` | rebuilt after restart from `network_members` |
 | API key to home name | memory: `remote_keys` in `homes.cpp`, filled by `homes::load` | guarded by `keys_mutex` |
 | Who is in the network | memory: `members` in `homes.cpp`, from `network_members` at start, with every join and removal and every 10 s | guarded by `keys_mutex`; the database has the last word before one is turned away |
@@ -139,16 +143,17 @@ rollouts::step every rollout_check_seconds
 | Updating state | memory atomics in `updating.cpp`, backed by files in `update_path` | `request.json`, `status.json` |
 | Take order | files `take.json`, `take-state.json` in `update_path` | written by `releases::take` (and by the outside tool) |
 | Releases | files in `releases_path` (`latest.json`, `.sig`, packages) and `release_state_path` | read only by this module |
-| Firewall list | file `members_path`, one IP per line | written by `write_members` for a root program |
+| Locked copies of this server | files in `copies_path` (`<number>.age`, `.json`, `.json.sig`) | read only by this module, `ansekai-backup` writes them |
+| Firewall list | file `members_path`, one IP per line | written by `write_members` for a root program: where the names lead, and where a member answered in the last day while its name leads somewhere else |
 
-Migrations used by this module (append-only; never edit a written one): see the [migrations guide](../../../guide/en/backend-migrations/README.md). Names seen in the parts: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`, `173_join_codes`, `175_gossip_incarnation`.
+Migrations used by this module (append-only; never edit a written one): see the [migrations guide](../../../guide/en/backend-migrations/README.md). Names seen in the parts: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`, `173_join_codes`, `175_gossip_incarnation`, `218_new_games`.
 
 ## 4. Threads and locks
 
 | Thread | Started by | What it does |
 |---|---|---|
 | gossip loop | `std::jthread` in `main.cpp` running `gossip::run` | owns gossip `State`; blocks until stopped |
-| gossip `Worker` | made inside `gossip::run` | database and DNS work; posts results back to the loop |
+| gossip `Worker` | made inside `gossip::run` | database work; posts results back to the loop |
 | `homes::run` | `std::jthread` in `main.cpp` | every 10 s: sweep pending, deliver accounts, stop deleted games, purge; every 6th round `refresh_key` and `write_members` |
 | `rollouts::run` | `std::jthread` in `main.cpp` | calls `step` every `rollout_check_seconds` (only on a set-up main) |
 | TCP peer server | thread in `main.cpp` running `peers::serve_tcp` (only if `peer_port` is not 0) | Tsunagi loop; hello and frames; calls go to a pool of 8 threads, queue 4096, one member has 6 threads at once |
@@ -161,7 +166,7 @@ Migrations used by this module (append-only; never edit a written one): see the 
 
 Locks and rules:
 
-- Gossip `State` belongs to the loop thread only. Other threads call `loop.post` or read `health()` under `shared_mutex`. Never block the loop; the database and DNS go to the `Worker`.
+- Gossip `State` belongs to the loop thread only. Other threads call `loop.post` or read `health()` under `shared_mutex`. Never block the loop; the database goes to the `Worker`, names to `sockets::lookup`.
 - `homes.cpp`: `keys_mutex` (remote keys, members), `breakers_mutex` (breakers). Both are held for a look into a map and never over a call or a query. Each thread has its own libcurl handle (`thread_local`).
 - `peers.cpp`: a `TcpLink` has two locks. `writing_`, a timed one, is over the counter and the socket write (sealing and writing stay together), `mutex_` over who waits for an answer; never write while holding `mutex_`. The mutex of `links()` is never held while a link opens or ends. The TCP server's `connections` map is touched by its loop thread only. The loop code never touches the database (`known_key` reads gossip only).
 - `quic_client.cpp`: `streams` and ngtcp2 objects are worker-only; `outbox` is under the client mutex.
@@ -174,6 +179,8 @@ Locks and rules:
 - **A call fails**: `peers::call` says whether the member may have had it (`Missed`); a failed member rests 10 s (`kRestAfterFailure`) and HTTP takes its calls, which don't make the rest longer. A member of 1.18 gets HTTP where the network calls over QUIC. A change that may have arrived isn't sent again, the owner sees `node_down`. `homes::call_member` opens its breaker after 3 failures for 10 s, then after every single one until a call is answered, and allows 16 calls in flight; while open it answers 503 `node_down` without a call.
 - **A member stops reading, or takes a byte now and then**: a write gives up when nothing moved for 5 s or the time of the call is over; the link ends and the next calls go over HTTP.
 - **A name server doesn't answer**: calls wait 3 s at most, addresses of members stay in the firewall list, and gossip tries again.
+- **A member moves, or its name leads to somebody else for a while**: it stays where it answers. When this server hears nothing from it for 30 s, its name is looked up every 20 s and every address of it, and those it answered from in the last day, get a ping beside the one in use; one that answers, signed, takes over. It is found within 90 s without a restart, also when it can only be reached after this server wrote first (`find_members`, `try_address`, `settle`).
+- **A server takes no new games**: the others of its region get them. With none left the region is closed (409 `region_closed`), with none anywhere all are (409 `new_games_closed`). What lives there goes on.
 - **The admin takes a member out**: from the commit on `call_member` sends it nothing, no ticket is made for it and nobody is sent there; its connections close within a second. Its games stay `down`.
 - **A game could not be created**: it stays `pending`; the 10 s job retries it; after 2 minutes it is deleted and the home is told to drop it. `node_create` uses `ON CONFLICT DO NOTHING`, so a retry after a lost answer is safe.
 - **A node missed an account change**: `account_deliveries.revision` is older than `users.account_revision`; the next job round delivers again. A node of an older version takes the account without saying that it knows the limits of game jams or of mails: when the account has any, it counts as not delivered and goes again every round, so the node hears them once it is updated.
@@ -189,6 +196,7 @@ What it trusts:
 
 - A join code (`ansekai-join:...`) for one join, looked up by its hash. The network key (`ansekai-net:...`), compared in constant time, only for release download. The gossip key for gossip MACs and as input of TCP peer keys.
 - The **main's ticket public key** as the root of trust for certificates. A new server has it from its join code, so from the admin: nothing an answer says is trusted until it is verified against it (`join_main`, `store_join`).
+- An address proves nothing: not the one DNS gives and not the one a signed packet comes from, which can be sent again from anywhere. Only an answer to a ping that went to exactly this address counts (`note_answer`), under the gossip key of now, so a server that was taken out leaves none of its addresses open.
 - Names come only as real domain names (`allowed_address`), because an IP can change hands; `insecure_network` relaxes this for developer machines.
 
 What it checks:
@@ -224,7 +232,7 @@ When a server was broken into: `admin_remove` takes it out and `admin_renew` kee
 
 ## 8. How it is tested
 
-[`backend/tests/members_test.cpp`](../../tests/members_test.cpp) has the unit tests: writes, reads and connections that end in time, the limit of an answer, the rest of a member, certificates, the addresses that stay open. [`backend/tests/e2e/members.py`](../../tests/e2e/members.py) plays a member itself and lets it answer, read and speak wrongly, then takes it out. The rest is tested end to end by [`backend/tests/e2e/network.py`](../../tests/e2e/network.py), which starts a main and nodes. Its test functions: `test_network` (join codes, join, gossip, certificates, removal), `test_databases`, `test_scylla_login`, `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (forged packets), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Other suites that mention the network (not checked one by one): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` and `fuzz.py` (under `backend/tests/e2e`). The fuzzers in `backend/tests/fuzz` do not cover this module (they cover HTTP, WebSocket, wire, Luau, physics, world). Reading: [backend-tests part 4](../../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts) and [the tests architecture](../../tests/ARCHITECTURE.md).
+[`backend/tests/members_test.cpp`](../../tests/members_test.cpp) has the unit tests: writes, reads and connections that end in time, the limit of an answer, the rest of a member, certificates, the addresses that stay open and those a member answered from. [`backend/tests/e2e/members.py`](../../tests/e2e/members.py) plays a member itself and lets it answer, read and speak wrongly, then takes it out; `test_member_addresses` sends its packets again from another address and passes them on. [`backend/tests/e2e/new_games.py`](../../tests/e2e/new_games.py) switches servers off and on, also while a game is being made. The rest is tested end to end by [`backend/tests/e2e/network.py`](../../tests/e2e/network.py), which starts a main and nodes. Its test functions: `test_network` (join codes, join, gossip, certificates, removal), `test_databases`, `test_scylla_login`, `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (forged packets), `test_main_moves` (the name of the main leads elsewhere and it comes back at another address), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Other suites that mention the network (not checked one by one): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` and `fuzz.py` (under `backend/tests/e2e`). The fuzzers in `backend/tests/fuzz` do not cover this module (they cover HTTP, WebSocket, wire, Luau, physics, world). Reading: [backend-tests part 4](../../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts) and [the tests architecture](../../tests/ARCHITECTURE.md).
 
 ## 9. How to add or change
 
@@ -235,7 +243,7 @@ When a server was broken into: `admin_remove` takes it out and `admin_renew` kee
 5. **Change the format number** (two-release rule): release one raises `kNewest` only; release two raises `kOldest` when the old format may stop.
 6. **A new certificate field**: change `certify` and `certified` together, keep the old signed text unchanged, sign the new field with a second signature (like `keySignature`), and make `certify_members` re-sign old cards.
 7. **A new rollout action**: add a branch in `admin_change`; if a new state is needed add a NEW migration (never edit `113_rollouts.sql`) and handle it in `step`.
-8. **Placement rules**: edit the SQL and loop in `homes::place`; keep "this server and members heard alive come first".
+8. **Placement rules**: edit the SQL and loop in `homes::place`, and `hold` with it when it must still be true once the game is written; keep "this server and members heard alive come first".
 9. **Tuning**: gossip constants at the top of `gossip.cpp`; QUIC limits at the top of `quic_client.cpp`; breaker constants in `homes.cpp`. Keep `kAckTimeout` far below `kProbePeriod`.
 10. After a change add a line to `CHANGELOG.md` under Unreleased, and run the network e2e suite (and `deploy/test/run.sh` if a deploy file changed).
 

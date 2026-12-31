@@ -71,7 +71,7 @@ dosya -> readVideo: bu tarayıcı oynatıyor mu, boyut, süre, ilk kare -> resim
                -> sahne listede durur, başka kimse görmez
 "kaydet"       -> POST /api/admin/hero {order, scenes} -> açılış sayfası gösterir, artık hiçbir sahnede olmayan dosyalar silinir
 ```
-Yoklama: `Network`/`AdminRollout` 3 sn, `Observe` 5 sn, `useDatabases` (her sunucunun hangi veritabanlarına ulaştığı) 15 sn, `AdminMetrics` 60 sn; hepsinde `active` bayrağı ya da `AbortController` var. `AdminMail` 2 sn'de bir sorar, ama yalnızca bir kontrol sürerken, ve kaybolan bir cevaptan sonra devam eder.
+Yoklama: `Network`/`AdminRollout` 3 sn, `Observe` 5 sn, `useDatabases` (her sunucunun hangi veritabanlarına ulaştığı) ve `ServerUseCard` (`admin-use.tsx`, hesapların sunucularda ne kullandığı) 15 sn, `AdminMetrics` 60 sn; hepsinde `active` bayrağı ya da `AbortController` var. `AdminMail` 2 sn'de bir sorar, ama yalnızca bir kontrol sürerken, ve kaybolan bir cevaptan sonra devam eder.
 
 Oyunların mailleri için bizim adreslerimiz (`admin-mail.tsx`):
 ```
@@ -116,7 +116,7 @@ Tarayıcıda JavaScript tek thread'dir; kilit yoktur. Asıl risk, bileşen kapan
 - `page.tsx` dosyaları `robots: { index: false, follow: false }` koyar.
 - Docs markdown önizlemesi için `dangerouslySetInnerHTML` kullanılır; güvenlik bu modülün dışındaki `renderMarkdown`'a bağlıdır.
 - Açma, onaylama, ikinci adım ve uyarı testi backend'in hız sınırında giriş sayılır (`site.cpp` içindeki `kAuthPaths`), bir adres dakikada bunlardan az alır.
-- Yıkıcı düğmelerin çoğu onay istemez (incidents, listings, servers, reddetmeler). `cancelPlan` `window.confirm` kullanır; network işlemleri, docs silme ve `AdminMail` içinde adresleri kapatmak, bir geliştiriciyi durdurmak ve bir adı geri almak `ConfirmDialog` kullanır. Sunucunun kritik saydıkları bundan sonra kodları da sorar.
+- Yıkıcı düğmelerin çoğu onay istemez (incidents, listings, servers, reddetmeler). `cancelPlan` `window.confirm` kullanır; network işlemleri, docs silme ve `AdminMail` içinde adresleri kapatmak, bir geliştiriciyi durdurmak ve bir adı geri almak `ConfirmDialog` kullanır. Bir sunucuda yeni oyunu kapatmak önce yeni oyunların nereye gideceğini söyler (`stopPoints`); yeniden açılabildiği için düğmesi kırmızı değildir. Sunucunun kritik saydıkları bundan sonra kodları da sorar.
 - Amazon'un anahtarı bu sayfaya hiç gelmez, yalnızca bölge ve domain gelir. AWS hesabında hak isteyen bir iş, örneğin Amazon'un durdurmasını kaldırmak, bir düğme değil kopyalanacak bir komuttur.
 
 ## 8. Performans sınırları

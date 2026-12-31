@@ -60,6 +60,7 @@ Neyi çağırır: Tsunagi (loop, TCP akışları, zamanlayıcılar), `core::Thre
 | `src/http/router.cpp` | `Router::add`, `add_stream`, `find`, `handle`, `set_gate`, `set_forward`, `gate` | [bölüm 1](part-1.md#backendsrchttproutercpp--router-kodu) |
 | `include/ansekai/http/stream.hpp` | `Exchange`, `StreamContext`, `Returning`, `StreamOpen` | [bölüm 1](part-1.md#backendincludeansekaihttpstreamhpp--akış-arayüzü) |
 | `src/http/stream.cpp` | `Exchange::write` ve `Exchange::read` varsayılanları | [bölüm 1](part-1.md#backendsrchttpstreamcpp--varsayılan-davranış) |
+| `include/ansekai/http/file_stream.hpp`, `src/http/file_stream.cpp` | `stream_file`: cevap olarak bu makinedeki bir dosya | [bölüm 1](part-1.md#backendincludeansekaihttpfile_streamhpp-ve-backendsrchttpfile_streamcpp-cevap-olarak-bir-dosya) |
 | `include/ansekai/http/websocket.hpp` | `kMaxSocketMessage`, `Opcode`, `FrameStatus`, `Frame`, `socket_accept_key`, `read_frame`, `make_frame` | [bölüm 1](part-1.md#backendincludeansekaihttpwebsockethpp--websocket-çerçeveleri) |
 | `src/http/websocket.cpp` | çerçeve sabitleri, `byte_at`, `known_opcode` ve üç fonksiyon | [bölüm 1](part-1.md#backendsrchttpwebsocketcpp--websocket-kodu) |
 | `include/ansekai/http/server.hpp` | `ServerOptions`, `Sockets`, `peer_address`, `Counts`, `take_counts`, `set_frontend_secret`, `from_frontend`, `visitor`, `Server` | [bölüm 1](part-1.md#backendincludeansekaihttpserverhpp--sunucu) |

@@ -13,7 +13,7 @@ Terimler: Ansekai = oyun backend'i. Tsunagi = io_uring ağ motoru. Kura = nesne 
     +-- limit.cpp   (enforce_game_limit = apply_game_limit + yerel istemcileri kes)
 ```
 
-- `routes.cpp` girdiyi doğrular ve ayarlayıcıları çağırır. Dışarıyı da çağırır: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `game_mail::post::release_name`, `limits::parse_policy`, `mail`.
+- `routes.cpp` girdiyi doğrular ve ayarlayıcıları çağırır. Dışarıyı da çağırır: `homes::place/hold/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `game_mail::post::release_name`, `limits::parse_policy`, `mail`.
 - `modules.cpp` token ve misafir ayarlarını `players::` fonksiyonlarına iletir.
 - `games.cpp`, `auth::plan_or_free`, `auth::plan_store::hold` ve `usage::account_totals` kullanır.
 - `limit.cpp`, `loops::stop_game` ve `players::follow_hold` kullanır.
@@ -27,6 +27,7 @@ POST /api/games -> create()
   clean_name, homes::place
   Transaction (dış)
      create_game (iç = SAVEPOINT): kullanıcı satırını kilitle, say (ya da bir jam'in boş yeri), INSERT
+     homes::hold: seçilen sunucu hâlâ yeni oyun kabul ediyor mu? Etmiyorsa yeniden homes::place
      UPDATE games SET home, region, state
   commit  (satır kilidi açılır)
   home uzakta mı? homes::open_remote -> olduysa: state ready (201)

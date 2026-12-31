@@ -48,7 +48,7 @@ Useful anchors inside part 1: [How it works from start to finish](part-1.md#how-
 - **Landing**: the public front page of the site. Its switch follows the access choice until the user touches it (`landingTouched`).
 - **Ticket**: a token the backend returns when it sent an email code. The `verify` step sends it back with the code.
 - **adminPath**: the secret URL path of the admin panel, returned by the backend. Shown on the final screen.
-- **Region**: free text like "Europe", where this server lives. Typed on the `role` step, sent at the end.
+- **Region**: free text like "Europe", where this server lives. Typed on the `games` step, beside the question whether new games open on this server, and sent at the end.
 - **Setup code**: the code `install.sh` printed for a new server (`ANSEKAI_SETUP_TOKEN`). The `role` step asks for it, without it the setup doesn't finish.
 - **Join code**: what lets a node into a main's network, once and within an hour. The admin makes it on the Network page of the main.
 

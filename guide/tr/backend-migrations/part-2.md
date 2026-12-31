@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 215 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
+# backend-migrations — bölüm 2: 128 ile 219 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 215 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 219 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -379,6 +379,18 @@ Dört sayfayı `replace` ile değiştirir: `mail` (bir oyun adresini nasıl alı
 ### `215_refused_trials.sql`: bitmesi gereken bir deneme
 `billing_subscriptions` için tek bir sütun: `trial_refused`. Admin planın denemesini kapatmışken başlayan bir denemede true olur. Sunucu buna aboneliği ilk kaydettiğinde bir kez karar verir, bu yüzden süren bir deneme bu anahtarla hiç bitmez. Reddedilenleri billing thread'i bitirir, Paddle'a ulaşılamadıysa bir saat sonra da.
 
+### `216_usage_told.sql`: main üzerinden kullanım
+ScyllaDB'si olmayan bir ağ için, main'inde dolar. Bir node'da `usage_told` yalnız main'in ona verdiği satırları tutar, main uzaktayken başlatılırsa diye. `usage_told`, her hesap, tür (`saves`, `2026-12` gibi bir ay, `told`) ve sunucunun en yeni satırını, sunucunun imzaladığı haliyle tutar; ne zaman söylediği ve main'in onu ne zaman aldığıyla. `most`, `used_until` ve `rate`, `usage/brake.cpp`'nin frenine aittir; satır artık daha azını söylüyorsa limitler `most`'u sayar. `thrown` ve `good`, adminin en son attığı ve ondan önceki en büyük sayılardır. `usage_apart`, olması gerekenden fazlasını söyleyen satırları admin karar verene kadar, sunucunun ilkinden önce her şeyi ne zamana kadar söylediğiyle (`heard`), `usage_left` ayrılan sunucuların aylarını tutar. `billing_servers.counts_from`, bir sunucudaki kullanımın ne zamandan beri sayıldığıdır. İlk üçünü `usage/member_store.cpp`, sonuncuyu `billing/counted.cpp` yazar.
+
+### `217_usage_docs.sql`: birçok sunucudaki kullanımın docs metinleri
+`cluster` (ScyllaDB olmadan), `configuration` (`ANSEKAI_USAGE_DOLLARS_AN_HOUR`), `installing`, `plans-and-billing` (bütün sunucular için tek alan ve dolunca ne olduğu) ve `admin-side` (Network sayfasındaki kart) sayfalarını `replace` ile değiştirir.
+
+### `218_new_games.sql`: hangi sunucular yeni oyun kabul eder ve bir üye nereden cevap verir
+`network_members` üzerinde iki sütun. `takes_games`, admin ya da sunucunun kurulumu hayır demediyse true'dur; onu yalnızca main, yeni bir oyunun home'unu seçerken okur. Gossip onu hiç değiştirmez; gossip'in kendi yazmak zorunda kaldığı bir satır ise admin söyleyene kadar yeni oyun kabul etmez. `addresses`, bir üyenin son bir günde bu sunucunun ping'ine nereden cevap verdiğini, altında cevap verdiği gossip anahtarının bir işaretiyle söyler (`{"key": ..., "at": {ip: saniye}}`): gossip yazar; firewall listesi ve gossip'in bir sonraki başlangıcı okur.
+
+### `219_network_docs.sql`: yeni oyunların, ödeme bağlantılarının ve kilitli kopyaların docs metinleri
+`cluster` (hangi sunucular yeni oyun kabul eder, bir üye nerededir, diğer sunuculardaki kopyalar), `configuration` (Paddle'ın varsayılan ödeme bağlantısı), `installing` ve `admin-side` sayfalarını `replace` ile değiştirir. Hiçbir şey bulamayan bir `replace` bunu söylemez: iki dosya aynı satırı değiştiriyorsa sonraki, öncekinin orada bıraktığını aramalıdır.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -415,7 +427,7 @@ Dört sayfayı `replace` ile değiştirir: `mail` (bir oyun adresini nasıl alı
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `215_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `220_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143'teki gibi bir bayt sütunu ve bir yardımcı, 177'deki gibi ifade başına tetikleyiciler, bir backfill ve `leave_storage()` güncellemesi.

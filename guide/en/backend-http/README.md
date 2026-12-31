@@ -60,6 +60,7 @@ What it calls: Tsunagi (loop, TCP streams, timers), `core::ThreadPool`, the `tls
 | `src/http/router.cpp` | `Router::add`, `add_stream`, `find`, `handle`, `set_gate`, `set_forward`, `gate` | [part 1](part-1.md#backendsrchttproutercpp--router-code) |
 | `include/ansekai/http/stream.hpp` | `Exchange`, `StreamContext`, `Returning`, `StreamOpen` | [part 1](part-1.md#backendincludeansekaihttpstreamhpp--streaming-interface) |
 | `src/http/stream.cpp` | default `Exchange::write` and `Exchange::read` | [part 1](part-1.md#backendsrchttpstreamcpp--default-behavior) |
+| `include/ansekai/http/file_stream.hpp`, `src/http/file_stream.cpp` | `stream_file`: a file of this machine as an answer | [part 1](part-1.md#backendincludeansekaihttpfile_streamhpp-and-backendsrchttpfile_streamcpp-a-file-as-an-answer) |
 | `include/ansekai/http/websocket.hpp` | `kMaxSocketMessage`, `Opcode`, `FrameStatus`, `Frame`, `socket_accept_key`, `read_frame`, `make_frame` | [part 1](part-1.md#backendincludeansekaihttpwebsockethpp--websocket-frames) |
 | `src/http/websocket.cpp` | frame constants, `byte_at`, `known_opcode`, and the three functions | [part 1](part-1.md#backendsrchttpwebsocketcpp--websocket-code) |
 | `include/ansekai/http/server.hpp` | `ServerOptions`, `Sockets`, `peer_address`, `Counts`, `take_counts`, `set_frontend_secret`, `from_frontend`, `visitor`, `Server` | [part 1](part-1.md#backendincludeansekaihttpserverhpp--the-server) |

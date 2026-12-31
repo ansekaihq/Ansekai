@@ -11,8 +11,9 @@ Kelimeler: **Ansekai** oyun backend'idir (C++ sunucusu, Next.js sitesi ve panel)
 | Kurucu | `push.sh`, `install.sh`, `uninstall.sh` | sahibin bilgisayarı (push), sunucu (diğerleri) | Sistemi sunucuya koyar, kaldırır |
 | Sürüm aracı | `release.sh` | main ve node'lar | Derler, imzalar, doğrular, uygular, drain eder, geri alır, çeker |
 | Anahtar aracı | `release-keys.sh` | sadece sahibin bilgisayarı | Kök anahtar, imzalı release anahtarı listesi |
+| Kopya aracı | `restore.sh`, `age.sha256` | sadece sahibin bilgisayarı | İki yedek anahtarı, kimin kopyasını kim saklar, bir kopyayı açıp sağlam olduğunu göstermek |
 | Dağıtım | `ship.sh` | main | Sürümü diğer sunuculara iter |
-| Zamanlayıcılar | `scripts/backup.sh`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` | her sunucu | Yedek, üye portları, güncelleme sayacı, sertifika kopyası |
+| Zamanlayıcılar | `scripts/backup.sh`, `copies.py`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` | her sunucu | Kilitli kopyasıyla yedek, başka sunucuların kopyaları, üye portları, güncelleme sayacı, sertifika kopyası |
 | Migration'lar | `scripts/migrate.sh` | her sunucu | Bir sürüme geçilmeden önce veritabanı |
 | Unit'ler | `systemd/*` | her sunucu | Servisler, zamanlayıcılar, path |
 | Şablonlar | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template`, `errors/502.html`, `guard/guard.nft.template`, `guard/sysctl.conf` | `install.sh` doldurur | Ayar dosyaları |
@@ -31,7 +32,8 @@ Unit'ler (hepsini `install.sh` `/etc/systemd/system` içine kopyalar):
 | `ansekai-release-confirm.service` | backend/panel/docs'tan sonra `ansekai-release confirm --started`: bir başlangıcın kontrol edilmemiş bulduğu sürümün sağlık kontrolü, ardından aşağıdaki unit'in bakışı. Onu `ansekai-release-check` başlatır, bir de makinede diski ya da veritabanı eksik olduğu için biten bir kontrol (`later`); o zaman her dakika yeniden dener. |
 | `ansekai-release-take.path` / `.service` | Path unit `/var/lib/ansekai/update/take.json` dosyasını bekler; servis `ansekai-release take` çalıştırır, zaman aşımı yok. Servisi `ansekai-release-check` de başlatır: `take.json` yokken main'in onayladığı sürüme bakar. |
 | `ansekai-certs.timer` / `.service` | `ansekai-sync-certs`: açılıştan 5 dk sonra, sonra saatlik; bir çalışma en geç 2 dk sonra biter. |
-| `ansekai-backup.timer` / `.service` | `ansekai-backup`: 04:00 artı en çok 30 dk rastgele gecikme, `Persistent=true`. |
+| `ansekai-backup.timer` / `.service` | `ansekai-backup`: 04:00 artı en çok 30 dk, her gece aynı (`FixedRandomDelay=true`), `Persistent=true`. |
+| `ansekai-copies.timer` / `.service` | `ansekai-copies`: açılıştan 10 dk sonra, sonra saatte bir artı en çok 5 dk. Yetkileri (capability) olmayan root; yalnızca `/var/backups` (bu sunucunun kendi yedekleri değil) ve `/var/lib/ansekai-release` içine yazar. |
 | `ansekai-firewall.timer` / `.service` | `ansekai-firewall`: açılıştan 1 dk sonra, sonra her dakika; bir çalışma en geç 1 dk sonra biter. |
 | `ansekai-os-check.timer` / `.service` | `ansekai-os-check`: açılıştan 10 dk sonra, sonra 6 saatte bir; bir çalışma en geç 10 dk sonra biter. |
 
@@ -100,6 +102,7 @@ install.sh --release
   yeniden başlatma -> release.sh confirm
      sağlıklı: klasörüne answered yazılır, trying gider, latest.json sürüme götürür: dağıtım başlar
      değil:    klasörüne failed yazılır, go_back (previous, yoksa cevap vermiş daha eski biri, her biri denemede; went-back), node'lar onu hiç görmez
+               hand_back: 216_usage_told.sql'den önceki bir sürüm, main'in kullanımını adsız satırda alır, bu sırada sunucu durur
   arada durursa: abandon (trap), ya da bir sonraki başlangıç confirm eder ve bütün olmayanı yeniden kurar
 ```
 
@@ -133,13 +136,33 @@ bash ses.sh <domain> [bölge] [--new-key]
 
 Her adım önce bakar ve yalnızca eksik olanı yapar, bu yüzden betik istendiği an yeniden çalıştırılabilir. Domain dışında yaptığı her şeyin adı `ansekai-games` ile başlar. Bu set için Amazon'un suppression listesi kapalıdır, çünkü sunucu geri dönen posta kutularının listesini kendisi tutar: öteki liste bir oyuncunun kodunu yutardı ve bundan kimsenin haberi olmazdı. Sunucunun bu adreslerle ne yaptığı [game_mail mimarisindedir](../backend/src/game_mail/ARCHITECTURE.tr.md).
 
+### 3.7 Kilitli bir kopya sunucudan çıkar
+
+```
+sahibin bilgisayarı: restore.sh keys --ssh--> listedeki her sunucu ve yeniler: ansekai-copies who, sonra ansekai-copies set
+                                               backup.pub (kilitleyen), copy-takes (kimin kopyaları, imza anahtarları, çalan adresler)
+her gece, ansekai-backup (root)
+  pg_dump -> /var/backups/ansekai/ansekai-<tarih>.dump
+  backup.pub varsa: copy.json, döküm, etc/ (ayarlar) ve certificates.tar içeren tar -> age, backup.pub içindeki her anahtar için
+     -> /var/backups/ansekai-out/<numara>.age, <numara>.json (sunucu, numara, boyut, sha256), <numara>.json.sig (Ed25519, backup-sign.key)
+her saat, kopya saklayan sunucuda ansekai-copies (root), copy-takes içindeki her satır için
+  GET <sunucu>/api/network/copies          etiketler ve imzaları                 (X-Ansekai-Network-Key başlığı)
+  imza -> ad, numara, boyut, anahtarlar -> yer -> GET .../copies/file?number=... -> boyut ve sha256 -> adını alır
+  eskiler yaşlarıyla gider -> uyarılar için copies.json -> çalan adres
+sahibin bilgisayarı: restore.sh list, restore.sh try --ssh--> ansekai-copies list, ansekai-copies give -> age -d -> ağsız PostgreSQL
+```
+
+Bir kopyanın numarası yapıldığı saniyedir. Yalnızca artar ve saklayanın saatinden ileride olan alınmaz. Kopyanın yaşı bununla sayılır; bu yüzden kopya gönderen hiç kimse eski bir kopyayı gününden ya da haftasından çıkaramaz.
+
+Bundan önceki bir sürümde çalışan sunucuda `ansekai-copies` yoktur: `restore.sh keys` bunu söyler ve hiçbir şeyi değiştirmez. Öyle bir sürüme geri dönen sunucu 404 cevabı verir ve alarm çalar, kopyaları oldukları yerde kalır.
+
 ## 4. Durum ve nerede durduğu
 
 | Durum | Nerede | Sahibi / izin | Kim yazar |
 | --- | --- | --- | --- |
 | Kurulum seçenekleri | `/etc/ansekai/install.conf` | root | `install.sh` (hatırlanmayanlar: `take_ports`, `now`, `update_caddy`, `mode`, `manifest`) |
 | Sunucu ayarları, sırlar | `/etc/ansekai/ansekai.env` | `root:ansekai` 640 | `install.sh` şablondan; `set_env` sadece kendi anahtarlarını düzenler. `ANSEKAI_SETUP_TOKEN`, kurulumunu bekleyen bir sunucu için bir kez üretilir |
-| Sır anahtarı | `/etc/ansekai/secret.key` | `root:ansekai` 640 | `install.sh` (`openssl rand -hex 32`, var olan kalır); `site::secrets::configure` okur; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
+| Sır anahtarı | `/etc/ansekai/secret.key` | `root:ansekai` 640 | `install.sh` (`openssl rand -hex 32`, var olan kalır); `site::secrets::configure` okur; düz bir veritabanı yedeğinin yanında tutma, anahtarıyla birlikte sızan bir yedek ikisini de verir; kilitli kopyada birlikte dururlar |
 | Panel/docs ayarları | `/etc/ansekai/panel.env`, `docs.env` | `root:root` 600 | `install.sh`, her çalışmada |
 | Sertifika | `/etc/ansekai/tls/{cert,key}.pem`, `tls.env` | `root:ansekai` 640 | `sync-certs.sh` |
 | Kök açık anahtar, anahtar listesi | `/etc/ansekai/root.pub`, `release-keys-<n>.json(.sig)`, `release-keys.json(.sig)` ona götürür | root | elle, `release.sh keys` |
@@ -151,7 +174,15 @@ Her adım önce bakar ve yalnızca eksik olanı yapar, bu yüzden betik istendi�
 | apt kullanıyor olabilecek kurulumlar | `/var/lib/ansekai-release/packages/<süreç numarası>` | root | `install.sh`; bir kesintiden sonra `finish_packages` onu kaldırır ve paketleri bir kez bitirir |
 | Buradaki unit'ler, betikler ve ayarlar kimin | `/var/lib/ansekai-release/system`: sıra ve ad, değişirken `none` | root 644 | `release.sh system` üzerinden `install.sh`; sunucu main'e söyler (`files`, `unfinished` ya da `whole`) |
 | Kurulumların günlükleri | elle `/var/lib/ansekai-release/{install,update,rollback,...}.log`, `take.log`, `start.log`, `ship.log` | root | `on_its_own`, `take`, `ship.sh` |
-| Son yedeğin nasıl bittiği | `/var/lib/ansekai-release/backup.json` | root 644 | `backup.sh`; sunucu uyarıları için okur |
+| Son yedeğin nasıl bittiği | `/var/lib/ansekai-release/backup.json` | root 644 | `backup.sh`; sunucu uyarıları için okur. `copy`, kilitli kopyanın neden olmadığını söyler |
+| Yedek anahtarları | açık yarıları her sunucuda `/etc/ansekai/backup.pub`; kopyaları açan yarıları sahibin bilgisayarında ve ikinci bir yerde, her biri parolayla kilitli | root 644 | `ansekai-copies set` üzerinden `restore.sh keys` |
+| Bir sunucunun kopyalarını imzaladığı anahtar | `/etc/ansekai/backup-sign.key` 600, `backup-sign.pub` | root | `install.sh`, var olan kalır |
+| Bu sunucunun kimin kopyalarını sakladığı | `/etc/ansekai/copy-takes`: her sunucu için imza anahtarı ve çalan adresle bir satır, ve `limit <MB>` | root 600 | `ansekai-copies set` üzerinden `restore.sh keys`; sınır elle |
+| Bu sunucunun kilitli kopyaları | `/var/backups/ansekai-out`, son üçü | `root:ansekai` 750 | `backup.sh`; sunucu onları verir |
+| Başka sunucuların kilitli kopyaları | `/var/backups/ansekai-copies/<sunucu>`, yanında `state` (dışarıya en son hangisi söylendi). `<numara>.extra` sınırın üstünde olanı işaretler | root 700 | `copies.py` |
+| O kopyaların durumu | `/var/lib/ansekai-release/copies.json` | root 644 | `copies.py`; sunucu uyarıları için okur |
+| age | `/opt/ansekai/age/age` | root | `install.sh` içinde `get_age`, sürüm ve toplamlar `age.sha256` içinde |
+| Sahibin bilgisayarında | `~/.ansekai/backup`: `backup.key.age`, `backup.pub`, `servers` (adres, ad, imza anahtarı, rol ve önceki anahtarlar, her biri bırakıldığı saniyeyle; artık sorulmayan bir sunucunun rolü `gone` olur), `alarms`, `copies/`, `opened` (`try`'ın saydıkları) | sahibi, 700 | `restore.sh` |
 | Sürüm klasörleri | `/opt/ansekai/releases/<version>`, `current` symlink, `src` ve `deps` symlink'leri | root | `apply`, `switch`; her birinin `version` ve `manifest.json` dosyası vardır, sunucu ne çalıştırdığını onlardan okur. Çalışan, önceki, `latest.json`'ınki ve cevap vermiş bir tane daha kalır |
 | Node.js | `/opt/ansekai/nodes/v<version>`, `node` symlink | root | `install.sh` içinde `get_node`, her geçişte `turn_node`. Bir sürüm kendi `install.sh`'inde sürümünü adlandırır; tutulan hiçbir sürümün adlandırmadığı gider |
 | Derleme önbelleği | `/opt/ansekai/build` | root | `release.sh build` |
@@ -171,7 +202,7 @@ Betiklerin belleğinde durum yoktur; her çalışma durumunu yeniden dosyalardan
 - Betiklerde thread yok. Eşzamanlılık şu: `ship.sh` bir dalgadaki her sunucu için bir arka plan işi başlatır ve her birini bekler; `run_wave` hepsini bekler.
 - Kilitler, yalnızca root'un ulaştığı `/var/lib/ansekai-release/locks` klasöründeki (700) dosyalardır: bir kilit dosyasını açabilen onun kilidini de tutabilir, onu root'tan açık alan bir program da. Başka bir kullanıcıyla çalışan her şey onlarsız başlatılır (`8>&-`, `9>&-`).
 - `install`: geçişten sağlık kontrolüne kadar tek kurulum. Başka bir kurulum onu bekler; sunucunun bir başlangıcı beklemez, sürümü ona bırakır. Room'ları beklemek kilitten öncedir, böylece `--now` bekleyen bir güncellemenin önüne geçer.
-- `database`: bir sürümün migration'ları ve gece yedeği, sırayla. `build`: tek derleme.
+- `database`: bir sürümün migration'ları ve kilitli kopyasıyla gece yedeği, sırayla. `build`: tek derleme. `copies`: `ansekai-copies`'in tek çalışması, ikincisi çıkar.
 - `ansekai-ship` unit adı (uzaktaki betik zaten aktifse reddeder) ve drain isteği (daha önceki bir `request.json` korunur, son tarihi geçerlidir; bir drain sürerken kaybolan istek yeniden yazılır).
 - `take`, `release.sh` dosyasını geçici bir dosyaya kopyalar ve kopyayı çalıştırır; çünkü kurulum çalışırken kurulu betiği değiştirir.
 - systemd on saniyede birkaç başlangıçtan sonra yenisini reddeder. Servislerimizin ve sürüm unit'lerinin böyle bir sınırı yoktur (`StartLimitIntervalSec=0`), her yeniden başlatma da sayılanı siler, eski unit'lerde de.
@@ -195,13 +226,17 @@ Neler kontrol edilir:
 - **Sayfaların klasörleri**, sahibi olan kullanıcının yetkileriyle okunur ve kopyalanır (`keep_docs`); kopyalama sırasında orada beliren bir link, o kullanıcının okuyamayacağı hiçbir şeye götürmez. `sysctl.conf`, başkalarının dosyalarına hard link'leri kapalı tutar.
 - **Root'un çalıştırdığı her şey root'undur**: paket 0 numaralı sahiple paketlenir ve `--no-same-owner` ile açılır, bir klon root'un olarak kopyalanır, Node.js de öyle. Sunucudaki derlemeler, sayfaların içine yazdığı `.next` olmadan başlar. `ship.sh`, sadece kendi kullanıcısının ulaştığı yeni bir `mktemp -d` klasörüne kopyalar.
 - **Yedekler** sadece root'un ulaştığı bir klasördedir. Bir yedek sunucunun rolüyle geri yüklenir, [README.md](README.md) içine bak.
+- **Kilitli kopyalar**: birini yalnızca sahibin anahtarları açar (`age`, ML-KEM-768 ile X25519, daha zayıfı kabul edilmez; bugün alınan bir kopyayı ileride kuantum bilgisayar da açamaz). Kopya saklayan sunucu, sahibin verdiği imza anahtarlarına güvenir, bir sunucunun kendi hakkında söylediği hiçbir şeye güvenmez: `copies.py` içindeki `checked` önce imzaya, sonra ada, numaraya, kilitlendiği anahtarlara ve boyuta bakar, `fetch` tam o kadar bayt okur. Yönlendirme izlenmez, ağ anahtarı başka yere gitmez. Etiket sayılardan ve sözcüklerden oluşur, fazlasını taşıyan etiket değildir. Her sunucunun bir süresi vardır (`within`); yavaş ya da yalan söyleyen biri diğerlerini bekletmez.
+- **Kopyalar yalnızca yaşlarıyla gider** (`too_old`). Sınırın üstünde eskiler kalır, yeniler iki yeri paylaşır; bir sunucunun anahtarı elinde olan çöp gönderebilir ama hiçbir şeyi dışarı itemez. Sıçrayan bir saat hiçbir kopyayı eskitmez. Başka bir sunucudan kopya silmenin ya da okumanın yolu yoktur: iki yol da sunucunun kendi yaptığını verir.
+- **Sunucu programı** `ansekai-out` klasörünü okur ama yazamaz; `ansekai-copies` klasörüne de çalan adreslerin durduğu `copy-takes` dosyasına da ulaşamaz. Yani dışarıya her şey yolunda diyemez. Veritabanındaki şey bir rol ve bir addır, etikete girmeden kontrol edilir.
+- **Sahibin bilgisayarı** da bir sunucuya inanmaz: `restore.sh` her etiketi bildiği anahtarlarla kontrol eder, yalnızca tanıdığı dosyaları açar (`UNPACK`) ve veritabanını yetkisiz bir kullanıcı olarak, varsa ağsız bir konteynerde geri koyar. SSH agent olmadan gider. Yeni bir anahtarla imzalayan sunucuya ancak adı yazılınca inanılır, önceki anahtar da yalnızca o andan önceki kopyaları kanıtlar. Her çağrının bir süresi ve boyutu vardır (`BOUNDED`), bir sunucunun hata çıktısına yazdığı kesilir ve temizlenir; böylece içine girilmiş bir sunucu, sahibi başka bir sunucunun kopyasından alıkoyamaz. Sorulan adresler kendi listesinden gelir, asla bir etiketten değil.
 - **Python** her betikte `-I` ile çalışır, root'un o an bulunduğu klasörden hiçbir dosya yüklenmez.
 - **Kurulum sayfası** `ANSEKAI_SETUP_TOKEN` ister: makinede bir hesap, sunucuyu kurmaya yetmez. Yeni bir sunucunun kodunun göründüğü `ship.log`, `root` 600'dür, her kurulumun günlüğü de öyle. Journal'a gidende kod yoktur.
 - **Üyeler**: `firewall.sh` sadece IP kabul eder ve her birini tek biçimde yazar, bir adresin iki yazılışı tek adrestir; IPv4 ön eki /16..32, IPv6 /48..128; 256 satırdan fazlası dosyanın yok sayılması demektir; ufw'nin almadığı bir satır atlanır.
 - **Sırlar** komut satırı argümanına girmez (`ps` gösterirdi); ortam değişkeni, stdin ya da bash ile geçer.
 - `ses.sh`'in yaptığı **Amazon anahtarı** tek bir domain'den, tek bir configuration set ile mail gönderir, geliştiricilerin tenant'larını oluşturur, domain'in ve hesabın durumunu okur ve tek bir kuyruktan mesaj alır. Hesapta başka hiçbir şey yapamaz ve yalnızca main'dedir. Topic yalnızca bu configuration set'ten, kuyruk yalnızca bu topic'ten mesaj kabul eder. Betik sırrı bir kez gösterir ve hiçbir dosyaya yazmaz.
 - **Ağ anahtarı** (üye çağrıları için) başlık dosyası olarak process substitution ile gönderilir.
-- **İndirilenler**: nghttp3, ngtcp2, Cassandra sürücüsü ve Node.js'in sha256'sı `install.sh` içinde, derleme konteynerinin Debian'ının digest'i `release.sh` içinde, LLVM ve Caddy apt depolarının anahtarlarının parmak izleri `install.sh` içindedir (`apt_key`). `.github` içinde action'lar commit ile, imajlar digest ile, Godot sha512 ile, Python paketleri `e2e-requirements.txt` içindeki hash'lerle adlandırılır.
+- **İndirilenler**: nghttp3, ngtcp2, Cassandra sürücüsü ve Node.js'in sha256'sı `install.sh` içinde, age'inki `age.sha256` içinde, derleme konteynerinin Debian'ının digest'i `release.sh` içinde, LLVM ve Caddy apt depolarının anahtarlarının parmak izleri `install.sh` içindedir (`apt_key`). `.github` içinde action'lar commit ile, imajlar digest ile, Godot sha512 ile, Python paketleri `e2e-requirements.txt` içindeki hash'lerle adlandırılır.
 - **Panel ve docs** `ansekai-web` ve `ansekai-docs` olarak çalışır; ayarları, veriyi ve birbirlerini okuyamaz. Frontend sırrı (`ANSEKAI_FRONTEND_SECRET`) sunucuya isteğin Caddy / panelden geldiğini kanıtlar; `docs.env` içinde yoktur.
 - **Guard** (`guard.nft.template`): `inet ansekai_guard` tablosunda adres başına sınırlar; 80, 443, TLS portu, TCP portu için (saniyede 50 yeni bağlantı, burst 100, en çok 1024 açık) ve 443, TLS portu, UDP portu üstünde UDP için (saniyede 5000 paket, burst 10000). IPv6'da bir /64 tek adres sayılır, çevresindeki /48'in her sınırı on katıdır. Cloudflare aralıkları 80 ve 443'te önce kabul edilir, oyun portlarında başka her adres gibidir. `sysctl.conf` SYN cookie, backlog, `rp_filter` ve `nf_conntrack_max` ayarlar.
 - **Güvenlik duvarı**: ufw kuralları; `sshd -T` SSH portları önce açılır; Cloudflare ile 443 sadece Cloudflare aralıklarına açılır.
@@ -245,6 +280,13 @@ Neler kontrol edilir:
 | Yalancı bir üye | İmzaları tutmayan cevabı, hash'i tutmayan paketi sayılmaz ve sıradaki üyeye sorulur. |
 | Caddy'nin almadığı bir Caddyfile | Eskisi kalır, `install.sh` Caddy'nin söylediğiyle hata verir. Docs önceki ayarlarını korur, `docs.env` ancak Caddy'den sonra değişir. |
 | Yedek başarısız | `.part` dosyası silinir, en yeni üç döküm yaşları ne olursa olsun kalır ve admin'ler uyarı alır; iki gece iyi bir yedek gelmezse ya da sonuç okunamazsa da alırlar. |
+| Kilitli kopya başarısız: `age` yok, disk dolu, imza anahtarı yok | Gecenin dökümü yine de iyidir. `backup.json` içindeki `copy` nedenini söyler, admin'ler uyarı alır ve unit hatayla biter. Önceki kopyalar diğerlerini beklemeye devam eder. |
+| Yedek kilitlerken öldürülür | Açık duran ayarlar `/run` içindeydi. Sonraki çalışma onları ve yarım dosyayı kaldırır. |
+| Kurulumda `age` indirilemez | Kurulum sürer, sunucu elindekini kullanır. |
+| Kopya saklayan sunucu kapalıydı ya da hat koptu | Bir sonraki saat yeniden sorar, son üç kopya bekler. 26 saat yeni kopya gelmezse admin'ler uyarı alır, dışarıdaki adres de sessizlikle çalar. |
+| Kopya kesik, değişmiş, eski, gelecekten, çok büyük ya da başkası imzalamış | Alınmaz, iyiler kalır. Admin'ler ve dışarıdaki adres nedenini hemen duyar. |
+| Bir sunucunun kopyaları sınıra ulaşır ya da disk daralır | Bir önceki bölüme bak: iyi hiçbir şey gitmez ve haber verilir. |
+| İki yedek anahtarı da kaybolur | Artık hiçbir kopya açılmaz. `~/.ansekai/backup` klasörünü kenara taşıyıp yenilerini yap. |
 | `ses.sh` ortasında durur, ya da biri yaptıklarını AWS'te değiştirir | Yeniden çalıştır: eksik olanı yapar, gerisini eski haline getirir. |
 | Amazon anahtarının sırrı kaybolur ya da başkasının eline geçer | `ses.sh <domain> <bölge> --new-key`, sonra yeni satırlar `ansekai.env` içine, bir yeniden başlatma ve admin tarafının Mail sayfasında **Şimdi kontrol et**: yeni bir anahtar yeni bir kontrol ister. Eski anahtarı konsolda sil, bir kullanıcının en çok iki anahtarı olur. |
 | Uyarı gürültüsü | Worker bir kez haber verir, 30 dk'da bir hatırlatır, düzelince bir kez haber verir. |
@@ -265,7 +307,8 @@ Diğer sunuculara geri alma: sequence asla düşmez, bu yüzden `release.sh anno
 
 | Test | Ne kapsar |
 | --- | --- |
-| `test/run.sh` | systemd'li iki Debian 13 konteynerinde, ya da `BASE=ubuntu:26.04` ile Ubuntu 26.04'te (`main`, `node`) 44 adım: kurulum kodu ve dosya sahipleriyle ilk kurulum, room'ları bekleme, `--now`, hiç cevap vermeyen ya da ölüp duran sürümler, başarısız bir migration, yarım kurulum, elektrik kesintileri, elle geri dönüş, restart temizliği, tekrar çalıştırma, sahte paket, firewall üyeleri, sürüm kuran sunucuda `push.sh`, IPv6 blokları, `take.json` ile dağıtım, onaylı, bekletilen ve bozuk sürümlerle başlangıçlar, yeniden başlatmayı aşan alım, aynı anda iki güncelleme, durmadan ölen bir sunucunun drain'i, systemd'nin vazgeçtiği bir sunucu, dondurulmuş bir sunucu, admin'in maskelediği unit'ler, upstream Caddy, yalancı üyeler, adres olmayan üye adları, yalancı `status.json`, eski durum hileleri, symlink değiştirici, FIFO'lar, yedek ve geri yükleme, kopan ya da durdurulan bir SSH üzerinden kurulumlar, betikleri bitmeden kesilen bir kurulum, bozuk bir anahtar listesi, kalan docs, yalnızca cevap vermiş olana geri dönüşler, geri dönüş sırasında kesintiler, bozuk bir unit, bir kontrolün ortasında giden PostgreSQL ya da storage diski, iki ayrı Node.js sürümünün release'leri, dolu bir disk, elle daha eski bir sürüm, ortasında kesilen apt, sunucunun klasöründeki linkler ve kıpırdayan dosyalar, storage'ın yerinde olmayan diski, gerçek bir 1.18.0'ın güncellenmesi ve ona geri dönüş, bu güncellemenin her noktasında kesintiler, kendi kodunu derlemiş bir sunucunun ilk paketi, Caddy admin soketi, panel ve docs yalıtımı, ve main'de `install.sh --release`: iyi bir sürüm node'lara gider, bozuk olan orada kalır; ve kullanılan eski birinin üstüne derlenen bir kütüphane. |
+| `test/run.sh` | systemd'li iki Debian 13 konteynerinde, ya da `BASE=ubuntu:26.04` ile Ubuntu 26.04'te (`main`, `node`) 52 adım: kurulum kodu ve dosya sahipleriyle ilk kurulum, room'ları bekleme, `--now`, hiç cevap vermeyen ya da ölüp duran sürümler, başarısız bir migration, yarım kurulum, elektrik kesintileri, elle geri dönüş, restart temizliği, tekrar çalıştırma, sahte paket, firewall üyeleri, sürüm kuran sunucuda `push.sh`, IPv6 blokları, `take.json` ile dağıtım, onaylı, bekletilen ve bozuk sürümlerle başlangıçlar, yeniden başlatmayı aşan alım, aynı anda iki güncelleme, durmadan ölen bir sunucunun drain'i, systemd'nin vazgeçtiği bir sunucu, dondurulmuş bir sunucu, admin'in maskelediği unit'ler, upstream Caddy, yalancı üyeler, adres olmayan üye adları, yalancı `status.json`, eski durum hileleri, symlink değiştirici, FIFO'lar, yedek ve geri yükleme, kopan ya da durdurulan bir SSH üzerinden kurulumlar, betikleri bitmeden kesilen bir kurulum, bozuk bir anahtar listesi, kalan docs, yalnızca cevap vermiş olana geri dönüşler, geri dönüş sırasında kesintiler, bozuk bir unit, bir kontrolün ortasında giden PostgreSQL ya da storage diski, iki ayrı Node.js sürümünün release'leri, dolu bir disk, elle daha eski bir sürüm, ortasında kesilen apt, sunucunun klasöründeki linkler ve kıpırdayan dosyalar, storage'ın yerinde olmayan diski, gerçek bir 1.18.0'ın güncellenmesi ve ona geri dönüş, bu güncellemenin her noktasında kesintiler, kendi kodunu derlemiş bir sunucunun ilk paketi, Caddy admin soketi, panel ve docs yalıtımı, ve main'de `install.sh --release`: iyi bir sürüm node'lara gider, bozuk olan orada kalır; ve kullanılan eski birinin üstüne derlenen bir kütüphane. Ardından kilitli kopyalar: anahtar olmadan hiçbir şey çıkmaz, `restore.sh keys` iki sunucuyu kurar ve kopya diğerine gider; kesik, değişmiş, eski, gelecekten, çok büyük, başkasının imzaladığı ya da başkası için kilitlenmiş olan reddedilir; bir aylık geceler ve çöp yağmuru, yeri olmayan disk, iyi bir yedeğin yanında başarısız olan kopya, `restore.sh try` iki anahtarla ve program başlatmaya ya da başka yere yazmaya çalışan kopyalarla, ve başkalarının kopyalarını bırakan `uninstall.sh`. |
+| `test/stub/answers.py` | Klavyedeki biri gibi bir programa parola yazar, `restore.sh` için. |
 | `test/stub/main.py` | 8080 portunda (`PORT`) `/api/network/release` ve paketi sunan sahte main; `/tmp/lie.json` (`LIE`) onu yalan söyletir. |
 | `test/stub/server.mjs`, `docs.mjs` | Sahte panel, sayfalarını sunucudan isteyen sahte docs. |
 | `watch/worker.test.mjs` | Bir kez uyar / 30 dk sonra hatırlat / çözüldü; 3 deneme; `failing` ile 503. Çalıştır: `node --test`. |
@@ -285,5 +328,7 @@ Kural: her deploy değişikliğinden sonra `test/run.sh` çalıştır. Zamana de
 7. **Daha yeni Node.js**: sürümün `SHASUMS256.txt.asc` dosyasını nodejs.org'dan al, [nodejs/release-keys](https://github.com/nodejs/release-keys) anahtarlarıyla doğrula (`gpg --verify`), sürümü ve `linux-x64.tar.xz` ile `linux-arm64.tar.xz` toplamlarını `install.sh` içine yaz. CI onları, `release.sh` içindeki `node_of` da sürümü oradan okur; `NODE_VERSION=` satırının başında kalır.
 8. **Daha yeni imajlar**: digest, registry'nin etiket için verdiğidir (`docker buildx imagetools inspect debian:13`). Debian hem `release.sh` hem `.github/workflows/backend.yml` içindedir, diğer ikisi sadece orada.
 9. **Sunucuya AWS'te yeni bir hak**: onu `ses.sh` içindeki `rights.json`'a, yalnızca gerektiği kaynak için ekle ve betiği yeniden çalıştır, bu domain ve bölgenin policy'sinin yerine yenisini koyar. Yeni bir ayar ayrıca betiğin son satırlarına, `ansekai.env.template` dosyasına ve `backend/src/core/config.cpp` içindeki `load_config`'e girer. Var olan bir sunucuya satır elle konur, şablonu yalnızca ilk kurulum okur.
+10. **Daha yeni age**: sürümün linux ve darwin, amd64 ve arm64 arşivlerini `.proof` dosyalarıyla indir, her birini `sigsum-verify` ve age'in [SIGSUM.md](https://github.com/FiloSottile/age/blob/main/SIGSUM.md) dosyasındaki anahtarlarla doğrula, toplamları `age.sha256` içine yaz. `install.sh` ve `restore.sh` sürümü oradaki adlardan okur. Önceki sürümle kilitlenmiş bir kopya yenisiyle açılmalıdır, bunu `restore.sh try` gösterir.
+11. **Kilitli kopyaya bir şey daha**: adını `backup.sh` içindeki `lock_copy`'ye ve olabileceği boyutla `restore.sh` içindeki `UNPACK`'e ekle; `UNPACK`'in tanımadığı bir dosya kopyayı sahte yapar. `release.key` asla girmez. Etiketin söylediği `copies.py` içindeki `label`'a gider; eski sürümdeki sunucular alanlarını bilmedikleri etiketleri de okur, bu yüzden alan yalnızca eklenir ve her biri bir sayı ya da sözcüktür.
 
-Yapma: sunucunun klasörlerine düz `>` ile yazma; onları ya da veritabanını yukarıdaki kontroller olmadan okuma; sırları argümana koyma; `ship.sh`'i paketin kendi `release.sh`'ini kullanacak şekilde değiştirme; `firewall.sh`'in linkleri izlemesine izin verme; `health`'i "herhangi bir HTTP cevabı"ndan daha katı yapma; bir sürümü `install.sh`'i olmadan yerine koyma; bir kilidi başka bir kullanıcının açabileceği yere koyma; bir kurulumu `confirm`, `go_back` ya da `abandon` olmadan bitirme; `previous`'ı `apply` ve `go_back` dışında yazma; `/opt/ansekai` altındaki bir programı ya da klasörünü yeniden adlandırmak yerine yerinde değiştirme; `apt-get`'i `install.sh` içindeki işlevin dışında çağırma; `set -e`'ye güvenen bir işlevi bir koşulun içinde çalıştırma (`attempt` kullan); önce `trying` yazmadan bir sürüme geçme (`leave`); önceki sürümün hâlâ kullandığı bir şeyi kaldıran bir migration yazma.
+Yapma: sunucunun klasörlerine düz `>` ile yazma; onları ya da veritabanını yukarıdaki kontroller olmadan okuma; sırları argümana koyma; `ship.sh`'i paketin kendi `release.sh`'ini kullanacak şekilde değiştirme; `firewall.sh`'in linkleri izlemesine izin verme; `health`'i "herhangi bir HTTP cevabı"ndan daha katı yapma; bir sürümü `install.sh`'i olmadan yerine koyma; bir kilidi başka bir kullanıcının açabileceği yere koyma; bir kurulumu `confirm`, `go_back` ya da `abandon` olmadan bitirme; `previous`'ı `apply` ve `go_back` dışında yazma; `/opt/ansekai` altındaki bir programı ya da klasörünü yeniden adlandırmak yerine yerinde değiştirme; `apt-get`'i `install.sh` içindeki işlevin dışında çağırma; `set -e`'ye güvenen bir işlevi bir koşulun içinde çalıştırma (`attempt` kullan); önce `trying` yazmadan bir sürüme geçme (`leave`); başka bir sunucunun kopyasını yaşından başka bir sebeple silme; imzası tutmadan bir kopya hakkında söylenene inanma; önceki sürümün hâlâ kullandığı bir şeyi kaldıran bir migration yazma.

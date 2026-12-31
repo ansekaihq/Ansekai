@@ -138,7 +138,9 @@ Ana veritabanında psql çalıştırır, kırpılmış stdout'u döndürür. Ad�
 #### `stop_nodes()`
 `nodes` içindeki her süreci sonlandırır ve bekler, listeyi temizler.
 
-#### `start_node(index, wait=True, **values)`
+#### `class Names`
+Bir andan diğerine testin söylediği yere götüren adlar: `lead(name, ip)`. glibc her aramada `/etc/hosts`'u okur, bu yüzden sunucular onun yerinde kendilerine ait bir dosya görür: `before`, sunucunun önündeki komuttur (kendi mount'u olan `unshare`). Bir konteynerdeki root gerçek dosyaya yazar ve `close()` orada duranı geri koyar.
+#### `start_node(index, wait=True, before=(), **values)`
 Başka bir sunucuyu ("node") kendi portlarında başlatır (`PORT + 10*(index+1)`, ayrıca TCP için 3, UDP için 4, gossip için 5, peer için 6), veritabanını silip yeniden oluşturur, depolama, önbellek, güncelleme ve üyeler dosyası için geçici klasör kullanır, `ANSEKAI_TLS_CERT` ve `ANSEKAI_SETUP_TOKEN` boştur, `ANSEKAI_UPDATE_EMPTY=2`, ayrıca `values` env ezmeleri olarak eklenir. İkili dosya olarak `sys.argv[1]` kullanır. Süreç nesnesine `files` ve `environment` ekler. `(process, url)` döndürür. `wait=False` ile hâlâ başlarken döner.
 
 #### `join_code(admin, path, name="")`
@@ -163,7 +165,7 @@ psql `-tAc`; psql başarısız olursa stderr ile `RuntimeError` fırlatır. Ceva
 Sırasıyla ilk node veritabanında / ana veritabanında `sql`.
 
 #### `cql(statement)`
-ScyllaDB docker konteyneri içinde `cqlsh -e` çalıştırır, `E2E_SCYLLA_LOGIN` ayarlıysa `-u` ve `-p` ile; stdout döndürür; başarısızlıkta hata fırlatır.
+ScyllaDB docker konteyneri içinde `cqlsh -e` çalıştırır, `E2E_SCYLLA_LOGIN` ayarlıysa `-u` ve `-p` ile; stdout döndürür; başarısızlıkta hata fırlatır. ScyllaDB'siz bir çalıştırmada (`E2E_NO_SCYLLA`) hemen başarısız olur ve Docker'ı hiç çağırmaz, böylece kimsenin container'ına dokunulmaz.
 
 #### `scylla_rows(statement)`
 cqlsh tablosunu ayrıştırır: kesikli çizgi ile `(n rows)` satırı arasındaki satırlar, `|` ile bölünür.

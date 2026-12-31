@@ -204,6 +204,8 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `plans_with_the_same_credit`: of two with the same credit the one with more runs counts, then the dearer one, whatever order they come in, and a deleted plan still counts.
 - `ranges`: `month_range("2026-12")` gives the pair `("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")`: December rolls over into the next year.
 - `balances`: `pay_oldest_first(owed map, balance)` spends a prepaid balance on the oldest month first.
+- `moves`, `moves_from_the_release_before`, `moves_with_another_moment`, `names`, `old_copies`, `rollbacks`, `first_days`: `billing::steps` over the rows of a small network (`Bill`, whose `round_before` counts like 1.25). Whatever happens to the servers, a month is on the bill once, and what was free stays free.
+- `brakes`: `usage::brake::look`, how much use a server may tell of an account in a time.
 - `outcomes`: `charge_outcome(http status)` returns `Outcome::Charged` for 200 and 201, `Outcome::Unknown` for 0 (no answer), 408 (time out) and 502 (Paddle failure) because Paddle may already have charged and it has no idempotency keys, so the charge is not sent again blindly; and `Outcome::Refused` for 400 and ...
 
 [part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestsbilling_testcpp--unit-tests-for-the-money-rules-of-billing)
@@ -249,7 +251,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_payments_on_servers`: Payments stop and start while the main or a node can't reach ScyllaDB: the game never answers 403, use from between has no price, and `waiting` names a server until it told its part. Needs ScyllaDB.
 - `test_use_of_members`: A server that goes back to an older build, forward again, and joins again under its name: every run counts once. Needs ScyllaDB.
 - `test_use_of_two_rows`: Two servers of one name after each other: the row about loops is of the first one and counts once, the runs of the plan are free on both together. Needs ScyllaDB.
+- `test_use_that_waits_with_scylla`: A ScyllaDB came while use of a server waited for the admin: it is on no bill and in no limit there either, and a server that stops telling is missed. Needs ScyllaDB.
 - `test_use_counted_twice`: What 1.19.0 counted twice goes once the build of its server is known, a server that only tells less than before keeps what was counted. Needs ScyllaDB.
+- `test_payment_links`: What the page of a payment link of Paddle learns: whose it is without the name, nothing of other sellers and environments, and strangers who try links cost neither Paddle nor those who buy, nor keep anybody from a single link.
 - `test_payments_of_many`: 1500 accounts: a switch of payments answers within seconds, nobody waits while they are measured, and they may be deleted in the middle of it.
 - `test_trials`: The admin turns the trial of a plan off and on: the prices, a checkout and a trial that begins anyway follow, one that runs already stays.
 - `test_prices`: Another code for Studio and back again: what the site shows, what a checkout sells, and a subscription that keeps its price.
@@ -434,12 +438,14 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_member_quic`: Proves: a member has its answer over QUIC and keeps its connection, and loses it within seconds when the admin takes it out. Skipped without `aioquic`.
 - `test_far_clock`: Proves: a main whose clock was a month ahead once still answers for itself, with the number it remembers and with one it only signed, and not with one somebody made up.
 - `test_forgotten_member`: Proves: a member the admin forgets in the moment the main writes down that it went quiet stays forgotten, and a fresh server joins under its name.
+- `test_member_addresses`: Proves: only a signed answer to a ping of the main moves a member and keeps an address open in the firewall. Packets that are sent again or passed on don't, and a member that is taken out leaves none of its addresses open.
 
 [part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2ememberspy--a-member-that-is-broken-or-in-wrong-hands)
 
 ### `e2e/network.py`
 
 - `test_network`: The big story test. `admin` is the admin cookie, `path` is the hidden admin path (sent in the header `X-Ansekai-Admin`).
+- `test_main_moves`: Proves: the name of the main leads somewhere else for a while and the main comes back at a third address, every member has it again within 90 seconds without a restart, and whoever listened at the other address got nothing. Needs `unshare`, or root in a container.
 - `test_updates`: Proves the "update drain" works. A node that is asked to take a new release opens no new rooms, lets running rooms end, and installs when they are gone.
 - `test_peer_transports`: Proves members can call each other over TCP, QUIC or HTTP and the routes do not care. 150 calls go over QUIC, more than one connection opens streams at first.
 - `test_peer_strangers`: Proves the peer port is safe against strangers. Opens 300 plain TCP connections without a hello; no more than 256 may stay open (`held <= 256`); a connection that sends HTTP garbage is closed at once; members still reach each other; all silent connections are closed after a few seconds.
@@ -453,9 +459,16 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_delete_games`: Proves deleting a game. Helpers `create` (makes a game and turns email/password on), `wait_until`, `delete`.
 - `test_holds`: Proves admin holds (suspend, ban) on accounts. Returns the node (it may restart).
 - `test_releases`: Proves the release download routes for nodes. `/api/network/release` needs the network key in `X-Ansekai-Network-Key` (403 without or with wrong, 404 when no release).
+- `test_copies`: Proves the routes of the locked copies, and runs the real `deploy/scripts/copies.py` against them. Only with the network key, the admin's session isn't enough. The newest first and byte for byte, what isn't a whole copy left out, no name that reaches another file, nothing that deletes, and an address that takes too many gets 429.
 - `test_rollouts`: Proves the automatic rollout of a signed release across nodes. Helpers `rollout`, `change`, `wait_for`, `sign(sequence)` (writes a fake `latest.json`), `member`, `answer` (writes `take-state.json` as if the root update unit answered).
 
 [part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts)
+
+### `e2e/new_games.py`
+
+- `test_new_games`: Which servers take new games: the answer of the setup, the switch and who may turn it, a region and a network without an open server, for the panel, jams, programs and assistants, a game that is made in the moment its server is switched off, and a server the network brings back by itself.
+
+[part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enew_gamespy--which-servers-take-new-games)
 
 ### `e2e/oauth.py`
 
@@ -632,6 +645,20 @@ Each test has a server of its own that asks for everything, the shared one runs 
 - `test_costs_nodes`: Games on another server stand on the same page, and one that is away is named. Needs the admin and starts a node.
 
 [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2eusagepy--usage-numbers-and-the-storage-wall)
+
+### `e2e/shares.py`
+
+What accounts use on the servers of a network without ScyllaDB. When the run has one, `without_scylla` starts the main without it for each of these. `Teller` is a member the test plays, with its key.
+
+- `test_use_over_main`: Three servers. One bill and one space of a plan for all of them, limits that hold on every server for what was used on the others, regions of rooms, also of a deleted game, a start of the main and of a node, also while the main is away, a server that leaves.
+- `test_use_that_waited`: A server that tells nothing is missed also without payments. What waits from while they were off, or from the sandbox, is free when it is let through, use of now is charged.
+- `test_first_day`: A member of an older release tells nothing, the alert names it and what is missing. After its update what it used until then is free, what comes later has a price.
+- `test_made_up_use`: A member in wrong hands: accounts without a game there, rows of others, from the future, old ones, too much of it, a flood, regions that don't exist. What the admin decides about what waits. Until when it told everything goes neither back nor ahead, what it takes back makes no room, and one that comes under its name starts from nothing.
+- `test_main_out_of_a_copy`: The SQL of `deploy/README.md` for a main out of a copy keeps a server out that was taken out after the copy was made.
+- `test_back_to_before`: The SQL of `release.sh` that hands the use of the main to a release that knows it under no name, and the way forward again.
+- `test_new_name`: The main gets another name and back, from rows the release before left. Nothing counts twice.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2esharespy--use-over-many-servers-without-scylladb)
 
 ### `e2e/website.py`
 
@@ -848,6 +875,7 @@ Each test has a server of its own that asks for everything, the shared one runs 
 - `answers_have_a_limit`: `http::collect` takes no byte past its limit.
 - `headers_stay_one_line`: A line break in the type of a body or in a header starts no other header.
 - `members_rest`: Three calls without an answer let a member rest, others go on.
+- `older_builds`: `protocol::is_older` by the numbers of two versions, what isn't one is never older.
 - `certificates`: A field of a wrong type makes no certificate, and a new certificate is later than the one before it.
 - `addresses_stay`: The addresses of a member stay open while the name server doesn't answer, and ten minutes after a change.
 

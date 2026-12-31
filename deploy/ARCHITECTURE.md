@@ -11,8 +11,9 @@ Words: **Ansekai** is the game backend (C++ server plus Next.js site and panel).
 | Installer | `push.sh`, `install.sh`, `uninstall.sh` | owner's computer (push), server (rest) | Put the system on a server, remove it |
 | Release tool | `release.sh` | main and nodes | Build, sign, verify, apply, drain, rollback, fetch |
 | Key tool | `release-keys.sh` | owner's computer only | Root key, signed list of release keys |
+| Copy tool | `restore.sh`, `age.sha256` | owner's computer only | The two backup keys, who keeps whose locked copies, opening one to prove it |
 | Roll-out | `ship.sh` | main | Push a release to other servers |
-| Timers | `scripts/backup.sh`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` | every server | Backup, member ports, update counter, certificate copy |
+| Timers | `scripts/backup.sh`, `copies.py`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` | every server | Backup with its locked copy, copies of other servers, member ports, update counter, certificate copy |
 | Migrations | `scripts/migrate.sh` | every server | The database for a release before anything switches to it |
 | Units | `systemd/*` | every server | Services, timers, path |
 | Templates | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template`, `errors/502.html`, `guard/guard.nft.template`, `guard/sysctl.conf` | filled in by `install.sh` | Config files |
@@ -31,7 +32,8 @@ Units (all copied by `install.sh` into `/etc/systemd/system`):
 | `ansekai-release-confirm.service` | `ansekai-release confirm --started` after backend/panel/docs: the health check of a release a start found unchecked, then the look of the unit below. `ansekai-release-check` starts it, and a check that ended because the machine lacked its disk or its database (`later`); it tries again every minute then. |
 | `ansekai-release-take.path` / `.service` | The path unit waits for `/var/lib/ansekai/update/take.json`; the service runs `ansekai-release take` with no timeout. `ansekai-release-check` starts the service as well: without a `take.json` it looks for the release the main approved. |
 | `ansekai-certs.timer` / `.service` | `ansekai-sync-certs` 5 min after boot, then hourly; a run ends after 2 min at most. |
-| `ansekai-backup.timer` / `.service` | `ansekai-backup` at 04:00 plus up to 30 min random delay, `Persistent=true`. |
+| `ansekai-backup.timer` / `.service` | `ansekai-backup` at 04:00 plus up to 30 min that are the same every night (`FixedRandomDelay=true`), `Persistent=true`. |
+| `ansekai-copies.timer` / `.service` | `ansekai-copies` 10 min after boot, then hourly plus up to 5 min. Root without capabilities, it writes only `/var/backups` (not the backups of this server) and `/var/lib/ansekai-release`. |
 | `ansekai-firewall.timer` / `.service` | `ansekai-firewall` 1 min after boot, then every minute; a run ends after 1 min at most. |
 | `ansekai-os-check.timer` / `.service` | `ansekai-os-check` 10 min after boot, then every 6 hours; a run ends after 10 min at most. |
 
@@ -100,6 +102,7 @@ install.sh --release
   restart -> release.sh confirm
      healthy: answered in its folder, trying goes, latest.json leads to the release: the rollout starts
      not:     failed in its folder, go_back (previous, else an older one that answered, each on trial; went-back), the nodes never see it
+              hand_back: a release from before 216_usage_told.sql gets the use of the main under no name, with the server stopped
   stopped in between: abandon (trap), or the next start confirms and installs once more what isn't whole
 ```
 
@@ -133,13 +136,33 @@ bash ses.sh <domain> [region] [--new-key]
 
 Every step looks first and makes only what is missing, so the script can run again at any time. The names of all it makes beside the domain begin with `ansekai-games`. The suppression list of Amazon is off for this set because the server keeps its own list of mailboxes that came back: the other one would swallow the code of a player, and nobody would hear of it. What the server does with the addresses is in the [architecture of game_mail](../backend/src/game_mail/ARCHITECTURE.md).
 
+### 3.7 A locked copy leaves a server
+
+```
+owner's computer: restore.sh keys --ssh--> every server of the list and the new ones: ansekai-copies who, then ansekai-copies set
+                                            backup.pub (what locks), copy-takes (whose copies, their sign keys, addresses that ring)
+every night, ansekai-backup (root)
+  pg_dump -> /var/backups/ansekai/ansekai-<date>.dump
+  with backup.pub: tar of copy.json, the dump, etc/ (the settings), certificates.tar -> age, for every key in backup.pub
+     -> /var/backups/ansekai-out/<number>.age, <number>.json (server, number, size, sha256), <number>.json.sig (Ed25519, backup-sign.key)
+every hour, ansekai-copies (root) on a server that keeps copies, for each line of copy-takes
+  GET <server>/api/network/copies          the labels with their signatures      (header X-Ansekai-Network-Key)
+  signature -> name, number, size, keys -> room -> GET .../copies/file?number=... -> size and sha256 -> its name
+  old ones leave by their age -> copies.json for the alerts -> the address that rings
+owner's computer: restore.sh list, restore.sh try --ssh--> ansekai-copies list, ansekai-copies give -> age -d -> PostgreSQL without a network
+```
+
+The number of a copy is the second it was made in. It only goes up, and one that is ahead of the clock of the taker isn't taken. That is what the age of a copy is counted with, so nobody who sends copies can move an older one out of its day or its week.
+
+A server on a release from before this has no `ansekai-copies`: `restore.sh keys` says so and changes nothing. A server that went back to such a release answers 404 and rings, its copies stay where they are.
+
 ## 4. State and where it lives
 
 | State | Where | Owner / mode | Written by |
 | --- | --- | --- | --- |
 | Install options | `/etc/ansekai/install.conf` | root | `install.sh` (not remembered: `take_ports`, `now`, `update_caddy`, `mode`, `manifest`) |
 | Server settings, secrets | `/etc/ansekai/ansekai.env` | `root:ansekai` 640 | `install.sh` from template; `set_env` only edits its own keys. `ANSEKAI_SETUP_TOKEN` is made once for a server that waits for its setup |
-| Secret key | `/etc/ansekai/secret.key` | `root:ansekai` 640 | `install.sh` (`openssl rand -hex 32`, an existing one stays); read by `site::secrets::configure`; back it up apart from the database backups, a backup that leaks with its key gives both |
+| Secret key | `/etc/ansekai/secret.key` | `root:ansekai` 640 | `install.sh` (`openssl rand -hex 32`, an existing one stays); read by `site::secrets::configure`; never keep it beside a plain backup of the database, a backup that leaks with its key gives both; in a locked copy they lie together |
 | Panel/docs settings | `/etc/ansekai/panel.env`, `docs.env` | `root:root` 600 | `install.sh`, every run |
 | Certificate | `/etc/ansekai/tls/{cert,key}.pem`, `tls.env` | `root:ansekai` 640 | `sync-certs.sh` |
 | Root public key, key list | `/etc/ansekai/root.pub`, `release-keys-<n>.json(.sig)`, `release-keys.json(.sig)` lead to it | root | by hand, `release.sh keys` |
@@ -151,7 +174,15 @@ Every step looks first and makes only what is missing, so the script can run aga
 | Installs that may use apt | `/var/lib/ansekai-release/packages/<process id>` | root | `install.sh`; after a cut `finish_packages` takes it away and finishes the packages, once |
 | Whose units, scripts and settings are here | `/var/lib/ansekai-release/system`: sequence and version, `none` while they change | root 644 | `install.sh` through `release.sh system`; the server tells the main (`files`, `unfinished` or `whole`) |
 | Logs of installs | `/var/lib/ansekai-release/{install,update,rollback,...}.log` by hand, `take.log`, `start.log`, `ship.log` | root | `on_its_own`, `take`, `ship.sh` |
-| How the last backup ended | `/var/lib/ansekai-release/backup.json` | root 644 | `backup.sh`; the server reads it for its alerts |
+| How the last backup ended | `/var/lib/ansekai-release/backup.json` | root 644 | `backup.sh`; the server reads it for its alerts. `copy` says why there is no locked copy |
+| Backup keys | public halves in `/etc/ansekai/backup.pub` of every server; the halves that open copies on the owner's computer and in a second place, each locked with a password | root 644 | `restore.sh keys` through `ansekai-copies set` |
+| The key a server signs its copies with | `/etc/ansekai/backup-sign.key` 600, `backup-sign.pub` | root | `install.sh`, an existing one stays |
+| Whose copies this server keeps | `/etc/ansekai/copy-takes`: a line for each server with its sign key and the address that rings, and `limit <MB>` | root 600 | `restore.sh keys` through `ansekai-copies set`; the limit by hand |
+| Locked copies of this server | `/var/backups/ansekai-out`, the last three | `root:ansekai` 750 | `backup.sh`; the server gives them away |
+| Locked copies of other servers | `/var/backups/ansekai-copies/<server>`, with `state` (which one was told outside). `<number>.extra` marks one above the limit | root 700 | `copies.py` |
+| How those copies stand | `/var/lib/ansekai-release/copies.json` | root 644 | `copies.py`; the server reads it for its alerts |
+| age | `/opt/ansekai/age/age` | root | `get_age` of `install.sh`, the version and the sums are in `age.sha256` |
+| On the owner's computer | `~/.ansekai/backup`: `backup.key.age`, `backup.pub`, `servers` (address, name, sign key, role, and the keys of before with the second each was left; a server that isn't asked anymore has `gone` as its role), `alarms`, `copies/`, `opened` (what `try` counted) | the owner, 700 | `restore.sh` |
 | Release folders | `/opt/ansekai/releases/<version>`, `current` symlink, `src` and `deps` symlinks | root | `apply`, `switch`; each has its `version` and its `manifest.json`, the server reads from them what it runs. The one that runs, the one before, the one of `latest.json` and one more that answered stay |
 | Node.js | `/opt/ansekai/nodes/v<version>`, `node` symlink | root | `get_node` of `install.sh`, `turn_node` at every switch. A release names its version in its own `install.sh`; one that no kept release names goes |
 | Build cache | `/opt/ansekai/build` | root | `release.sh build` |
@@ -171,7 +202,7 @@ Nothing lives in the memory of the scripts; every run reads its state from files
 - No threads in the scripts. Concurrency is: `ship.sh` starts one background job per server in a wave and waits for each; `run_wave` waits for all.
 - The locks are files in `/var/lib/ansekai-release/locks`, a folder of root alone (700): whoever can open a lock file can hold its lock, and so can a program that got it open from root. Everything that runs as another user is started without them (`8>&-`, `9>&-`).
 - `install`: one install from the switch to its health check. Another install waits for it, a start of the server doesn't and leaves the release to it. Waiting for the rooms is before the lock, so `--now` gets past an update that waits.
-- `database`: the migrations of a release and the nightly backup, one after the other. `build`: one build.
+- `database`: the migrations of a release and the nightly backup with its locked copy, one after the other. `build`: one build. `copies`: one run of `ansekai-copies`, a second one leaves.
 - The unit name `ansekai-ship` (the remote script refuses if it is already active) and the drain request (an earlier `request.json` is kept, so its deadline holds; one that vanishes under a drain is written again).
 - `take` copies `release.sh` to a temp file and runs the copy, because the install replaces the installed script while it runs.
 - systemd refuses a start after a few in ten seconds. Our services and the units of releases have no such limit (`StartLimitIntervalSec=0`), and every restart clears what was counted, also of older units.
@@ -195,13 +226,17 @@ What is checked:
 - **The folders of the pages** are copied and read with the rights of the user who owns them (`keep_docs`), a link that appears there under a copy leads to nothing that user couldn't read. `sysctl.conf` keeps hard links to files of others off.
 - **What root runs is root's**: a package is packed with owner 0 and unpacked with `--no-same-owner`, a clone is copied as root's, Node.js too. Builds on the server start without the `.next` the pages wrote into. `ship.sh` copies into a new folder of `mktemp -d` that only its user reaches.
 - **Backups** are in a folder only root reaches. One goes back as the role of the server, see [README.md](README.md).
+- **Locked copies**: only the owner's keys open one (`age`, X25519 with ML-KEM-768 and nothing weaker, so one that is taken today isn't opened by a quantum computer later). A server that keeps copies trusts the sign keys the owner gave it and nothing a server says of itself: `checked` in `copies.py` takes the signature first, then the name, the number, the keys it is locked for and the size, and `fetch` reads exactly that many bytes. No redirect is followed, so the key of the network goes nowhere else. A label is numbers and words, one that holds more is none. Every server has its time (`within`), so one that is slow or lies keeps no other one waiting.
+- **Copies leave by their age alone** (`too_old`). Above the limit the old ones stay and new ones share two places, so whoever has the key of a server can send rubbish and push nothing out. A clock that jumps makes no copy old. There is no way to delete or read a copy from another server: the two routes give what a server made of itself.
+- **The server program** reads `ansekai-out` and can't write it, and reaches neither `ansekai-copies` nor `copy-takes` with the addresses that ring. So it can't say outside that all is well. What stands in its database is a role and a name, checked before they go into a label.
+- **The computer of the owner** believes a server nothing either: `restore.sh` checks every label with the keys it knows, unpacks only files it knows (`UNPACK`), and puts the database back as a user without rights, in a container without a network where there is one. SSH goes without an agent. A server that signs with a new key is believed only once its name was typed, and the key of before proves only copies from before that. Every call has a time and a size (`BOUNDED`), and what a server writes into its errors is cut and cleaned, so one server that was broken into keeps the owner from no copy of another. The addresses it asks come from its own list and never from a label.
 - **Python** runs with `-I` in every script, so no file of the folder root stands in is loaded.
 - **The setup page** asks for `ANSEKAI_SETUP_TOKEN`: an account on the machine isn't enough to set the server up. `ship.log`, where it shows for a new server, is `root` 600, and so are the logs of every install. What goes to the journal doesn't have it.
 - **Members**: `firewall.sh` accepts only IPs and writes each one way, so two spellings of one address are one; IPv4 prefixes /16..32, IPv6 /48..128; more than 256 lines means the file is ignored; a line ufw doesn't take is skipped.
 - **Secrets** never go in command-line arguments (they would show in `ps`); they go through env vars, stdin or bash.
 - **The key for Amazon** that `ses.sh` makes sends mails from one domain through one configuration set, makes the tenants of developers, reads how the domain and the account stand, and takes messages out of one queue. It can do nothing else in the account, and only the main has it. The topic takes messages from this configuration set alone, the queue from this topic alone. The script shows the secret once and writes it into no file.
 - **Network key** for member calls is sent as a header file through process substitution.
-- **Downloads**: nghttp3, ngtcp2, the Cassandra driver and Node.js have their sha256 in `install.sh`, Debian of the build container its digest in `release.sh`, the keys of the apt repositories of LLVM and Caddy their fingerprints (`apt_key`). In `.github` the actions are named by commit, the images by digest, Godot by sha512 and the Python packages by the hashes of `e2e-requirements.txt`.
+- **Downloads**: nghttp3, ngtcp2, the Cassandra driver and Node.js have their sha256 in `install.sh`, age has it in `age.sha256`, Debian of the build container its digest in `release.sh`, the keys of the apt repositories of LLVM and Caddy their fingerprints (`apt_key`). In `.github` the actions are named by commit, the images by digest, Godot by sha512 and the Python packages by the hashes of `e2e-requirements.txt`.
 - **Panel and docs** run as `ansekai-web` and `ansekai-docs` and cannot read settings, data or each other. The frontend secret (`ANSEKAI_FRONTEND_SECRET`) proves to the server that a request came through Caddy / the panel; `docs.env` doesn't have it.
 - **Guard** (`guard.nft.template`): per-address limits in table `inet ansekai_guard` for 80, 443, TLS port, TCP port (new connections 50/s with burst 100, at most 1024 open) and UDP on 443, TLS port, UDP port (5000 packets/s, burst 10000). Of IPv6 a /64 counts as one address, and the /48 around it has ten times each limit. Cloudflare ranges are accepted first on 80 and 443, on the game ports they are addresses like any other. `sysctl.conf` sets SYN cookies, backlog, `rp_filter`, and `nf_conntrack_max`.
 - **Firewall**: ufw rules; SSH ports from `sshd -T` are allowed first; with Cloudflare, 443 is allowed only from Cloudflare ranges.
@@ -245,6 +280,13 @@ What is checked:
 | A lying member | Its answer is left out when the signatures don't hold, its package when the hash doesn't, and the next member is asked. |
 | A Caddyfile that Caddy doesn't take | The old one stays, `install.sh` fails with what Caddy says. The docs keep the settings of before, `docs.env` changes only after Caddy. |
 | Backup fails | The `.part` file is removed, the newest three dumps stay whatever their age, and the admins get an alert; so they do when no good one came for two nights or the result can't be read. |
+| The locked copy fails: no `age`, a full disk, no key that signs | The dump of the night is good all the same. `copy` in `backup.json` says why, the admins get an alert, and the unit ends with an error. The copies of before still wait for the others. |
+| A backup is killed while it locks | The settings it had open were in `/run`. The next run takes them and the half file away. |
+| `age` can't be fetched in an install | The install goes on, the server keeps the one it has. |
+| A server that keeps copies was off, or the line broke | The next hour asks again, the last three copies wait. After 26 hours without a new one the admins get an alert, and the address outside rings by its silence. |
+| A copy is cut, changed, old, from the future, too large or signed by somebody else | It isn't taken, the good ones stay. The admins and the address outside hear why at once. |
+| The copies of a server reach their limit, or the disk gets short | See the section before: nothing good leaves, and it is told. |
+| Both backup keys are lost | No copy opens any more. Make new ones after moving `~/.ansekai/backup` away. |
 | `ses.sh` stops in the middle, or somebody changed in AWS what it made | Run it again: it makes what is missing and sets the rest as it was. |
 | The secret of the key for Amazon is lost, or somebody else has it | `ses.sh <domain> <region> --new-key`, then the new lines into `ansekai.env`, a restart, and **Check now** on the page Mail of the admin side: a new key needs a new check. Delete the old key in the console, a user has two at most. |
 | Alert noise | The Worker tells once, reminds every 30 min, tells once on recovery. |
@@ -265,7 +307,8 @@ Rollback to other servers: sequences never go down, so `release.sh announce` sig
 
 | Test | What it covers |
 | --- | --- |
-| `test/run.sh` | 44 steps in two Debian 13 containers (`main`, `node`) with systemd, or Ubuntu 26.04 with `BASE=ubuntu:26.04`: first install with its setup code and the owners of its files, waiting for rooms, `--now`, releases that never answer or keep dying, a failing migration, half an install, power cuts, rollback by hand, restart cleanup, repeat run, forged package, firewall members, `push.sh` on a release server, IPv6 blocks, roll-out by `take.json`, starts with approved, held back and broken releases, a take over a reboot, two updates at once, drains of a server that keeps dying, one systemd gave up on, a held server, units the admin masked, upstream Caddy, lying members, member names that aren't addresses, lying `status.json`, old-state tricks, symlink swapper, FIFOs, backup and restore, installs over an SSH that is lost or stopped, one cut off before its scripts were done, a broken key list, docs that stay, ways back only to what answered, cuts on the way back, a broken unit, PostgreSQL or the disk of the storage away in the middle of a check, releases of two versions of Node.js, a full disk, an older release by hand, apt cut off in the middle, links and moving files in the folder of the server, a disk of the storage that is away, updates of a real 1.18.0 and the way back to it, cuts at every point of that update, the first package of a server that built its own code, Caddy admin socket, panel and docs isolation, and `install.sh --release` on the main: a good release goes to the nodes, a broken one stays there; and a library built over an older one that is in use. |
+| `test/run.sh` | 52 steps in two Debian 13 containers (`main`, `node`) with systemd, or Ubuntu 26.04 with `BASE=ubuntu:26.04`: first install with its setup code and the owners of its files, waiting for rooms, `--now`, releases that never answer or keep dying, a failing migration, half an install, power cuts, rollback by hand, restart cleanup, repeat run, forged package, firewall members, `push.sh` on a release server, IPv6 blocks, roll-out by `take.json`, starts with approved, held back and broken releases, a take over a reboot, two updates at once, drains of a server that keeps dying, one systemd gave up on, a held server, units the admin masked, upstream Caddy, lying members, member names that aren't addresses, lying `status.json`, old-state tricks, symlink swapper, FIFOs, backup and restore, installs over an SSH that is lost or stopped, one cut off before its scripts were done, a broken key list, docs that stay, ways back only to what answered, cuts on the way back, a broken unit, PostgreSQL or the disk of the storage away in the middle of a check, releases of two versions of Node.js, a full disk, an older release by hand, apt cut off in the middle, links and moving files in the folder of the server, a disk of the storage that is away, updates of a real 1.18.0 and the way back to it, cuts at every point of that update, the first package of a server that built its own code, Caddy admin socket, panel and docs isolation, and `install.sh --release` on the main: a good release goes to the nodes, a broken one stays there; and a library built over an older one that is in use. Then the locked copies: nothing leaves without a key, `restore.sh keys` sets two servers up and a copy goes to the other one, one that is cut, changed, old, from the future, too large, signed by somebody else or locked for somebody else is refused, a month of nights and a flood of rubbish, a disk without room, a copy that fails beside a good backup, `restore.sh try` with both keys and with copies that try to start a program or to write elsewhere, and `uninstall.sh`, which leaves the copies of others. |
+| `test/stub/answers.py` | Types passwords into a program like somebody at the keyboard, for `restore.sh`. |
 | `test/stub/main.py` | Fake main on port 8080 (`PORT`) serving `/api/network/release` and the package; `/tmp/lie.json` (`LIE`) makes it lie. |
 | `test/stub/server.mjs`, `docs.mjs` | Fake panel, fake docs that ask the server for their pages. |
 | `watch/worker.test.mjs` | Alert once / remind after 30 min / resolved; 3 asks; 503 with `failing`. Run: `node --test`. |
@@ -285,5 +328,7 @@ Rule: after any deploy change run `test/run.sh`. It asserts on log lines, not ti
 7. **Newer Node.js**: take `SHASUMS256.txt.asc` of the version from nodejs.org, check it with the keys of [nodejs/release-keys](https://github.com/nodejs/release-keys) (`gpg --verify`), and put the version and the sums of `linux-x64.tar.xz` and `linux-arm64.tar.xz` in `install.sh`. CI reads them from there and `node_of` in `release.sh` the version, so `NODE_VERSION=` stays at the start of its line.
 8. **Newer images**: the digest is the one the registry gives for the tag (`docker buildx imagetools inspect debian:13`). Debian is in `release.sh` and in `.github/workflows/backend.yml`, the other two only there.
 9. **Another right of the server in AWS**: add it to `rights.json` in `ses.sh`, for the one resource it needs, and run the script again, it replaces the policy of this domain and region. A new setting also goes into the last lines of the script, into `ansekai.env.template` and into `load_config` in `backend/src/core/config.cpp`. A server that exists gets the line by hand, the template is only read by the first install.
+10. **Newer age**: fetch the archives of the version for linux and darwin, amd64 and arm64, with their `.proof` files, check each with `sigsum-verify` and the keys that [SIGSUM.md](https://github.com/FiloSottile/age/blob/main/SIGSUM.md) of age names, and put the sums into `age.sha256`. `install.sh` and `restore.sh` read the version from the names there. A copy that was locked with the version before has to open with the new one, `restore.sh try` shows it.
+11. **Something more in a locked copy**: add its name to `lock_copy` in `backup.sh` and to `UNPACK` in `restore.sh` with the size it may have, a file `UNPACK` doesn't know makes the copy a false one. Never `release.key`. What a label says goes into `label` of `copies.py`; servers of an older release read labels they don't know the fields of, so a field is only added, and each is a number or a word.
 
-Do not: write the server's folders with plain `>`; read them or the database without the checks above; put secrets in arguments; make `ship.sh` use the package's own `release.sh`; let `firewall.sh` follow links; make `health` stricter than "any HTTP answer"; put a release in place without its `install.sh`; put a lock where another user can open it; end an install without `confirm`, `go_back` or `abandon`; write `previous` anywhere but in `apply` and `go_back`; replace a program or a folder of one under `/opt/ansekai` in place instead of by a rename; call `apt-get` past the function of `install.sh`; run a function of these scripts in a condition when it relies on `set -e` (use `attempt`); switch to a release without writing `trying` first (`leave`); write a migration that takes something away the release before still uses.
+Do not: write the server's folders with plain `>`; read them or the database without the checks above; put secrets in arguments; make `ship.sh` use the package's own `release.sh`; let `firewall.sh` follow links; make `health` stricter than "any HTTP answer"; put a release in place without its `install.sh`; put a lock where another user can open it; end an install without `confirm`, `go_back` or `abandon`; write `previous` anywhere but in `apply` and `go_back`; replace a program or a folder of one under `/opt/ansekai` in place instead of by a rename; call `apt-get` past the function of `install.sh`; run a function of these scripts in a condition when it relies on `set -e` (use `attempt`); switch to a release without writing `trying` first (`leave`); delete a copy of another server for any other reason than its age; believe something about a copy before its signature held; write a migration that takes something away the release before still uses.

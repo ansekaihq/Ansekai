@@ -21,8 +21,8 @@ proxy.ts: server not set up AND request from this machine?  -> let through
 SetupPage (server component) -> Logo + <Setup/> (reads the site) -> <SetupForm needsToken/> (client component)
    |
    v
-main : welcome > language > role(+region, code) > admin > access > [verify] > done
-node : welcome > language > role(+region, code) > node > done
+main : welcome > language > role(+code) > games(+region) > admin > access > [verify] > done
+node : welcome > language > role(+code) > games(+region) > node > done
    |                                         |
    | finish(): POST /api/setup {admin...}    | join(): POST /api/setup {role:"node",...}
    | verify(): POST /api/account/email/code  |
@@ -64,7 +64,7 @@ Sitenin ne kadar erişilebilir olduğu. `"local"` yalnızca bu makine, `"public"
 Yukarıda anlatılan iki sunucu rolü.
 
 #### `flows` (sabit)
-Her rol için adımları sırayla listeleyen bir nesne. Main: `welcome, language, role, admin, access, verify, done`. Node: `welcome, language, role, node, done`. TypeScript tam adları bilsin diye `as const` ile tanımlanmıştır. `Step` türünü, ilerleme çubuğunu ve hangi adımın geçerli olduğunu hesaplamak için kullanılır. Not: sihirbaz `verify` adımını atlayabilse de `verify` main akışında yer alır.
+Her rol için adımları sırayla listeleyen bir nesne. Main: `welcome, language, role, games, admin, access, verify, done`. Node: `welcome, language, role, games, node, done`. TypeScript tam adları bilsin diye `as const` ile tanımlanmıştır. `Step` türünü, ilerleme çubuğunu ve hangi adımın geçerli olduğunu hesaplamak için kullanılır. Not: sihirbaz `verify` adımını atlayabilse de `verify` main akışında yer alır.
 
 #### `type Step`
 `flows[Role]` içindeki tüm adım adlarının birleşimi (union). `step` state'inin türüdür.
@@ -78,7 +78,7 @@ Tek bileşen. `needsToken`: sunucunun bir kurulum kodu var, `role` adımı onu s
 **State** (hepsi `useState`):
 - `step` (başlangıç `"welcome"`), `language` (`"en"`), `role` (`"main"`).
 - Node verisi: `joinCode` (main'in admininin bu sunucu için yaptığı kod, `ansekai-join:...` gibi görünür; main'in nerede olduğunu söyler), `name` (bu node'un adı, örnek metni `eu-1.example.com`), `members` (katıldıktan sonra backend'in döndürdüğü liste).
-- Ortak: `region`, `token` (kurulum kodu, gönderilirken kırpılır).
+- Ortak: `region`, `takesGames` (bu sunucuda yeni oyun açılsın mı, başta evet), `token` (kurulum kodu, gönderilirken kırpılır). `gamesAnyway`, main bir node'u alıp hayır cevabını almadığında true olur.
 - Yönetici verisi: `username`, `password`, `again` (parola tekrarı), `email`.
 - Doğrulama verisi: `ticket` (backend'in hangi e-posta kodunu kastettiğimizi bilmesi için verdiği kanıt), `code`.
 - Erişim verisi: `access` (`"local"`), `landing` (false: herkese açık açılış sayfasının açık olup olmadığı), `landingTouched` (false: kullanıcının açılış sayfası anahtarını elle değiştirip değiştirmediği), `unlimited` (false: "unlimited" anahtarı; `unlimited` olarak gönderilir ve backend tarafından `site_settings.unlimited` içine kaydedilir; backend yorumuna göre atlandığında planlar normal çalışır, yani anahtar plan sınırlarını kaldırır (belirsiz: tam etkisi backend tarafındadır)).
@@ -100,10 +100,10 @@ Yönetici formunun submit işleyicisi. `preventDefault` çağırır. `password !
 #### `finish(event)` (async)
 Erişim formunun submit işleyicisi; gerçek "main'i oluştur" çağrısı.
 1. `pending` ayarlanır, hata temizlenir.
-2. `{ token, username, password, email, language, public, landing, unlimited, region }` JSON'u ile `POST /api/setup`.
+2. `{ token, username, password, email, language, public, landing, unlimited, region, takesGames }` JSON'u ile `POST /api/setup`.
 3. JSON gövdesi okunur; ayrıştırma hatası `null` olur (`.catch(() => null)`).
 4. Başarı, `response.ok` ve `body.user.adminPath` varlığı demektir. Bu durumda `adminPath` saklanır. `body.code.ticket` varsa backend bir e-posta kodu göndermiştir: ticket kaydedilir ve `verify` adımına geçilir. Yoksa (kod gönderilemediyse) `done` adımına geçilir; yoruma göre e-posta yönetici tarafının ilgilenmesine bırakılır.
-5. Hata: `invalid_username`, `username_taken`, `invalid_password`, `invalid_email` hataları kullanıcıyı `admin` adımına geri gönderir; `invalid_region` ve `wrong_setup_token` ise `role` adımına (region ve kurulum kodunun olduğu yere) gönderir. Hata temizlenmesin diye burada doğrudan `setStep` kullanılır. Mesaj `words.errors[body.error]` ya da genel `words.failed` olur.
+5. Hata: `invalid_username`, `username_taken`, `invalid_password`, `invalid_email` hataları kullanıcıyı `admin` adımına geri gönderir; `invalid_region` `games` adımına, `wrong_setup_token` ise `role` adımına, yani bunların yazıldığı yere gönderir. Hata temizlenmesin diye burada doğrudan `setStep` kullanılır. Mesaj `words.errors[body.error]` ya da genel `words.failed` olur.
 6. Ağ istisnası `words.failed` gösterir. `pending` sonunda sıfırlanır.
 
 Uç durum: yanıt ok ama `adminPath` yoksa, başarısızlık sayılır ve `words.failed` (varsa hata metni) gösterilir.
@@ -115,7 +115,7 @@ Doğrulama formunun submit işleyicisi. Bu noktada yönetici zaten oluşturulmu�
 "Yeniden gönder" düğmesi tarafından çağrılır. `{ email, password }` ile `POST /api/account/email`. Yeni bir ticket ile başarılı olursa `ticket` değiştirilir ve `code` temizlenir. Aksi halde hata gösterir. Parolayı tekrar gönderir, böylece backend hesabı yeniden doğrulayabilir (nedeni bu dosyada belirtilmemiştir).
 
 #### `join(event)` (async)
-Node formunun submit işleyicisi. `{ token, role: "node", code: joinCode.trim(), name, language, region }` ile `POST /api/setup`. Yapıştırılan boşlukları temizlemek için kod kırpılır (trim). Başarı için `response.ok` ve `body.members` gerekir; sonra `members` saklanır ve `done` adımına geçilir. Aksi halde eşlenmiş hata ya da `words.failed` gösterilir; `wrong_setup_token` ayrıca `role` adımına döner.
+Node formunun submit işleyicisi. `{ token, role: "node", code: joinCode.trim(), name, language, region, takesGames }` ile `POST /api/setup`. Yapıştırılan boşlukları temizlemek için kod kırpılır (trim). Başarı için `response.ok` ve `body.members` gerekir; sonra `members` saklanır, cevap hayır olduğu hâlde main'in burada yeni oyun açıp açmayacağı `gamesAnyway`'e yazılır ve `done` adımına geçilir. Aksi halde eşlenmiş hata ya da `words.failed` gösterilir; `wrong_setup_token` ayrıca `role`, `invalid_region` ise `games` adımına döner.
 
 #### `address` (türetilmiş sabit)
 `adminPath` ayarlıysa: `window.location.origin + "/" + adminPath` (sunucu tarafı çizimde origin boştur, `typeof window` ile korunur). Aksi halde boş metin. Son ekranda gösterilen gizli yönetici URL'si budur.
@@ -125,7 +125,8 @@ Yerleşim: bir sarmalayıcı (`login.wrap` ve `styles.wrap` sınıfları), bir e
 
 - **welcome**: "Welcome" kelimesi, `span` içindeki harfler olarak, indeks çarpı 70 ms'lik `animationDelay` ile; sabit yazılmış `Ansekai · Hoş geldin` satırı (Türkçe "welcome" karşılığı) ve `language` adımına giden yuvarlak bir ok düğmesi.
 - **language**: `languages` listesinden düğmelerden oluşan bir radiogroup (bayrak metni = id'nin büyük harfi, etiket). Tıklamak `language` değerini ayarlar ve tüm sihirbaz o dilde yeniden çizilir. Geri welcome'a, İleri role'e gider.
-- **role**: bir form. main/node için iki radyo düğmesi, her birinde başlık ve küçük bir metin. `region` için zorunlu bir metin girdisi (en çok 40 karakter, örnek metni "Europe", bir ipucuyla). `needsToken` varsa kurulum kodu için de zorunlu bir girdi (monospace, otomatik tamamlama yok, kodun nerede olduğunu söyleyen bir ipucuyla). Submit, main için `admin`, node için `node` adımına gider. Hata alanını gösterir. Hata `p` öğesi `key={error}` taşır, bu yüzden mesaj değişince animasyon yeniden oynar.
+- **role**: bir form. main/node için iki radyo düğmesi, her birinde başlık ve küçük bir metin. `needsToken` varsa kurulum kodu için zorunlu bir girdi (monospace, otomatik tamamlama yok, kodun nerede olduğunu söyleyen bir ipucuyla). Submit `games` adımına gider. Hata alanını gösterir. Hata `p` öğesi `key={error}` taşır, bu yüzden mesaj değişince animasyon yeniden oynar.
+- **games**: bir form. Bu sunucuda yeni oyun açılıp açılmayacağı için iki radyo düğmesi (hayırın cümlesi main ve node için farklıdır) ve `region` için zorunlu bir metin girdisi (en çok 40 karakter, örnek metni "Europe", bir ipucuyla). Submit, main için `admin`, node için `node` adımına gider.
 - **node**: katılma formu. Alanlar: katılım kodu (monospace, autofocus, zorunlu), node adı (zorunlu, ipucuyla). Submit `join` çalıştırır. Düğmeler `pending` iken devre dışıdır; etiket `words.joining` olarak değişir.
 - **admin**: ilk yönetici formu. Kullanıcı adı: 3 ile 32 karakter, `[A-Za-z0-9_.\-]+` deseni, autofocus. E-posta: email türü, en çok 254. Parola ve tekrarı: her biri 8 ile 128 karakter, `autoComplete="new-password"`. Submit `checkAdmin` çalıştırır.
 - **access**: iki radyo seçimi (local / public), açılış sayfası için bir `SwitchRow` (çevirmek `landingTouched` değerini ayarlar) ve unlimited için bir `SwitchRow` içeren form. Submit `finish` çalıştırır. Geri, `pending` iken devre dışıdır.
@@ -142,8 +143,8 @@ Bu parçanın kod listesinde yer almaz, ama vardır. Kullanılan sınıflar, her
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `flows.main` | welcome, language, role, admin, access, verify, done | Bir main'in adımları. |
-| `flows.node` | welcome, language, role, node, done | Bir node'un adımları. |
+| `flows.main` | welcome, language, role, games, admin, access, verify, done | Bir main'in adımları. |
+| `flows.node` | welcome, language, role, games, node, done | Bir node'un adımları. |
 | `welcome` | "Welcome" | Animasyonlu karşılama, çevrilmez. |
 | letter delay | index * 70 ms | Karşılama animasyonunun kademesi. |
 | `questions` | flow length - 2 | İlerleme noktası sayısı. |
@@ -161,7 +162,7 @@ Bu parçanın kod listesinde yer almaz, ama vardır. Kullanılan sınıflar, her
 ## Dikkat edilecek noktalar
 
 - **Sonuna kadar sunucuya hiçbir şey ulaşmaz.** İleri geri gitmek bedavadır; ilk istek `finish` ya da `join` olur.
-- **Region ve kurulum kodu `role` adımında yazılır ama son çağrıda gönderilir.** `finish`'in kullanıcıyı `admin` yerine `role` adımına göndermesinin nedeni `invalid_region` ya da `wrong_setup_token` hatasıdır. Region alanını taşırsanız bu dalı güncelleyin.
+- **Region `games`, kurulum kodu `role` adımında yazılır ama ikisi de son çağrıda gönderilir.** `finish` ve `join`'in `invalid_region` ya da `wrong_setup_token` hatasından sonra kullanıcıyı `admin` yerine oraya göndermesinin nedeni budur. Alanlardan birini taşırsanız bu dalı güncelleyin.
 - **Main akışı her zaman `verify` içerir.** Bir adım eklerseniz ya da çıkarırsanız `questions` (uzunluk eksi 2) ve ilerleme çubuğu değişir; bu formül yüzünden `done` ve `welcome` ilk ve son kalmalıdır.
 - **Hata metni koda göre aranır.** `words.errors[body.error]` bulunamazsa `words.failed` kullanılır. Yeni bir backend hata kodu, `@/lib/i18n` içindeki `dictionaries` değerinin her dilinde bir satır gerektirir (bu parçada okunmadı), yoksa kullanıcılar genel mesajı görür.
 - **Açılış sayfası, dokunulana kadar erişimi izler.** `landingTouched` hiçbir zaman sıfırlanmaz.

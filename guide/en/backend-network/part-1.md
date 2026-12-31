@@ -28,6 +28,7 @@ site.cpp (every HTTP request)
 
 Creating a game (games/routes.cpp, on the main)
   homes::place(db, region)  -> {member, region}   row written as 'pending'
+  homes::hold(db, placement) still true in the transaction that writes the row
   homes::open_remote(...)   -> POST /api/network/games on the home (ticket "create")
         ok  -> games.state='ready'
         fail-> stays 'pending', sweep_pending() in homes::run retries, drops after 2 min
@@ -37,12 +38,13 @@ Gossip, inside `gossip::run` (one thread, one Tsunagi loop):
 
 ```
 every 1 s   round(): start() once, apply settings changes, suspect/dead timeouts,
-                     pick() one member, send "ping"; after 400 ms ask 3 helpers "req"
+                     find_members() looks where they are, pick() one member, send "ping";
+                     after 400 ms ask 3 helpers "req"
 every 30 s  send the whole list ("sync") to one random alive member
 on packet   receive(): check format, MAC, replay, time, signature -> apply() each update
                      -> reply ack / forward ack / relay ping / send "synced"
 other threads call admit / forget / drop / health (they post to the loop or read a copy)
-Worker thread: database writes and DNS lookups, so the loop never blocks
+Worker thread: database writes, and one thread for each DNS lookup, so the loop never blocks
 ```
 
 ## Files
@@ -89,7 +91,9 @@ Per-member counters since start: `calls`, `failed`, `average_ms` (only calls tha
 #### `forward(request)` — on the main: send a panel request for a game of another member to its home. Empty means "it runs here". To the settings of a game (`GET /api/game`) it adds the jams the game can be for (`jams::choice_of`), only the main knows them.
 #### `misdirected(request)` — on the main: a game client that came for a game that lives on another member is told its home (HTTP 421, or a redirect for file links). Never blocks otherwise.
 #### `load(database)` — at start, remember the API keys of games that live on other members.
-#### `place(database, region)` — pick the healthy member of a region with the fewest games. An empty region means the region of this server.
+#### `place(database, region)` — pick the healthy member of a region with the fewest games among those that take new ones. An empty region means `default_region`. The error says that a region is closed (409 `region_closed`, with the open ones) or that all are (409 `new_games_closed`).
+#### `hold(database, placement)` — does the member still take new games in this region, asked in the transaction that writes the game: it holds the row until that ends, so a switch waits for the game and a game never lands on a server that was switched off.
+#### `default_region(database)` — the region of a game that names none: the one of the main while it is open, else the one of the server that is open and in the network the longest, empty when no server takes new games.
 #### `open_remote(database, home, game_id)` — write a pending game on its home; empty return means it worked. If the home did not answer the game stays pending and the jobs of `run` retry and finally drop it.
 #### `stop_remote(database, home, game_id, owner_id)` — tell the home of a deleted game to stop it; false leaves the retry to `run`.
 #### `push_user(database, user_id)` — tell every member that has games of this account about its new plan or hold.
@@ -104,8 +108,9 @@ All in namespace `ansekai::network`. Entries:
 - `configure(config)`: remember where the addresses of members go.
 - `write_members(database)`: write the addresses of every other member to a file so the root-run `ansekai-firewall` opens gossip and member calls to them. A server that joins later is let in within a minute; a name server that doesn't answer closes nothing. Called every 6th round of `homes::run`.
 - `open_addresses(seen, found, listed, now)`: which addresses of a member stay in that file.
+- `Answered`, `plain_ip`, `trim_answered`, `answered_text`, `answered_from`, `answering_elsewhere`: where a member answered a ping of this server in the last day, as `network_members.addresses` keeps it. Gossip writes it, `write_members` and the next start of gossip read it.
 - `start(database, config)`: run at start after settings are loaded. A main from before networks gets one; a new server with a join code in `.env` joins without the setup page.
-- `create(database, config, region)`: make the network of a main just set up, inside the setup transaction. Empty region takes the one in `.env`.
+- `create(database, config, region, takes_games)`: make the network of a main just set up, inside the setup transaction. Empty region takes the one in `.env`; `takes_games` is the answer of the setup, whether new games open on this server.
 - `url_of(name)`: address of a member; a bare name means a domain behind TLS. Used everywhere a member is called.
 - `clean_region(text)`: normalize a region as people write it (like `Europe` or `Türkiye (İstanbul)`); empty means "not a valid region".
 - `certify(private_key, name, role, region, key="", before=null)`: JSON text certificate from the main for a member (name, role, region, time), signed with the ticket private key; includes the member's own public key if given, and is always later than `before`, the one the member had.
@@ -146,6 +151,7 @@ What servers send each other (gossip packets, calls, tickets, certificates) has 
 - `software()`: the build this server runs (version, plus the release number when it runs one), read again now and then.
 - `read_release(state_path)`: find the release this server runs, from the folder its program lies in; call once at start.
 - `release_of(software)`: the release number in what a server says of its build, -1 without one.
+- `is_older(software, than)`: whether a build is of an older version than another one.
 - `of(request)`: the format a call says it is in; no header means 1; unreadable header text gives 0.
 
 ### `backend/include/ansekai/network/quic_client.hpp` — QUIC client to a member (implementation: `quic_client.cpp`, another part)
@@ -176,7 +182,7 @@ A server about to take a new release opens no new rooms and lets the ones it has
 
 ### `backend/src/network/gossip.cpp` — the gossip loop (SWIM-like member watcher over UDP)
 
-One Tsunagi loop on one thread owns all gossip state (`State`). Other threads never touch it; they `post` closures to the loop or read the published copy under `shared_mutex`. Blocking work (database, DNS) goes to a `Worker` thread and posts the result back to the loop.
+One Tsunagi loop on one thread owns all gossip state (`State`). Other threads never touch it; they `post` closures to the loop or read the published copy under `shared_mutex`. Database work goes to a `Worker` thread and posts the result back to the loop, names go to `sockets::lookup`.
 
 **Constants (top of file):**
 
@@ -199,7 +205,9 @@ One Tsunagi loop on one thread owns all gossip state (`State`). Other threads ne
 
 #### `enum class Status { Alive, Suspect, Dead }`.
 #### `struct Member`
-One remote member: role, region, gossip `port`, `status`, `incarnation` (a counter only the member itself raises; higher means newer news), resolved `address`, `suspect_since`, `last_seen`, `resolving` flag (a DNS job is running), `certificate` JSON and `key` taken from it, `stamp` (its own signature that it is alive at that incarnation, passed on with news), `holds` (the certificate of this server it surely has, it answered a ping with it), `accusers` (who said it is down, and when), and what it told about itself: `software`, `oldest`, `newest`, `peer`, `update`, `rooms`.
+One remote member: role, region, gossip `port`, `status`, `incarnation` (a counter only the member itself raises; higher means newer news), the `address` it is pinged at, `named` (where its name leads, at most `kMaxNamed`), `tries` with `tried` (other addresses that were asked beside the one in use), `answered` (where it answered in the last day), `lookup` with `looked` (its name on its way, and when), `heard` (its last packet), `greet` (known from before the start, it gets the whole list once it has an address), `suspect_since`, `last_seen`, `certificate` JSON and `key` taken from it, `stamp` (its own signature that it is alive at that incarnation, passed on with news), `holds` (the certificate of this server it surely has, it answered a ping with it), `accusers` (who said it is down, and when), and what it told about itself: `software`, `oldest`, `newest`, `peer`, `update`, `rooms`.
+#### `struct Try`
+An address a member may be at, the number of the ping that went there, and whether it was answered.
 #### `struct Update`
 One fact about a member; the newest wins. Fields like `Member`, plus `certificate` (empty when the receiver is expected to know the member), `stamp`.
 #### `struct Broadcast`
@@ -207,9 +215,9 @@ An update plus how many packets carried it (`sent`).
 #### `struct Relay`
 A ping sent on behalf of another member (the "req" case): who asked (`requester`), its name, its sequence number, when started. The answer goes back to the requester.
 #### `class Worker`
-A thread with a task queue (`push(task)`; the thread loop `work`). Runs database and DNS tasks away from the loop. A task that throws is printed as "gossip work failed". The `std::jthread` is declared last so it stops before the queue is destroyed.
+A thread with a task queue (`push(task)`; the thread loop `work`). Runs the database away from the loop; names go to `sockets::lookup`, which has a thread for each. A task that throws is printed as "gossip work failed". The `std::jthread` is declared last so it stops before the queue is destroyed.
 #### `struct State`
-All gossip state: references to loop, socket, timer, worker; `ready` (false until the server is in a network); this server's `name`, `role`, `network` id, gossip `key`, `region`, `certificate`; `public_key` (of the main, checks certificates), `private_key` (this server's, signs packets), `signs` (certificate carries its key), cached `stamp`/`stamped`; ports `port` and `peer`; `previous_key` with `previous_until`; `removed` names; `seen` + `seen_order` (replay protection); `admitted` (members admitted over HTTP before ready); `incarnation`; `members`; `broadcasts`; `order`/`next`/`rounds` (shuffled ping order); `seq`, current `probe`, `acked`, `relays`; a random generator.
+All gossip state: references to loop, socket, timer, worker; `ready` (false until the server is in a network); this server's `name`, `role`, `network` id, gossip `key`, `region`, `certificate`; `public_key` (of the main, checks certificates), `private_key` (this server's, signs packets), `signs` (certificate carries its key), cached `stamp`/`stamped`; ports `port` and `peer`; `previous_key` with `previous_until`; `removed` names; `seen` + `seen_order` (replay protection); `admitted` (members admitted over HTTP before ready); `incarnation`; `members`; `broadcasts`; `order`/`next`/`rounds` (shuffled ping order); `seq` (it begins at a random number, so the answer to the ping of another server is no answer here), current `probe` with `probed_at` (where its ping went), `acked`, `relays`; a random generator.
 #### Globals `shared_mutex`, `active_loop`, `active_state`, `published`
 `active_loop`/`active_state` let `admit/forget/drop` reach the running loop; `published` is the copy returned by `health()`. All guarded by `shared_mutex`.
 #### Aliases at the top: `Config`, `Health`, `Address`, `UdpSocket`, `json`, `Clock` (= `std::chrono::steady_clock`, used for timers and timeouts; wall time comes from `now_ms`).
@@ -226,8 +234,8 @@ The text a member signs to say "alive": `ansekai-alive`, network id, name, incar
 This server's own current fact. Creates and caches the stamp when the incarnation changed (needs `signs`). Includes software, formats, peer port and the update deadline/rooms from `updating::state()`.
 #### `host_of(name)`
 Host part of `n1.example.com`, `http://10.0.0.5:4000` or `https://[::1]:4000` (strips scheme, path, port, brackets).
-#### `resolve(name, port, v6)`, `first_of(lookup, port, until)`
-DNS lookup through `sockets::lookup` for IPv4 or IPv6 depending on the gossip socket; returns an `Address` with the gossip port, or empty. It waits `kLookupTimeout` (5 s) at most and is only called from the Worker, so a slow name server doesn't hold up the rest of its work. `first_of(lookup, port, until)` takes the first address of a lookup that is on its way.
+#### `same(left, right)`, `is_named(member, address)`, `reachable(ip, port, v6)`
+Two addresses with the same IP and port; whether the name of the member leads to an address; an IP as an address the socket of gossip can reach (an IPv4 one is mapped for a socket of IPv6, an IPv6 one is none for a socket of IPv4).
 #### `mac(state, body, key)`
 HMAC-SHA256 over network id + body with the given key, cut to 16 bytes. The gossip key keeps strangers out.
 #### `format_for(state, target)`
@@ -242,15 +250,25 @@ The answer to `who`: for each name, eight at most, that is alive here, a packet 
 #### `publish(state)`
 Copy member health (and this server as always alive) into `published` under the mutex, for `health()`. At the end of every round, and at once when `apply` changes the status of a member, so a doubt that is cleared up in a moment doesn't count until the next round.
 #### `persist(state, update)`
-Queue a database upsert into `network_members` on the Worker. The insert is skipped if the name is in `network_removed` or the key of the certificate in `network_forgotten`. It may still wait for the transaction that takes the row away and put it back right after, so a second statement in the same transaction deletes a row like that again: a name that was forgotten stays free. Region and certificate are kept when the new value is empty; port is kept when 0.
+Queue a database upsert into `network_members` on the Worker. The insert is skipped if the name is in `network_removed` or the key of the certificate in `network_forgotten`. It may still wait for the transaction that takes the row away and put it back right after, so a second statement in the same transaction deletes a row like that again: a name that was forgotten stays free. Region and certificate are kept when the new value is empty; port is kept when 0. `takes_games` is never changed. A row that isn't there yet gets false: a server that joined has its row already, with what was said in its setup, so this one is there after an older copy of the database was put back, and the admin has to say yes first.
 #### `write_incarnation(state)`
 Queue the current incarnation for `site_settings.gossip_incarnation` on the Worker, the next start goes on from it.
 #### `suspect(state, name)` (forward declared, defined later)
 If the member is alive, print "no answer from" and apply a Suspect update at its current incarnation.
-#### `learn_address(state, name)`
-If a member has no address yet, resolve it on the Worker and post the result back. No port: mark suspect (cannot be pinged). Name that leads nowhere: mark suspect (otherwise it would stay alive forever).
-#### `look_again(state, name)`
-Looks the name of a member that is down up again, once in `kLookAgain` (1 minute): it may have moved. The new address only counts while the member is still dead.
+#### `try_address(state, name, address)`
+Asks an address whether a member is there, with a ping that has a number of its own, and with the first one the address in use too. Where a name leads and where a packet came from are only hints, who answers has the key of the member. At most `kMaxTries` at once, one that was asked already isn't asked again until `settle`.
+#### `settle(state, name, member)`
+After `kTryTime` picks among the addresses that answered: the one the name leads to, then the one in use, and any other only when neither said a word. So a member that passes the packets of another one on doesn't become its address. Logs a move ("gossip: X answers at ...") and notes the answer.
+#### `note_answer(state, name, member, from)`
+Remembers in `answered` that the member answered from here, and writes it to `network_members.addresses` when it is new or `kWriteAnswered` old.
+#### `look_up(state, name, member)`, `learn_address(state, name)`
+Starts a lookup of a name. `learn_address` does it for a member without an address, once in `kLookAgain`. No port: mark suspect (cannot be pinged).
+#### `take_lookup(state, name, found)`
+The answer of the name server. A member without an address gets the first one, of the name or of `answered`. While it is silent (or the address in use isn't one of its name) the others are tried, with those it answered from in the last day. Name that leads nowhere: mark suspect (otherwise it would stay alive forever). A member known from before the start gets the whole list ("sync") now.
+#### `find_members(state)`
+Once a round: `settle` for each member, the lookups that are done or took longer than `kLookupTimeout`, and the next name: the one that waits the longest, one a round at most. A member that was silent for `kSilent` is looked up every `kLookAgain`, one that is heard every `kLookAtAll`. That way a member that moved is found within 90 seconds, also when its own packets don't come in before this server wrote to it.
+#### `take_away(state, name)`
+A member goes out of `members`. An address it had isn't the one of another member any more unless the name of that one leads there.
 #### `tell(state, update)`
 Queue an update for broadcasting, replacing an older one for the same name.
 #### `certified(state, update)`
@@ -273,18 +291,18 @@ The heart of gossip: take a fact if newer than known, then pass it on. Steps in 
 8. Newer test: alive needs a higher incarnation; suspect needs (alive and incarnation >=) or (suspect and incarnation >); dead needs not already dead and incarnation >=. Else return.
 9. Update port (reset address on change), log status changes ("gossip: X is dead, it was alive"), role, status, region, incarnation; on alive clear accusers and keep stamp.
 10. `tell` the news, with the certificate only while it is new; if status/region/certificate/new, `persist`; `learn_address`. A certificate that is new is written even when nothing else was.
-#### `start(state, port)`
+#### `start(state)`
 Runs each round until the server is ready. Reads settings; needs `setup_done`, network id, gossip key and node name, otherwise does nothing. Sets identity, keys and `signs`, then hands `remember` to the Worker. When the database doesn't answer the next round tries again (`starting`).
-#### `remember(state, port, name, v6)`
-On the Worker. Raises `site_settings.gossip_incarnation` to the clock, or to a thousand (`kUnwritten`) above the one kept there when that is higher, and loads the members of `network_members` and `network_removed`. Back on the loop this server is ready with that incarnation, applies members admitted early, fills `members` and publishes. A member kept as `suspect` starts as alive: nobody knows since when it was in doubt, so it gets the time to answer that any other has. Then it looks up all names at once, `kLookupTimeout` at most, and posts the addresses: each member with one gets the whole list ("sync").
+#### `remember(state, name)`
+On the Worker. Raises `site_settings.gossip_incarnation` to the clock, or to a thousand (`kUnwritten`) above the one kept there when that is higher, and loads the members of `network_members` (with `addresses`) and `network_removed`. Back on the loop this server is ready with that incarnation, applies members admitted early, fills `members`, looks up all names at once and publishes. A member kept as `suspect` starts as alive: nobody knows since when it was in doubt, so it gets the time to answer that any other has.
 #### `pick(state)`
-Choose whom to ping: every 5th round, a random reachable dead member (`look_again` first); otherwise the next in a shuffled order (members with no address are asked to learn one; dead ones skipped). Returns empty if nobody is pickable.
+Choose whom to ping: every 5th round, a random dead member with an address; otherwise the next in a shuffled order (members with no address are asked to learn one; dead ones skipped). Returns empty if nobody is pickable.
 #### `round(state, port)`
-The 1-second tick. Before ready it calls `start`. Then: if region, name or certificate changed in settings, update them, raise incarnation and write it down (the admin renamed the region; or a certificate with this server's key came, so it now signs). If the gossip key changed, keep the old one for 2 minutes. Refresh the main's public key. If the last probe never got an ack (not even through helpers) mark that member suspect. Members suspect for 5 s become dead. Drop relays older than a probe period. `pick` a target, send `ping`, and schedule after 400 ms a check that, if still unacked, forgets that the target has our certificate (it may have lost it) and sends `req` ("please ping X for me") to up to 3 random alive helpers. Ends with `publish`.
+The 1-second tick. Before ready it calls `start`. Then: if region, name or certificate changed in settings, update them, raise incarnation and write it down (the admin renamed the region; or a certificate with this server's key came, so it now signs). If the gossip key changed, keep the old one for 2 minutes, and forget where members answered: each one shows it again under the new key. Refresh the main's public key. If the last probe never got an ack (not even through helpers) mark that member suspect. Members suspect for 5 s become dead. Drop relays older than a probe period. `find_members` looks where everybody is. `pick` a target, send `ping`, and schedule after 400 ms a check that, if still unacked, forgets that the target has our certificate (it may have lost it) and sends `req` ("please ping X for me") to up to 3 random alive helpers. Ends with `publish`.
 #### `sender_key(state, from, message)`
 The key that must have signed the packet: the known one for the sender, or a newer one from the sender's own certificate carried in the first update (if certified and newer).
 #### `receive(state, port, packet)`
-Handle one UDP datagram. Rejects, in order: not ready, truncated, too short; unreadable format (`protocol::readable`, so format 1 is dropped while `kOldest` is 2); wrong MAC (current key, or the old key within 2 minutes); replay (the tag of format byte + MAC is remembered about two skew windows, capped at `kMaxSeen`); not a JSON object with `t`, `f`, `ts`; time off by more than 60 s; a packet from itself; format 1 from an unknown name; wrong signature (format 2 needs a key and a valid signature; format 1 is only taken from a member that has no key; both format-1 checks are unreachable while `kOldest` is 2). Then applies every update in `u` and `x` with the sender as reporter, records the sender's address (where the packet came from beats DNS) and `last_seen`, and acts on `t`: `ping` -> `ack`; `ack` -> mark acked or forward to the relay requester; `req` -> ping the target and remember a `Relay`; `sync` -> reply `synced` with the whole list, the sender may just have started and gets our certificate again; `who` -> `send_told`. An alive member in the lists that is unknown here and came without its certificate is asked for with `who`, eight names at most. An ack of the target itself to a ping with our certificate sets `holds`.
+Handle one UDP datagram. Rejects, in order: not ready, truncated, too short; unreadable format (`protocol::readable`, so format 1 is dropped while `kOldest` is 2); wrong MAC (current key, or the old key within 2 minutes); replay (the tag of format byte + MAC is remembered about two skew windows, capped at `kMaxSeen`); not a JSON object with `t`, `f`, `ts`; time off by more than 60 s; a packet from itself; format 1 from an unknown name; wrong signature (format 2 needs a key and a valid signature; format 1 is only taken from a member that has no key; both format-1 checks are unreachable while `kOldest` is 2). Then applies every update in `u` and `x` with the sender as reporter, records `heard` and `last_seen`, takes the place the packet came from as the address when there is none yet and asks it with `try_address` when it is another one, and acts on `t`: `ping` -> `ack`; `ack` -> mark the try it answers (same number, from the address that was asked), mark acked or forward to the relay requester; `req` -> ping the target and remember a `Relay`; `sync` -> reply `synced` with the whole list, the sender may just have started and gets our certificate again; `who` -> `send_told`. An alive member in the lists that is unknown here and came without its certificate is asked for with `who`, eight names at most. An ack of the target itself to a ping with our certificate sets `holds`.
 
 **Public functions:**
 
@@ -349,7 +367,7 @@ For games deleted over 60 days ago and not purged: stop loops and call `games::p
 #### `node_user(request)` (`POST /api/network/users`)
 Node only, ticket `user` with game `-`. The body is the account JSON; id must match the ticket. The plans of the account come first (409 `unknown_plan`, nothing is stored then and the main sends it again). Stores it, what the game jams add to its games and what it may send, applies the plan to loops (`loops::apply_plan`), then updates `locked_at` of the owner's games from `lockedGames` and stops loops of locked games. If the account is held (status not active and not expired) it stops all loops of the user. Finally `players::follow_hold` cuts connected clients. Answers `{jamGames: true, mail: true, plans: true}`, what this version takes.
 #### `regions(request)` (`GET /api/regions`)
-Needs a signed-in user (401 otherwise). Lists each region (from `network_members`, rows with a region) with server count, healthy count and a `probe` address (a healthy server whose URL the browser times with a ping; empty string means this server; JSON null when no server of the region is healthy). Also gives the `default` region.
+Needs a signed-in user (401 otherwise). Lists each region that has a server which takes new games (from `network_members`, rows with a region and `takes_games`) with the count of these servers, healthy count and a `probe` address (a healthy server whose URL the browser times with a ping; empty string means this server; JSON null when no server of the region is healthy). Also gives the `default` region (`default_region`) and `open`, false when no server takes new games.
 #### `panel_ticket(request)` (`POST /api/game/ticket`)
 For the file browser of the panel, which moves files with the home itself. User must be signed in and own the game (404 game_not_found otherwise). If the game is here, returns empty url and ticket. If the game is pending or its home is down, 503 node_down. Otherwise returns the home URL and a 5-minute ticket. That ticket stands in the addresses of pictures, so `person` is false in it: whoever has one isn't the owner in person.
 #### `home_of(request)` (`GET /api/network/home`, client route)
@@ -385,7 +403,7 @@ Main only, skipped for `/api/network/*` and `/api/rooms/link`. Reads the API key
 #### `homes::load(database)` — `load_members`, then fill `remote_keys` from games whose home is another node.
 #### `homes::load_members(database)` — read the names of `network_members` into `members`, one load at a time so an older answer never replaces a newer one. Called at start, when a member joins or is taken out, and in every round of `run`.
 #### `homes::place(database, region)`
-No network yet: this server keeps the game. Otherwise the region is cleaned (400 invalid_region); members of the region are ordered by fewest games, then join time, then name (400 unknown_region if none). First pick: this server, or a member gossip saw alive with a packet heard (`last_seen > 0`). Otherwise the first "doubtful" member (suspect, or alive but never heard). Otherwise 503 region_down. A member gossip does not know at all is never chosen.
+No network yet: this server keeps the game. Otherwise the region is cleaned (400 invalid_region); members of the region that take new games are ordered by fewest games, then join time, then name. None: 409 `new_games_closed` when no server anywhere takes any, 409 `region_closed` with the open regions when the region is there, 400 unknown_region when it isn't. First pick: this server, or a member gossip saw alive with a packet heard (`last_seen > 0`). Otherwise the first "doubtful" member (suspect, or alive but never heard). Otherwise 503 region_down. A member gossip does not know at all is never chosen.
 #### `homes::open_remote(database, home, game_id)`
 Reads the game (404 game_not_found if the row is gone), remembers its key in `remote_keys` right away (a client cannot reach the main for it while it waits), POSTs the game and the owner JSON with a `create` ticket. On non-201 prints an error and returns the 503 (or the call error). On success sets `state='ready'` and, when the home took everything (`took_everything`), records the delivered account revision in `account_deliveries`.
 #### `homes::call_stats()` — builds `CallStats` from breakers; `average_ms` = total ms / answered calls; `left_alone` rounds up (+1) while open.
@@ -421,7 +439,11 @@ Did a call that `asked` heard of get an answer from the member since then. A gam
 | `kUnwritten` / `kMaxAhead` | 1000 / 1 week | incarnations a start skips / how far above the clock one is believed |
 | `kHighest` | 2^62 | no signed number above this is believed either |
 | `kTellErrors` | 10 s | errors of the socket in the log at most this often |
-| `kLookupTimeout` / `kLookAgain` | 5 s / 1 min | time for a name server / how often a dead member's name is looked up |
+| `kLookupTimeout` | 5 s | time for a name server |
+| `kSilent` / `kLookAgain` | 30 s / 20 s | heard nothing from a member for this long / then its name is looked up this often |
+| `kLookAtAll` | 10 min | how often the name of a member that is heard is looked up |
+| `kTryTime` / `kMaxTries` / `kMaxNamed` | 1 s / 8 / 3 | time the addresses of a member have to answer beside each other / how many at once / of one name |
+| `kWriteAnswered` | 5 min | an address that answers all the time is written down this often |
 | `kEntries`, `kBufferCount`, `kBufferSize` | 256, 64, 4096 | Tsunagi loop sizing |
 | `protocol::kOldest` / `kNewest` | 2 / 2 | readable formats |
 | ticket prefixes | `t2`, `t3` | panel / member ticket |
@@ -442,7 +464,8 @@ Did a call that `asked` heard of get an answer from the member since then. A gam
 ## Things that bite
 
 - All gossip `State` belongs to the loop thread. Never touch it from another thread: use `loop.post` (like `admit`) or read `health()`.
-- Never block the gossip loop. Database and DNS go through `Worker`; results come back with `state.loop.post`. The Worker captures `&state`; the state must outlive it (the Worker is created before and destroyed after in `run`).
+- An address is a hint until somebody answers there. Don't set `member.address` from a packet or a name server, call `try_address`: a packet can be sent again from anywhere, and a name can lead to somebody else for an hour.
+- Never block the gossip loop. The database goes through `Worker`, names through `sockets::lookup`, whose answer `find_members` picks up; results come back with `state.loop.post`. The Worker captures `&state`; the state must outlive it (the Worker is created before and destroyed after in `run`).
 - `forget` blocks a name forever (until the database record is changed), `drop` does not. Use the right one.
 - Incarnation is the rule of "newest": only the member raises its own. Restart sets it to the current time in ms, so news from before is older. Do not invent higher numbers for others.
 - Format changes take two releases (see `protocol.hpp`). `format_for` and the `format < 2` checks in `receive` are left for the two-release rule; today they do nothing because `kOldest` is 2. Do not change them without raising the format plan.

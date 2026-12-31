@@ -224,6 +224,9 @@ Env dosyasından gelen fiyatların tutarı yoktu. Satılanlar kendininkini `keep
 #### `public_offers(const Request &)` -> Response
 Açılış sayfası için `GET /api/billing/offers` rotası. Hesap gerekmez. Ödemeler kapalıyken ya da satılan hiçbir planın fiyatı yokken `{enabled:false}`, aksi halde `{enabled:true, intervals, offers}` yanıtlar; burada `intervals` planı interval listesine eşler.
 
+#### `link(const Request &)` -> Response
+Bir ödeme bağlantısının sayfası için `GET /api/billing/link?id=txn_...` rotası; kimsenin giriş yapması gerekmez. Ödemeler kapalıyken 404 `payments_off`, yoksa çalışan ortamda `payment_link::look` ([bölüm 3](part-3.md)). Artık hiçbir şey satılmıyorken de sürer: başarısız olmuş bir yenilemenin yine de ödenmesi gerekir.
+
 #### `struct Unpaid`
 Bir hesabın planının üstünde kullanıp ödemediği: `cents` (tamamı), `taken_back` (banka üzerinden geri dönen kısmı, onu bir kart yeniden ödeyemez), `asking` (Paddle tahsilatlardan birine henüz yanıt vermedi, ödenmiş olabilir).
 
@@ -367,16 +370,41 @@ Bir ortamda çalışan ödemeler: milisaniye olarak `started` (her hesap bir kez
 Dakikada bir: `usage::told_until`, sonra yüzer hesap için `usage::measure`, değişeni `note` yazar. Bir aralığın ilk turu her sunucunun sayılarını ister. O tamamlanana kadar hiçbir şey tahsil edilmez ve durdurulmaz; 20 dakika sonra adminler ScyllaDB'nin beklendiğini duyar. Yarıda kalan bir tur yeniden yapılır. Hesapların kuralları değişecekse true: kullanımın artık fiyatı vardır ya da bir sunucu payını söylemiştir.
 
 #### `note(...)` (özel)
-Bir hesabın her sunucusu için `seen` değerinden bu yana yeni olan. `money::counts_since`, sunucu en son duyulduğundan beri (`seen_at`, o zamandan beri bir şey yapmamış hesapta `billing_servers.told_at`) ödemelerin çalıştığını söylerse ortamın `counted` değerine gider, yoksa ücretsiz kalır. Bir sunucu başlangıçtan bir dakika sonrasından itibaren sayılır (`kMargin`): saatler biraz farklıdır ve kullanım birkaç saniye bellekte bekler. Hesap başına tek sıra (`db::line_up`), aralık bittiyse hiçbir şey yazılmaz.
+Bir hesabın her sunucusu için `seen` değerinden bu yana yeni olan. Adminin attığı ve sunucunun sonradan geri aldığı (`Told::at_most`) görülmüş kullanım değildir, önce `seen`'den düşer. `money::counts_since`, sunucu en son duyulduğundan beri (`seen_at`, o zamandan beri bir şey yapmamış hesapta `billing_servers.told_at`) ödemelerin çalıştığını söylerse ortamın `counted` değerine gider, yoksa ücretsiz kalır. Bir sunucu başlangıçtan bir dakika sonrasından itibaren sayılır (`kMargin`): saatler biraz farklıdır ve kullanım birkaç saniye bellekte bekler. Hesap başına tek sıra (`db::line_up`), aralık bittiyse hiçbir şey yazılmaz. ScyllaDB varken bir sunucunun hâlâ admini bekleyen ayı dışarıda kalır (`undecided_of`), `rest` onun yerine orada fiyatı olanı sayar.
 
 #### `waiting_of(...)`, `tell_late(...)` (özel)
-Başlangıçtan beri her şeyi söylememiş üyeler. Hesaptaki payları limitlerin dışında bırakılır. Yaşayan ve 20 dakika geciken bir üyeyi adminler duyar.
+Başlangıçtan beri her şeyi söylememiş üyeler. Hesaptaki payları limitlerin dışında bırakılır. Yaşayan ve 20 dakika geciken bir üyeyi adminler duyar; önceden her şeyi söyleyip artık susanı da, main üzerinden de ScyllaDB ile de. `heard_since`, bu sunucunun onları en son ne zaman duyabildiğidir: ScyllaDB'siz geçen süre onların sessizliği değildir. Ödemeler kapalıyken `look_for_late`, main'e hiçbir şey söylemeyen sunucuları arar; bir planın yeri hepsinde birlikte sayılır.
 
 #### `measure_one(database, user_id)`
 Aynısı tek bir hesap için hemen, ondan bir şey tahsil edilmeden önce.
 
 #### `priced(...)`, `rest(...)`
 `priced`, bir ortamda fiyatı olandır, sunucu sunucu. `rest` limitler içindir: her sunucuda ücretsiz olan ve bekleyen sunucular. İkisi de dolar değil sayıdır; böylece daha çok sayılan bölgeler, ücretsiz kısım için de, şimdiki halleriyle sayılır.
+
+#### `servers_of(database)`, `rows_kept(...)`, `keep(...)` (özel)
+`billing_servers`, `network_members` ve ayrılmış adlardan `steps::Servers`: bu sunucu kendi adıyla, ScyllaDB yoksa hangi sunucuların sayıldığıyla (`counts_from`). `rows_kept`, bir hesabın bir aydaki satırlarını, boş addaki satırı bu sunucununkine katılmış olarak okur; `keep` bir satırı, bu sunucu için onun yanında boş addakini de yazar. `name_rows` bunu, önceki bir sürümün yazdığı satırlar için her başlatmadan sonra bir kez yapar.
+
+#### `start_counting(...)` (özel)
+ScyllaDB yoksa: ilk tam turu ölçülen bir sunucu bundan sonra sayılır, o zamana kadar söylediği ücretsiz kalır. Ondan önce bir tur kuralların dışında tutulmuş olmalıdır. Satırları öteki sunuculara bundan sonra gider.
+
+#### `rename(database, from, to)`
+Bu sunucu başka bir ad alır (`network.cpp`, admin tarafının kurulumu): satırları aynı transaction'da oraya gider. Önce ayarları tutar; `note` onları okumak için tutar ve sayıları başka bir adla okunmuş hesabı bırakır.
+
+#### `write_off(...)`, `had_price(database, server, since)`, `refresh_later(user_id)`
+`write_off`, bir ayın sayılarını fiyatsız görülmüş sayar; adminin attığı ya da geldiğinde fiyatı olmayan kullanım için. Bunu `had_price` söyler: sunucu `since` anına kadar her şeyi söylemişti, o zaman sayılıyordu ve şimdiki ödemeler çalışıyordu. `refresh_later`, bir hesabı `for_moved` listesine koyar.
+
+### `include/ansekai/billing/steps.hpp` ve `src/billing/steps.cpp` — bunun kuralları, veritabanı olmadan
+
+`Servers`, `Paid`, `Kept`, `Step`: aşağıdaki fonksiyonların ağdan, ödemelerden ve saklanan bir satırdan istediği. `billing_test.cpp` onları küçük bir ağın ayları üzerinde çalıştırır.
+- `step_of(servers, server, kept, told)`: sayılarda ne yeni, bir üyeliğin ilk sayıları mı, geç mi kaldılar. Bu sunucunun kendi sayıları hiçbir zaman yeniden başlamaz. Aralarında bir saniyeden az olan iki katılma anı tek üyeliktir: başka bir main'e kopyalanmıştır.
+- `count(...)`: ondan sonraki satır. Yeni olanın, sunucu en son duyulduğundan beri ödemeler çalıştıysa ve sunucu sayılıyorsa fiyatı vardır.
+- `unnamed(kept)`, `fold(named, unnamed, joined)`, `to_fold(...)`: bundan önceki sürümlerin okuyup yazdığı boş addaki satır. Hangi sunucunun olduğunu onun katıldığı anla söyler, başka bir main ona dokunmaz.
+- `renamed(kept, before)`: başka bir ad altındaki satır, o adı önce taşıyan bir sunucunun kullandığının üstüne.
+
+### `include/ansekai/billing/use_page.hpp` ve `src/billing/use_page.cpp` — Network sayfasında sunuculardaki kullanım
+
+- `GET /api/admin/network/usage`: `overMain`, `payments`, `servers` (`toldAt`, `countsFrom`), `apart` (bekleyenler, `member_store::apart`), `over` ve `overCount` (`usage::over_plan`, en çok yüz).
+- `POST /api/admin/network/usage/decide` `{server, account, kind, dollars, through}`, sözleri buradan gelen kritik bir eylem. `dollars`, adminin gördüğüdür: şimdi bekleyen bunun dörtte biri ve 20 dolar fazlasını geçiyorsa geçirmek 409 `use_changed` verir. Orada bir şey yoksa 404 `nothing_waits`. Atılan ya da geldiğinde fiyatı olmayan (`Apart::heard` ile `had_price`) `write_off`'tan geçer. Hesabın kuralları aynı transaction'da yazılır: limitler onu saydıkları anda ücretsiz olduğunu bilir.
 
 #### `keep_used(database, user_id)`
 `set_account_limit`, daha düşük bir limit yazılmadan önce kullanıcı satırının kilidi altında çağırır. Her açık ayın şu ana kadar planın üstünde kullandığını `overage_floors`'a yazar (`GREATEST` büyük olanı korur). Böylece daha düşük bir limit yalnızca kendisinden sonrasını tutar; öncesinde kullanılan, bir sonraki tahsilat ne zaman gelirse gelsin borç olarak kalır.
@@ -498,6 +526,7 @@ Bütün rotaları kaydeder, hepsi `RouteMode::Blocking` (veritabanında ya da Pa
 |---|---|---|
 | GET | `/api/billing` | `state` |
 | GET | `/api/billing/offers` | `public_offers` |
+| GET | `/api/billing/link` | `link` |
 | POST | `/api/billing/checkout` | `checkout` |
 | POST | `/api/billing/cancel` | `cancel(request, true)` |
 | POST | `/api/billing/resume` | `cancel(request, false)` |

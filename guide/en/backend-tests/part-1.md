@@ -108,6 +108,12 @@ Puts three more plans into memory with `set_plans`. Proves: a paid plan with the
 #### `balances()`
 `pay_oldest_first(owed map, balance)` spends a prepaid balance on the oldest month first. With owed {2026-12: 500, 2026-10: 300, 2026-11: 400} and balance 500, it pays all 300 of October and 200 of November, nothing for December. A balance of 5000 pays everything; 0 pays nothing (empty map); negative (-200) pays nothing. The returned map holds only what was paid per month.
 
+#### `moves()`, `moves_from_the_release_before()`, `moves_with_another_moment()`, `names()`, `old_copies()`, `rollbacks()`, `first_days()`
+The rules of `ansekai/billing/steps.hpp` over `Bill`, the rows of one account in one month with the servers of a small network. `round(...)` is what the main does when each server says how much it counted, `round_before(...)` what 1.25 does with the same rows. A main with 100 runs and a node with 30 are 130 on the bill, whatever happens then: the node becomes the main and the main comes back, with the rows a release before wrote, with a moment of joining that lost its fractions; the main gets another name, also one that a server had before it; a server comes out of an old copy and says less; the main goes back to the release before and comes again, several times. What a server told until its first whole round is seen and free.
+
+#### `brakes()`
+`usage::brake::look`: a day and an hour of the rate at once for an account that did little, no more than the rate however often a row comes, all of it for a server that was away, nothing for a month that is long over, and numbers nobody can count to are refused.
+
 #### `outcomes()`
 `charge_outcome(http status)` returns `Outcome::Charged` for 200 and 201, `Outcome::Unknown` for 0 (no answer), 408 (time out) and 502 (Paddle failure) because Paddle may already have charged and it has no idempotency keys, so the charge is not sent again blindly; and `Outcome::Refused` for 400 and 429, where Paddle answered and charged nothing, so asking again is safe.
 
@@ -150,7 +156,7 @@ Does the whole setup, then runs, then cleans up.
 4. Starts fake services in threads: fake Google (`FakeGoogle` on `GOOGLE_PORT`), the fake Paddle (`billing.start_paddle()`), the alerts receiver (`alerts.start_receiver()`), `operations.start_fake()`, the fake itch.io (`jams.start_itch()`), the fake Amazon (`amazon.start_amazon()`), and the fake SMTP server (`FakeSmtp` on `SMTP_PORT`, daemon threads). It sets `allow_reuse_address` on `socketserver.ThreadingTCPServer` so ports can be reused quickly.
 5. Creates two `FaultProxy` objects in `proxies`: one in front of PostgreSQL (port `DATABASE_PROXY_PORT` to 5432) and one in front of ScyllaDB (`SCYLLA_PROXY_PORT` to `SCYLLA_PORT`). The server connects through them so fault tests can cut or hang the databases.
 6. Builds `environment`: a copy of `os.environ` plus `DATABASE_URL` (through the proxy), `ANSEKAI_PORT`, `ANSEKAI_PUBLIC_URL`, `ANSEKAI_FRONTEND_SECRET`, `ANSEKAI_SETUP_TOKEN` (the setup of the main asks for it), `ANSEKAI_NODE_NAME` (the main is known by its own URL), the Google client id/secret and token/keys URLs pointing at the fake Google, `ANSEKAI_LOGIN=true` (a developer's `.env` may close signing in), SMTP settings that point to the fake mail server (so tests never use the real one), `ANSEKAI_STATUS_MINUTE=1` and `ANSEKAI_GUEST_SWEEP=1` (speed up counters and idle guest cleanup), and the dicts from `billing.environment()`, `alerts.environment()`, `operations.environment()`, `metrics.environment()`, `faults.environment()` and `game_mail.environment()` (the mail accounts of games lead to the mail server of the tests, `ANSEKAI_MAIL_TEST`), and `amazon.ENVIRONMENT` (the addresses of ours send to the Amazon of the tests). It also sets `ANSEKAI_ADMIN_SECOND_STEP=false` (the admin of the tests signs in with a password alone; `test_second_factor` sets the step up by hand) and `ANSEKAI_SECRET_KEY_FILE` to `SECRET_KEY`, a file in the temp folder, so the secrets of `site_settings` are locked in the tests too.
-7. Release settings: a temp directory (`ANSEKAI_RELEASES_PATH`, `ANSEKAI_RELEASE_STATE`, `ANSEKAI_RELEASE_KEYS`, `ANSEKAI_UPDATE_PATH`, `ANSEKAI_ROLLOUT_CHECK=1`, `ANSEKAI_MEMBERS_FILE`).
+7. Release settings: a temp directory (`ANSEKAI_RELEASES_PATH`, `ANSEKAI_RELEASE_STATE`, `ANSEKAI_RELEASE_KEYS`, `ANSEKAI_UPDATE_PATH`, `ANSEKAI_COPIES_PATH`, `ANSEKAI_ROLLOUT_CHECK=1`, `ANSEKAI_MEMBERS_FILE`).
 8. TLS: runs `openssl req -x509 ... prime256v1 ... -days 1 -subj /CN=localhost` to make a throwaway certificate and key, then sets `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY`, `ANSEKAI_TLS_PORT`, `ANSEKAI_TCP_PORT`, `ANSEKAI_UDP_PORT`, `ANSEKAI_GOSSIP_PORT`, `ANSEKAI_PEER_PORT`, `ANSEKAI_INSECURE_NETWORK=true` ("Every server of the tests is plain HTTP on this machine"), and the ScyllaDB hosts (empty when `WITH_SCYLLA` is false), port and keyspace.
 9. Storage: temp directories for `ANSEKAI_STORAGE_PATH` and `ANSEKAI_CACHE_PATH`, and `ANSEKAI_CACHE_MEMORY=3` (megabytes, small enough for tests to fill).
 10. Copies the environment into `server_environment` (so tests that start nodes reuse it), starts the server with `subprocess.Popen([sys.argv[1]], env=environment)`, records `server_process["pid"]` and `server_process["process"]` (a test that kills the main starts another one and stores it there).
@@ -374,6 +380,9 @@ Payments off, on, off and on again, three times in a moment too. An account that
 #### `test_paddle_hangs(admin, path)`
 The Paddle of the tests takes calls and says nothing (`paddle["answering"]` cleared, `paddle["holding"]` is the path it holds). Forty requests for the public prices answer within four seconds with what is kept beside the prices, and without prices when nothing is, an account is served meanwhile, and the prices come back with Paddle. Then ten top-ups at once: three wait, seven get 503 `paddle_busy` at once, and everybody else is served.
 
+#### `test_payment_links(admin, path)`
+`GET /api/billing/link` as somebody with a link sees it. What isn't an id of a transaction never reaches the Paddle of the tests. A renewal that failed says whose it is with the first letter of the email, to the owner that it is theirs, and asks Paddle once for thirty seconds. Paid and canceled ones say so. A transaction whose custom data names a victim still shows the account of its customer, one a browser made for no customer of ours isn't opened. The sandbox and production don't mix, payments that are off open nothing, the words of Paddle stay in the log. While Paddle hangs two wait, the third hears 503 at once and somebody who is signed in still buys. One address gets ten looks a minute and all strangers together thirty. After that somebody new still opens a single link, up to thirty times more, and an account with a subscription has looks of its own.
+
 #### `test_payments_of_many(admin, path)`
 1500 accounts with use: turning payments off and on answers within seconds, the server answers everybody while the accounts are measured, and what they used until then has no price. Then they are deleted at different moments while the server writes the rules of each of them, and it goes on.
 
@@ -385,6 +394,9 @@ Needs ScyllaDB. `UseOfMember` is a server the test plays that writes rows of use
 
 #### `test_use_of_two_rows(admin, path)`
 Needs ScyllaDB. A server that ran loops is forgotten, the one that joins under its name only serves reads and goes back to 1.18: the row about loops in ScyllaDB is of the one before and counts once. Runs within the plan are free on both together.
+
+#### `test_use_that_waits_with_scylla(admin, path)`
+Needs ScyllaDB. A member joins and tells nothing, like a server nobody gave the address of ScyllaDB: the admins hear since when. Then six hundred dollars of it wait in `usage_apart`, and the member tells the same numbers to ScyllaDB: they are on no bill and in no limit, also after the admin threw them away, and what comes on top counts. Then the member says nothing anymore and the admins hear of it.
 
 #### `test_use_counted_twice(admin, path)`
 Needs ScyllaDB. The main starts with a row that 1.19.0 counted twice while gossip hears nothing of the server: nothing changes until its build is known, then what came twice is gone. A server on a build of now that tells less than was seen keeps what was counted.
@@ -459,7 +471,7 @@ Makes a `UdpLink` and replaces its socket with one bound to a given local source
 | `AMAZON_PORT` | 4149 | Fake Amazon SES, in `amazon.py` |
 | `DATABASE_PROXY_PORT`, `SCYLLA_PROXY_PORT` | 4117, 4118 | Fault proxies in front of PostgreSQL and ScyllaDB |
 | `SCYLLA_PORT` | 9142 (env `E2E_SCYLLA_PORT`) | Dev ScyllaDB container port |
-| `E2E_NO_SCYLLA` | env | Without ScyllaDB the server keeps logs and usage itself; network tests need it |
+| `E2E_NO_SCYLLA` | env | Without ScyllaDB the servers share usage over the main and keep logs themselves; the tests that need one are left out |
 | `SLOWER` | env `E2E_SLOWER`, default 1 | A server built with a sanitizer runs a few times slower, a time it must keep grows by this; `backend-ci.sh` sets 3 for TSan and ASan |
 | `E2E_ONLY` | env | Pick a test by name |
 | `ANSEKAI_STATUS_MINUTE` | 1 | Status counts every second in tests |

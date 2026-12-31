@@ -104,7 +104,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 
 - Bellek: `Config` nesnesi (`main.cpp`'de yapılır, sonra referansla paylaşılır), `ThreadPool` kuyrukları (`lanes_`, `groups_`, `turns_`, `queued_`), her `Places`'in sayaçları (yerleriyle paylaşılır), her `Allowance`'ın hesapları, `thread_loop` çağıran her thread için bir `thread_local tsunagi::Loop`, watchdog'un `answered` bayrağı ve başlangıç zamanı (`run` içindeki yerel değişkenler).
 - Process ortamı: `load_env_file` buraya `setenv` ile yazar.
-- Dosyalar: `load_env_file` bir `.env` dosyası okur. Birçok `Config` alanı yoldur (`releases_path`, `release_state_path`, `release_keys_path`, `update_path`, `os_updates_path`, `members_path`, `storage_path`, `cache_path`); core yalnızca string'i tutar, hiçbirini açmaz.
+- Dosyalar: `load_env_file` bir `.env` dosyası okur. Birçok `Config` alanı yoldur (`releases_path`, `release_state_path`, `copies_path`, `release_keys_path`, `update_path`, `os_updates_path`, `members_path`, `storage_path`, `cache_path`); core yalnızca string'i tutar, hiçbirini açmaz.
 - Veritabanı: yok. `Config` yalnızca `database_url` string'ini taşır.
 - Çalıştırmalar arasında hiçbir şey saklanmaz.
 

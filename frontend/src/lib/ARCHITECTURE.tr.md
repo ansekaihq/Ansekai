@@ -100,8 +100,8 @@ GET /api/admin/hero -> savedScenes(hero): kaydedilenler + sitenin yeni gelen sah
 ### 4. Ödeme
 
 ```
-checkout-form.tsx / balance-view.tsx
-   loadPaddle(env, token)  -> cdn.paddle.com'dan <script> (bir kez)  -> Paddle.Initialize({eventCallback})
+checkout-form.tsx / balance-view.tsx / pay-form.tsx (bir maildeki ödeme bağlantısı)
+   loadPaddle(env, token)  -> önce ?_ptxn= adresten çıkar -> cdn.paddle.com'dan <script> (bir kez)  -> Paddle.Initialize({eventCallback})
    onPaddleEvent(listener) -> checkout.loaded / checkout.updated duyar (toplamlar)
    Paddle.Checkout.open(...)   kart Paddle'a gider, bu siteye asla gelmez
 ```
@@ -148,7 +148,7 @@ Yok. Sunucu dosyaları Next'in istek işlemesi içinde çalışır ve paylaşıl
 | `getRegions`, `getOAuthRequest` | OK değilse boş değer veya `null`; ağ hatasında fırlatır. |
 | `publicOffers` başarısız | `null`; satıştaki her plan kendi fiyatıyla görünür. |
 | Planlardan önceki bir sunucu | `site.plans` ve `user.planInfo` yoktur: kart yok, arama motorlarına teklif yok, `ownPlan` ad yerine id verir. Hiçbir sayfa bozulmaz. |
-| Paddle script'i başarısız | `loadPaddle` reddeder ve `loading`'i sıfırlar, yeniden deneme çalışır. Script yüklenir ama `window.Paddle` yoksa `loading` sıfırlanmaz. |
+| Paddle script'i başarısız | `loadPaddle` reddeder ve `loading`'i sıfırlar, yeniden deneme çalışır. Script `window.Paddle` olmadan yüklenirse de aynısı olur. |
 | Sahneler için hiçbir şey kaydedilmemiş ya da yalnızca bu sürümde olmayan adlar var | Sitenin kendi sahneleri, en azından ilki. |
 | Dünyası olmayan bir sayfa | `worldOf` fırlatır, derleme durur. |
 | Ping başarısız | `timePing` ve `measure` `null` verir. |
@@ -172,6 +172,7 @@ Neyi denetler:
 - `hero.ts`, yöneticinin değerlerini bir `<style>` ve bir `<script>` içine koyar: oraya yalnızca UUID'ler, `#` ve altı hex harften oluşan bir renk ve 0 ile 100 arası bir sayı girer, `heroPick` de `<` karakterini kaçırır. Sunucu kaydetmeden önce aynısını denetler.
 - `markdown.ts` ham HTML'i kaçırır ve `safeSrc` ile `safeHref` izin listeleri kullanır.
 - `fetchSite` dil olarak sadece `"en"` veya `"tr"` kabul eder.
+- Paddle.js, onu yükleyen her sayfada `?_ptxn=` ile yazılan işlemi açar. `loadPaddle` onu script çalışmadan önce adresten çıkarır; bir işlemi bilerek yalnızca `/pay` açar, kimin olduğunu söyledikten sonra.
 - Paddle.js sadece `https://cdn.paddle.com/paddle/v2/paddle.js` adresinden yüklenir; kart Ansekai'ye hiç gelmez.
 - `countryCodes` Küba, İran, Kuzey Kore ve Suriye'yi dışarıda bırakır.
 - `server-only` import'ları `auth.ts` ve `site.ts`'in istemci paketine girmesini engeller.

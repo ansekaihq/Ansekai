@@ -473,6 +473,9 @@ A byte every 20 ms doesn't make the time longer, silence neither, and a connecti
 #### `members_rest()`
 The third call in a row without an answer lets a member rest, an answered one starts the count again, and another member isn't touched.
 
+#### `older_builds()`
+`protocol::is_older` with versions, with the number of a release behind them, and with texts that are no version.
+
 #### `certificates()`
 A number, null, a list or an object in any field of a certificate makes it none, without an exception. `certify` with a certificate of the year 2100 before it gives one that is a second later.
 

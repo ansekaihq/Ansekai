@@ -79,6 +79,16 @@ State (durum):
 
 Çizim (render): bir "köprü" resmi (uygulama işareti, bir tel üzerinde kilit, Ansekai işareti), `words.title` içindeki `{app}` yerine kalın uygulama adının konduğu bir başlık, chip'ler (etiket ve "ana makineye döner"; `words.returns` içindeki `{host}` yerine `detail.client.redirectHost` konur), bir giriş metni, giriş yapmış hesap (ad veya e-postanın ilk harfi), `role="switch"` checkbox'larıyla scope grupları, oyunlar bölümü (kullanıcının oyunu yoksa `words.noGames` gösterir; varsa iki düğmeli bir radyo grubu ve "bazı" için her oyuna bir chip), `words.unverified` uyarısı (uygulama doğrulanmamıştır), hata satırı ve iki düğme. Uç durum: avatar `detail.user.name || detail.user.email` kullanır.
 
+### `Ansekai/frontend/src/app/pay/` — bir ödeme bağlantısının sayfası
+
+`https://<site>/pay`, Paddle'daki varsayılan ödeme bağlantısıdır; Paddle maillerinde arkasına `?_ptxn=<işlem>` koyar. Burada kimse giriş yapmaz.
+
+#### `PayPage`, `Payment` (`page.tsx`)
+Server component'ler. İşlemi `_ptxn` ya da `payment` parametresinden, dili `lang`'den (yoksa sitenin dili) okur, `getPaymentLink` ile backend'e sorar ve ikisini `PayForm`'a verir. `robots` arama motorlarını dışarıda tutar.
+
+#### `PayForm({ id, link, words, names, language, email })` (`pay-form.tsx`)
+Client component. `open` olmayan bir bağlantı, durumuna göre bir başlık ve bir cümle gösterir ve Paddle'dan hiçbir şey yüklemez. Açık olan önce ödemenin kimin olduğunu söyler: senin, e-postasının ilk harfiyle bir hesabın ya da bu sitede kimsenin; sorular için satanın adresiyle birlikte. Sonra adresteki `_ptxn`'i `payment` yapar, böylece sayfa yeniden yüklenince de çalışır ve Paddle.js onu kendiliğinden açmaz; ve işlemi `paddle-payment` öğesinde açar (`inlineCheckout`). `checkout.completed` teşekkürü, `checkout.error` Paddle'ın bunu açamadığını yeniden deneme düğmesiyle gösterir. Sandbox'ta bir satır, gerçek para çekilmediğini söyler.
+
 ### `Ansekai/frontend/src/app/connect/page.tsx` — /connect sunucu sayfası
 
 Server component. `metadata` ayarlar (başlık "Connect an app · Ansekai", `robots: { index: false }` ile arama motorları atlar).

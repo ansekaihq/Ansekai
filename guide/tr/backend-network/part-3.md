@@ -1,4 +1,4 @@
-# backend-network — bölüm 3: quic_client.cpp, releases.cpp, rollouts.cpp, updating.cpp
+# backend-network — bölüm 3: quic_client.cpp, releases.cpp, copies.cpp, rollouts.cpp, updating.cpp
 
 ## Bu bölüm ne anlatıyor
 
@@ -209,7 +209,7 @@ Göndermenin tek yolu. Mutex altında `alive` ve bekleyenlerin `kMaxWaiting`'i (
 
 Her üye, en yeni imzalı sürümünü diğer üyelere sunar. Burada hiçbir şeye soran taraf güvenmez: `release.sh` imzaları kendi root anahtarına karşı kendisi doğrular. Dosya ayrıca main'in rollout'unun çağırdığı node tarafındaki "take" route'larını da içerir. Route'lar `ansekai::network::releases::add_routes` ile eklenir (`main.cpp` tarafından çağrılır).
 
-Sabitler: `kKeyHeader = "X-Ansekai-Network-Key"` (ağ anahtarını taşıyan header) ve `kPieceBytes = 256 KiB` (bir paketin tek okuma boyutu).
+Sabitler: `kKeyHeader = "X-Ansekai-Network-Key"` (ağ anahtarını taşıyan header).
 
 #### `file_text(path)`
 
@@ -240,10 +240,6 @@ Hiçbiri yoksa hiçbir şey döndürmez, route 404 ile cevap verir.
 
 Route `GET /api/network/release`. Header'ı `network::is_network_key` ile kontrol eder (değilse 403 `wrong_key`). Manifest'i, imzasını, sürüm anahtarları dosyasını (`config.release_keys_path`) ve onun imzasını okur. Biri eksikse: 404 `no_release`. Aksi halde `{manifest, signature (hex), keys, keysSignature (hex)}` JSON'unu döndürür. Manifest tam metin olarak gönderilir, çünkü imza tam baytları kapsar. Mod: Blocking (dosya okuduğu için bir pool thread'inde çalışır).
 
-#### `class Package` (stream edilen dosya cevabı)
-
-Büyük bir dosyanın belleğe alınmadan parçalar halinde gönderilmesi için `http::Exchange` arayüzünü uygular. Yapıcı dosyayı açar. `finish(answer)`, içerik türü `application/gzip` ve bilinen uzunlukla cevap verir. `read(piece)`, bloklayan thread havuzuna en fazla 256 KiB okuyan bir iş gönderir, sonra olay döngüsüne geri post eder (`context_.loop.post`) ve `piece` fonksiyonunu baytlarla çağırır. Havuz işi kabul etmezse `piece({})` çağırır (boş parça bağlantıyı bitirir). Erken biten bir dosya boş bir parça üretir, böylece istemci bozuk bir cevap görür (uzunluğu uyuşmaz). İş nesneyi canlı tutsun diye `enable_shared_from_this` kullanır; iş bir `http::Returning` de tutar, böylece loop'un thread'i onu bekler. İşin şeridi yoktur: sunucunun kendisinindir.
-
 #### `package(request, context, config)`
 
 Route `GET /api/network/release/package?name=...` (bir stream route'u). Ağ anahtarını kontrol eder (403 `wrong_key`). İsim `ansekai-[A-Za-z0-9._-]+\.tar\.gz` ile eşleşmeli ve `..` içermemelidir (aksi halde 400 `invalid_package`); böylece releases klasörünün dışındaki hiçbir dosyaya ulaşılamaz. `releases_path` altındaki dosyanın boyutunu alır (yoksa 404 `no_package`). Bir `Package` exchange'i döndürür.
@@ -263,6 +259,15 @@ Route `GET /api/network/release/take`. Yalnızca main'den (aksi halde 404). `upd
 #### `releases::add_routes(router, config)`
 
 Şunları kaydeder: `GET /api/network/release` (Blocking), `POST /api/network/release/take` (Blocking), `GET /api/network/release/take` (Blocking) ve stream route'u `GET /api/network/release/package`. Lambda'lar `config` nesnesini referansla yakalar, bu yüzden `config` sunucu kadar yaşamalıdır.
+
+### `backend/src/network/copies.cpp` — kilitli kopyaları veren route'lar
+
+`ansekai-backup` her gece bu sunucunun sahibinin anahtarı için kilitlenmiş bir kopyasını `config.copies_path` içine bırakır: `<numara>.age`, hakkında söylenen `<numara>.json` ve imzası. Kopya saklayan sunucular her saat burada sorar (`ansekai-copies`). Bu sunucu bir kopyayı açamaz, değiştiremez, yapamaz ve söylediğine inanılmaz: soran, imzayı sahibinden aldığı bir anahtarla kontrol eder.
+
+- `is_number(text)`: on rakam, başka hiçbir şey. Yalnızca rakamlardan oluşan bir ad klasörden çıkamaz.
+- `refused(request, what, rule)`: ağ anahtarı olmadan 403 `wrong_key`, bir üyenin ihtiyacından sık soran adrese `retryAfter` ile 429. Anahtar her üyededir, içine girilmiş olan böyle tutulur.
+- `list(request, folder)`: `GET /api/network/copies`, `{"copies": [{"copy": "<metin>", "signature": "<hex>"}]}`, en yeni önce. Metin bayt bayt gider, imza tam onun üzerindedir. 4 KB'ı aşan, imzası olmayan ya da JSON olmayan etiket atlanır. Kopyası olmayan sunucu boş liste verir.
+- `file(request, context, folder)`: `GET /api/network/copies/file?number=`, kilitli dosya stream olarak (`http::stream_file`). Sayı olmayan her şey için 400 `invalid_copy`, 404 `no_copy`, ve adres ya da herkes birlikte izin verilen kadarını alırken `busy`; yer, cevap bitince ya da bağlantı gidince geri verilir.
 
 ### `backend/src/network/rollouts.cpp` — main'in bir sürümü node'lara taşıyan döngüsü
 
@@ -420,7 +425,10 @@ Deadline'ı daha erkene çeker. `network.cpp` içindeki admin route'ları taraf�
 | receive buffer | 65536 bytes | tek UDP okuması |
 | poll wait | max 1000 ms | worker'ın en uzun uyuyabildiği süre |
 | `kKeyHeader` | `X-Ansekai-Network-Key` | release route'ları için ağ anahtarını taşıyan header |
-| `kPieceBytes` | 256 KiB | bir paketin tek okuması |
+| `kPieceBytes` (`http/file_stream.cpp`) | 256 KiB | bir paketin ya da kopyanın tek okuması |
+| `kListsOfAddress`, `kFilesOfAddress` | saatte 240, 30 | bir adresin kilitli kopyalardan istediği |
+| `kDownloadsOfAddress`, `kDownloads` | 2, 16 | aynı anda giden kopyalar, bir adrese ve herkese |
+| `ANSEKAI_COPIES_PATH` | `/var/backups/ansekai-out` | `config.copies_path` |
 | `kSteadyChecks` | 30 | bir node'un bitmiş sayılması için gossip'in onu üst üste kaç kontrolde bu sürümde gösterdiği |
 | `kMaxWave` | 50 | aynı anda istenen en çok node |
 | `kMaxCanaryMinutes` | 10080 | bir hafta |

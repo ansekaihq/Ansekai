@@ -211,6 +211,16 @@ Until 1.25.0 the prices stood in the env file. At the start of a main, for each 
 #### `learn(database, environment, read)`
 Writes what Paddle said of prices beside them, when it is new. The row of the settings is held while it does.
 
+### `backend/src/billing/payment_link.cpp` — what the page of a payment link may know
+
+Header `backend/include/ansekai/billing/payment_link.hpp`. Anybody can type a link or send one around, so the answer says only what the page needs and asks Paddle as little as possible.
+
+#### `look(request, environment, client_token)`
+The steps, in this order: an id that isn't `txn_` and 26 small letters or digits is 404 `link_not_found` and never reaches Paddle. A transaction somebody just looked at comes out of `known` (`kKnownFor`). `may_ask` counts who is signed in and has a subscription for himself, a stranger never uses that up. The others are counted by their address first and then all together; when that is used up each line (`limits::line_of`) still has one, up to as many again (429 `too_many_links`). One of `kAsking` places, or 503 `paddle_busy`; they aren't the ones of `paddle::Place`, so strangers never hold up somebody who buys. Then `GET /transactions/<id>`: 404 and 400 are `link_not_found` and kept too, anything else that isn't 200 is 502 `paddle_error` without the words of Paddle, which may tell about the key. The answer is `{environment, clientToken, state, account, yours}`; `state` is `open`, `paid` or `canceled`.
+
+#### `read(transaction, environment)`, `whose(one, customer, environment)`
+The account comes from the customer of the transaction (`billing_customers`), as `o•••@example.com`. The custom data proves nothing: a browser writes it. A transaction that a browser made (`origin` is `web`) for a customer this server doesn't know is no link of this site.
+
 ### `backend/src/billing/plan_routes.cpp` — the page Plans of the admin side
 
 | Method | Path | What it does |
@@ -249,6 +259,8 @@ The words of the mails in English and Turkish: what a save changes, every number
 |---|---|---|
 | `kTimeoutSeconds` | 20 | Total time out of one Paddle API call |
 | `kPlaces` | 3 | Requests that wait for Paddle at once |
+| `kOfOne` / `kOfAll` / `kOfLate` | 10 / 30 / 30 | Payment links that are looked up at Paddle in a minute: for one address or one account with a subscription, for all strangers together, and one for each line once those are gone |
+| `kAsking` / `kKnownFor` | 2 / 30 s | Payment links that wait for Paddle at once, and how long an answer is kept |
 | `kSignatureTolerance` | 300 s | Largest clock difference accepted for a webhook signature (both directions) |
 | Sandbox base URL | `https://sandbox-api.paddle.com` | Used unless `ANSEKAI_PADDLE_API_URL` is set |
 | Production base URL | `https://api.paddle.com` | Used unless `ANSEKAI_PADDLE_API_URL` is set |

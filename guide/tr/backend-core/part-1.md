@@ -117,13 +117,14 @@ Zamanlayıcılar (hepsi saniye cinsinden, testler bunları kısa yapar)
 Sürümler ve güncellemeler (diskteki yollar)
 - `releases_path`: bu sunucunun sahip olduğu sürüm paketleri. Üyeler bunları buradan alır.
 - `release_state_path`: `release.sh`'nin buraya kurduğu şey (manifest'i ve gördüğü sıra numaraları).
+- `copies_path`: `ansekai-backup`'ın, saklayan üyeler için bıraktığı, bu sunucunun kilitli kopyaları.
 - `release_keys_path`: kök anahtarla imzalanmış sürüm anahtarları listesi.
 - `update_path`: `release.sh` güncellemeyi buradan ister ve bu sunucu kaç odanın kaldığını buradan bildirir.
 - `os_updates_path`: `ansekai-os-check`, sistemin kaç güvenlik güncellemesinin beklediğini buraya yazar.
 - `members_path`: diğer üyelerin adresleri. `ansekai-firewall`, gossip'i ve üye çağrılarını yalnızca bu adreslere açar.
 
 ScyllaDB (kullanım ve loglar için çoğaltılmış veritabanı)
-- `scylla_hosts`: boşsa kullanım ve loglar bu sunucuda kalır.
+- `scylla_hosts`: boşsa loglar bu sunucuda kalır ve kullanım ağın main'i üzerinden paylaşılır.
 - `scylla_port`, `scylla_keyspace`, `scylla_replication` (her datacenter'da her satırın kopya sayısı, gerçek bir cluster için 3), `scylla_datacenter` (boşsa sürücü seçer).
 - `scylla_user`, `scylla_password`: kümenin girişi; Ağ sayfasında yazılan ondan önce geçerlidir. Kullanıcının keyspace'i ve tablolarını yapma hakkı olmalıdır.
 - `scylla_ca`: kümenin sertifikasını imzalayan sertifikanın PEM dosyası, TLS'yi açar. Bu küme için yapılmış bir CA kullanın.
@@ -321,7 +322,7 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ITCH_URL` -> `itch_url`, `https://itch.io`. Testler onu kendi itch.io'larına yönlendirir.
 - `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY` (boş), `ANSEKAI_TLS_PORT` (4443).
 - `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600, `ANSEKAI_FILE_CHECK` 86400: hepsi en az 1. `ANSEKAI_KEEP_DELETED` 172800: 0 olursa silinen bir dosyanın baytları sonraki süpürmeyle gider.
-- `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
+- `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_COPIES_PATH` (`/var/backups/ansekai-out`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
 - `ANSEKAI_UPDATE_EMPTY` 600 (en az 1), `ANSEKAI_ROLLOUT_CHECK` 15 (en az 1).
 - `ANSEKAI_METRICS_TOKEN`, `ANSEKAI_FRONTEND_SECRET`: boş.
 - `ANSEKAI_SETUP_TOKEN` -> `setup_token`, boş: o zaman kurulum kod sormaz.
@@ -343,6 +344,7 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ANSEKAI_PADDLE_ENVIRONMENT` `sandbox`, `ANSEKAI_PADDLE_API_URL` boş.
 - Paddle hesapları (aşağıda).
 - `ANSEKAI_BILLING_USAGE_EVERY` 600, `ANSEKAI_BILLING_CHECK_EVERY` 3600, `ANSEKAI_BILLING_WEEK` 604800, `ANSEKAI_SPEND_CHECK_EVERY` 30: hepsi en az 1.
+- `ANSEKAI_USAGE_DOLLARS_AN_HOUR` 20 (`usage_dollars_an_hour`, 1 ile 1000000 arası): ScyllaDB'si olmayan bir ağda bir hesabın bir sunucudaki kullanımının, main admine sormadan önce ne hızla artabileceği.
 - `ANSEKAI_AWS_ACCESS_KEY_ID`, `ANSEKAI_AWS_SECRET_ACCESS_KEY`, `ANSEKAI_OPERATIONS_URL`: boş.
 - `ANSEKAI_OPERATIONS_EVERY` 21600 (en az 1), `ANSEKAI_COSTS_EVERY` 86400 (en az 1), `ANSEKAI_STORE_GRACE` 86400 (en az 0).
 

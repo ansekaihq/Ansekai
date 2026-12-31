@@ -49,7 +49,7 @@ Yok. Server component'ler istek başına çalışır; client component'ler taray
 ## Nasıl bozulur, nasıl toparlanır
 
 - Kullanıcı yok: `Overview`, `/login`'e yönlendirir; bantlar ve avatar bir şey çizmez.
-- Main non-OK dönerse `getGames()` hata fırlatır (unclear: hangi error boundary yakalar; bu klasörde yok). `getRegions()` hata olursa boş liste döner.
+- Main non-OK dönerse `getGames()` hata fırlatır (unclear: hangi error boundary yakalar; bu klasörde yok). `getRegions()` hata olursa boş liste döner ve yalnızca yeni oyun kabul eden bir sunucusu olan bölgeleri verir; cevabındaki `open: false` hiç olmadığını söyler, o zaman panel düğmenin yerine bunu yazar.
 - Oyun oluşturma hataları kutuda gösterilir, kullanıcı tekrar dener. `pending` her zaman sıfırlanır.
 - Logout, istek başarısız olsa bile sayfadan çıkar.
 - `pending` durumundaki oyun, sonraki bir yenilemeye kadar öyle kalır (burada polling yok).

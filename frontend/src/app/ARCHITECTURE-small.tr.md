@@ -7,6 +7,7 @@ Sembol sembol ayrıntılı anlatım: [guide/tr/frontend-app-small](../../../guid
 ```
  src/proxy.ts  --(pages kümesi, site rolü, public bayrağı)-->  route klasörleri
    connect/page.tsx -> connect/consent-form.tsx (istemci) -> /api/oauth/approve | /api/oauth/deny
+   pay/page.tsx -> pay/pay-form.tsx (istemci) -> backend GET /api/billing/link, sonra Paddle.js
    terms|privacy|refunds/page.tsx -> components/legal/legal-page (LegalPage, legalMetadata)
    engines|compare|guides/[slug]/page.tsx -> components/pages/article (Article, articleMetadata, articleSlugs) -> lib/pages
    llms.txt/route.ts -> getSite, siteOrigin, publicOffers, listed, monthlyPrice, landingContent, pages
@@ -60,6 +61,7 @@ Bu modülde yok. Next.js sunucusunda (async) ve tarayıcıda çalışır. `fonts
 
 - Proxy, sunucu kurulu değilse, node ise veya herkese açık değilse 404 verir.
 - `/connect` `robots: { index: false }` taşır, giriş yapmış kullanıcı ister ve kullanıcının cookie'sini backend'e iletir.
+- `/pay` `robots: { index: false }` taşır ve kimsenin giriş yapmasını istemez: bağlantıyı maille alan herkes orada öder. Kart yazılmadan önce hesabı e-postasının ilk harfiyle ya da ödemenin hiçbir hesaba ait olmadığını gösterir; tutar ve gerisi Paddle'ın checkout'unda durur.
 - `getOAuthRequest` backend'i çağırmadan önce id biçimini (`/^[0-9a-f-]{36}$/`) kontrol eder.
 - Form yalnızca `groups` içindeki scope'ları gösterebilir; asıl karar backend'dedir (belirsiz: backend kodu bu modülün dışında). `changing` içindeki scope'lar bir oyunu değiştirebilen olarak etiketlenir. Form, uygulamanın doğrulanmadığı uyarısını gösterir (`words.unverified`).
 - Approve ya da deny sonrası yönlendirme, onu kontrol etmiş olan backend'in cevabından gelir; form onu yalnızca şeması sayfadan çıkıyorsa izler (`leavesThePage`: `javascript:`, `data:` ve benzerleri olmaz).

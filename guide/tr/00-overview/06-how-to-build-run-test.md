@@ -13,7 +13,7 @@ Buradaki her komut projenin bir README'sinden, `CMakeLists.txt`'sinden, `package
 | Sunucu | OpenSSL 3.2 ya da yenisi (kod bunu ister; deploy README'si QUIC için 3.5 gerektiğini söyler), libpq, libcurl, zlib, libngtcp2 + libngtcp2_crypto_ossl + libnghttp3 ve DataStax `cassandra` sürücüsü | `backend/CMakeLists.txt`, `deploy/README.md` |
 | Sunucu (CMake'in kendisi indirir) | nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1, her biri SHA256 ile doğrulanır | `backend/ARCHITECTURE.md` |
 | Veritabanı | Yerelde çalışan PostgreSQL. Testler için `postgres` kullanıcısına güvenen bir tane | README |
-| Bir ağın kullanımı ve logları | ScyllaDB (tek sunucu onsuz olabilir, **testler ister**) | README |
+| Bir ağın kullanımı ve logları | ScyllaDB (bir sunucu ve bir ağ onsuz olabilir, bazı testler ister, `E2E_NO_SCYLLA=1` onları atlar) | README |
 | Panel, Docs, web SDK, CLI | Node.js. Web SDK 22 ya da yenisini, CLI 20 ya da yenisini ister | `SDKs/web/package.json`, `SDKs/cli/package.json` |
 
 Klasör düzeni: **Tsunagi ve Kura, Ansekai'nin yanında olmalı** (klasörler yan yana), ya da `TSUNAGI_DIR` ve `KURA_DIR` ayarlanmalı.
@@ -59,7 +59,7 @@ cp backend/.env.example backend/.env
 
 Backend başlarken `backend/migrations` dosyalarını kendisi uygular.
 
-ScyllaDB için (testler ister, tek sunucu için isteğe bağlı), bir geliştirici makinesinde:
+ScyllaDB için (bazı testler ister, bir sunucu ve bir ağ için isteğe bağlı), bir geliştirici makinesinde:
 
 ```sh
 docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1

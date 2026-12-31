@@ -104,7 +104,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 
 - Memory: the `Config` object (made in `main.cpp`, then shared by reference), the `ThreadPool` queues (`lanes_`, `groups_`, `turns_`, `queued_`), the counts of each `Places` (shared with its places), the accounts of each `Allowance`, one `thread_local tsunagi::Loop` per thread that calls `thread_loop`, the watchdog's `answered` flag and start time (locals in `run`).
 - Process environment: `load_env_file` writes into it with `setenv`.
-- Files: `load_env_file` reads one `.env` file. Many `Config` fields are paths (`releases_path`, `release_state_path`, `release_keys_path`, `update_path`, `os_updates_path`, `members_path`, `storage_path`, `cache_path`); core only holds the strings and never opens them.
+- Files: `load_env_file` reads one `.env` file. Many `Config` fields are paths (`releases_path`, `release_state_path`, `copies_path`, `release_keys_path`, `update_path`, `os_updates_path`, `members_path`, `storage_path`, `cache_path`); core only holds the strings and never opens them.
 - Database: none. `Config` holds the `database_url` string only.
 - Nothing is saved between runs.
 

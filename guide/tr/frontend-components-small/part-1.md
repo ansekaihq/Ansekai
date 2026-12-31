@@ -349,13 +349,13 @@ E-posta düzenleyicisinin bileşenlerinde ve ayarlarında kullanılır (`app/das
 ### `Ansekai/frontend/src/components/ui/confirm-dialog.tsx`
 
 #### `ConfirmDialogProps`
-`title`, isteğe bağlı `subject` (gidecek olan şey, kendi satırında), `text`, `action` (onay düğmesinin sözcükleri), `pending`, `cancel` (varsayılan "Cancel"), `waiting` (varsayılan "One moment..."), `onConfirm`, `onClose`.
+`title`, isteğe bağlı `subject` (gidecek olan şey, kendi satırında), `text`, `points` (o zaman ne olacağı, metnin üstünde her biri bir satır), `calm` (istendiği an geri alınabilir, bu yüzden düğmesi kırmızı değildir), `action` (onay düğmesinin sözcükleri), `pending`, `cancel` (varsayılan "Cancel"), `waiting` (varsayılan "One moment..."), `onConfirm`, `onClose`.
 
 #### `ConfirmDialog(props)`
-Geri alınamayacak bir şeyden önce sorar. Yerel `<dialog>` kullanır: bir effect, bağlanınca `showModal()` çağırır; yani üst bileşen onu çizerek gösterir ve kapanınca ağaçtan çıkarır. `onClose`, yerel close olayında tetiklenir (Escape ya da Cancel'ın `modal.close()` çağrısı). Cancel düğmesi `autoFocus` taşır, böylece Enter yanlışlıkla onaylamaz. `pending` iken iki düğme de devre dışıdır; onay düğmesi o zaman `waiting` gösterir. `useId`, başlığı `aria-labelledby` ile bağlar. Onay, pencereyi kendisi kapatmaz; işi bitirdikten sonra üst bileşen karar verir. Value editor, script area, realtime browser, plugin editor, loop editor, file browser ve `app/dashboard/games/[gameId]` altındaki diğer yerlerde kullanılır.
+Geri alınamayacak ya da başkalarının hissedeceği bir şeyden önce sorar. Yerel `<dialog>` kullanır: bir effect, bağlanınca `showModal()` çağırır; yani üst bileşen onu çizerek gösterir ve kapanınca ağaçtan çıkarır. `onClose`, yerel close olayında tetiklenir (Escape ya da Cancel'ın `modal.close()` çağrısı). Cancel düğmesi `autoFocus` taşır, böylece Enter yanlışlıkla onaylamaz. `pending` iken iki düğme de devre dışıdır; onay düğmesi o zaman `waiting` gösterir. `useId`, başlığı `aria-labelledby` ile bağlar. Onay, pencereyi kendisi kapatmaz; işi bitirdikten sonra üst bileşen karar verir. Value editor, script area, realtime browser, plugin editor, loop editor, file browser ve `app/dashboard/games/[gameId]` altındaki diğer yerlerde kullanılır.
 
 ### `Ansekai/frontend/src/components/ui/confirm-dialog.module.css`
-`.modal`, `.subject`, `.text`, `.actions`, `.cancel`, `.danger` sınıflarını biçimlendirir.
+`.modal`, `.subject`, `.points`, `.text`, `.actions`, `.cancel`, `.calm`, `.danger` sınıflarını biçimlendirir.
 
 ### `Ansekai/frontend/src/components/ui/empty.tsx`
 
@@ -439,11 +439,14 @@ Tek bir bağlantı çizer. Yol, href'e eşitse ya da `href + "/"` ile başlıyor
 #### `SwitchProps`
 `label`, isteğe bağlı `text` (küçük açıklama), `checked`, `onChange(checked)`.
 
+#### `Switch({ label, checked, disabled, onChange })`
+Yalnızca anahtar; satırları neyle ilgili olduğunu söyleyen bir liste için, örneğin Ağ sayfasının sunucuları. `label`, satırı göremeyenler için adıdır.
+
 #### `SwitchRow(props)`
 Tamamı tıklanabilen bir satır: solda sözcükler, sağda bir ray (track) ve düğme (knob) olan bir `<button role="switch">`; tıklama satırın her yerinde çalışır. Yönetici ödeme panelinde, yönetici panelinde, docs editöründe ve kurulum formunda kullanılır.
 
 ### `Ansekai/frontend/src/components/ui/switch.module.css`
-`.row`, `.words`, `.track` sınıflarını biçimlendirir.
+`.bare`, `.row`, `.words`, `.track` sınıflarını biçimlendirir.
 
 ## world
 

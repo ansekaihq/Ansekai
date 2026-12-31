@@ -1,4 +1,4 @@
-# backend-network — part 3: quic_client.cpp, releases.cpp, rollouts.cpp, updating.cpp
+# backend-network — part 3: quic_client.cpp, releases.cpp, copies.cpp, rollouts.cpp, updating.cpp
 
 ## What this part is
 
@@ -209,7 +209,7 @@ The only way to send. Under the mutex it checks `alive` and that no more than `k
 
 Every member serves its newest signed release to other members. Nothing here is trusted by the one who asks: `release.sh` checks the signatures itself against its own root key. The file also holds the node-side "take" routes that the main's rollout calls. The routes are added by `ansekai::network::releases::add_routes` (called from `main.cpp`).
 
-Constants: `kKeyHeader = "X-Ansekai-Network-Key"` (the header that carries the network key) and `kPieceBytes = 256 KiB` (the size of one read of a package).
+Constant: `kKeyHeader = "X-Ansekai-Network-Key"` (the header that carries the network key).
 
 #### `file_text(path)`
 
@@ -240,10 +240,6 @@ Returns nothing if there is none, the route then answers 404.
 
 Route `GET /api/network/release`. Checks the header with `network::is_network_key` (else 403 `wrong_key`). Reads manifest, its signature, the release keys file (`config.release_keys_path`) and its signature. If any is missing: 404 `no_release`. Otherwise returns JSON `{manifest, signature (hex), keys, keysSignature (hex)}`. The manifest is sent as the exact text, because a signature covers exact bytes. Mode: Blocking (runs on a pool thread, since it reads files).
 
-#### `class Package` (a streamed file answer)
-
-Implements `http::Exchange` so a big file is sent in pieces without holding it in memory. The constructor opens the file. `finish(answer)` answers with content type `application/gzip` and the known length. `read(piece)` submits a job to the blocking thread pool that reads up to 256 KiB, then posts back to the event loop (`context_.loop.post`) to call `piece` with the bytes. If the pool does not accept the job, it calls `piece({})` (empty piece ends the connection). A file that ended early produces an empty piece, so the client sees a broken answer (its length does not match). It uses `enable_shared_from_this` so the job keeps the object alive, and the job holds an `http::Returning`, so the thread of the loop waits for it. The job has no lane: it is of the server itself.
-
 #### `package(request, context, config)`
 
 Route `GET /api/network/release/package?name=...` (a stream route). Checks the network key (403 `wrong_key`). The name must match `ansekai-[A-Za-z0-9._-]+\.tar\.gz` and must not contain `..` (else 400 `invalid_package`), so it cannot reach any file outside the releases folder. Gets the file size under `releases_path` (404 `no_package` if missing). Returns a `Package` exchange.
@@ -263,6 +259,15 @@ Route `GET /api/network/release/take`. Only from the main (else 404). Reads `upd
 #### `releases::add_routes(router, config)`
 
 Registers: `GET /api/network/release` (Blocking), `POST /api/network/release/take` (Blocking), `GET /api/network/release/take` (Blocking), and the stream route `GET /api/network/release/package`. The lambdas capture `config` by reference, so `config` must live as long as the server.
+
+### `backend/src/network/copies.cpp` — the routes that give out the locked copies
+
+Every night `ansekai-backup` leaves a copy of this server in `config.copies_path`, locked for the key of the owner: `<number>.age`, what is said of it in `<number>.json`, and its signature. The servers that keep copies ask here every hour (`ansekai-copies`). This server can't open a copy, change one or make one, and what it says isn't believed: the one that asks checks the signature with a key it got from the owner.
+
+- `is_number(text)`: ten digits and nothing else. A name that is only digits can't leave the folder.
+- `refused(request, what, rule)`: 403 `wrong_key` without the network key, 429 with `retryAfter` for an address that asks more often than a member needs. The key is on every member, so one that was broken into is held back like that.
+- `list(request, folder)`: `GET /api/network/copies`, `{"copies": [{"copy": "<text>", "signature": "<hex>"}]}`, the newest first. The text goes byte for byte, the signature is over exactly that. A label over 4 KB, one without its signature or one that is no JSON is left out. A server without copies answers with an empty list.
+- `file(request, context, folder)`: `GET /api/network/copies/file?number=`, the locked file as a stream (`http::stream_file`). 400 `invalid_copy` for anything but a number, 404 `no_copy`, and `busy` while the address or everybody together takes as many as allowed; the place is given back when the answer is over or its connection went.
 
 ### `backend/src/network/rollouts.cpp` — the main's loop that takes a release to the nodes
 
@@ -420,7 +425,10 @@ Moves the deadline sooner. Called by the admin routes in `network.cpp`. Returns 
 | receive buffer | 65536 bytes | one UDP read |
 | poll wait | max 1000 ms | longest the worker sleeps |
 | `kKeyHeader` | `X-Ansekai-Network-Key` | header with the network key for release routes |
-| `kPieceBytes` | 256 KiB | one read of a package |
+| `kPieceBytes` (`http/file_stream.cpp`) | 256 KiB | one read of a package or a copy |
+| `kListsOfAddress`, `kFilesOfAddress` | 240, 30 an hour | what one address asks of the locked copies |
+| `kDownloadsOfAddress`, `kDownloads` | 2, 16 | copies that go out at once, to one address and to all |
+| `ANSEKAI_COPIES_PATH` | `/var/backups/ansekai-out` | `config.copies_path` |
 | `kSteadyChecks` | 30 | checks in a row gossip shows a node on the release before it counts as done |
 | `kMaxWave` | 50 | most nodes asked at once |
 | `kMaxCanaryMinutes` | 10080 | one week |

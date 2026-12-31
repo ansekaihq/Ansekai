@@ -9,7 +9,7 @@ The module is mostly bash scripts, plus systemd units, templates for Caddy, the 
 1. **Install** one server from source (`push.sh` + `install.sh`) or from a signed package (`install.sh --package`).
 2. **Release**: the main builds once in a Debian 13 container, packs the result and signs it (`release.sh`, `release-keys.sh`).
 3. **Roll out**: send the package to other servers (`ship.sh`), or let a node fetch it itself (`release.sh update` and `take`).
-4. **Timers on every server**: nightly database backup, firewall for the other members, security-update counter, certificate copy.
+4. **Timers on every server**: nightly database backup with a locked copy for other servers, taking the copies of others, firewall for the other members, security-update counter, certificate copy.
 5. **Test and watch**: `test/run.sh` runs the whole thing in two Debian containers; `watch/worker.js` pings every server from outside.
 6. **Addresses for games**: `ses.sh` makes in an AWS account what the main needs to send the mails of games over Amazon SES.
 
@@ -46,6 +46,8 @@ AWS CloudShell: ses.sh  --- six lines, by hand ---> ansekai.env of the main
 | `release-keys.sh` | Root key tool: `init`, `sign`, `show` | [part-1](part-1.md#ansekaideployrelease-keyssh--the-root-key-tool-runs-on-the-owners-computer-never-on-a-server) |
 | `release.sh` | Build, sign, verify, apply, drain, rollback, find and take releases | [part-1](part-1.md#ansekaideployreleasesh--build-sign-verify-install-roll-back-and-roll-out-releases) |
 | `scripts/backup.sh` | Nightly PostgreSQL dump, 14 days kept | [part-1](part-1.md#ansekaideployscriptsbackupsh--nightly-postgresql-dump-keeps-14-days) |
+| `scripts/copies.py` | `ansekai-copies`: takes the locked copies of other servers and keeps them | [part-1](part-1.md#ansekaideployscriptscopiespy--keeps-the-locked-copies-of-other-servers) |
+| `restore.sh`, `age.sha256` | The backup keys, who keeps whose copies, opening one (`keys`, `list`, `try`); the sums of age | [part-1](part-1.md#ansekaideployrestoresh--the-locked-copies-from-the-owners-computer) |
 | `scripts/migrate.sh` | Runs the migrations of a release before anything switches to it | [part-1](part-1.md#ansekaideployscriptsmigratesh--the-migrations-of-a-release-before-anything-switches-to-it) |
 | `scripts/firewall.sh` | Opens gossip and peer ports to members | [part-1](part-1.md#ansekaideployscriptsfirewallsh--open-gossip-and-member-call-ports-to-the-other-servers) |
 | `scripts/os-check.sh` | Counts waiting security updates | [part-1](part-1.md#ansekaideployscriptsos-checksh--counts-waiting-security-updates) |
@@ -53,10 +55,11 @@ AWS CloudShell: ses.sh  --- six lines, by hand ---> ansekai.env of the main
 | `ses.sh` | Makes the domain, the queue and the key for the addresses of games in Amazon SES | [part-1](part-1.md#ansekaideploysessh--what-the-addresses-for-games-need-in-amazon-ses) |
 | `ship.sh` | Sends the main's latest release to other servers (canary, then waves) | [part-1](part-1.md#ansekaideployshipsh--send-the-mains-latest-release-to-other-servers) |
 | `uninstall.sh` | Takes Ansekai off a server (`--purge` removes data too) | [part-1](part-1.md#ansekaideployuninstallsh--take-ansekai-off-a-server) |
-| `test/run.sh` | End-to-end test in two Debian containers (44 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
+| `test/run.sh` | End-to-end test in two Debian containers (52 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
 | `test/stub/main.py` | Fake main that serves `/api/network/release` | [part-1](part-1.md#ansekaideployteststubmainpy--fake-main-for-the-rollout-test) |
 | `test/stub/server.mjs` | Fake panel (answers "panel") | [part-1](part-1.md#ansekaideployteststubservermjs--fake-panel) |
 | `test/stub/docs.mjs` | Fake docs (ask the server for their pages) | [part-1](part-1.md#ansekaideployteststubdocsmjs--fake-docs) |
+| `test/stub/answers.py` | Types what a program asks for, like a password | [part-1](part-1.md#ansekaideployteststubanswerspy--somebody-at-the-keyboard) |
 | `watch/worker.js` | Cloudflare Worker that watches servers from outside | [part-1](part-1.md#ansekaideploywatchworkerjs--cloudflare-worker-that-watches-every-server-from-outside) |
 | `watch/worker.test.mjs` | Tests of the Worker (`node --test`) | [part-1](part-1.md#ansekaideploywatchworkertestmjs--tests-of-the-watcher-node---test) |
 | Constants, ports, limits | One table of every number | [part-1](part-1.md#settings-constants-and-limits) |
@@ -78,6 +81,7 @@ Not in `part-1.md` as separate entries, only mentioned where a script reads them
 - **Approved**: a node that starts takes only a release whose canary ran it long enough; the main gives a release out once it answered there itself.
 - **Health**: any HTTP answer counts as alive, only "no connection" is down.
 - **Addresses for games**: the mails go over an Amazon account of the owner, with a key that can only send from one domain and read one queue. Only the main has it. Nothing goes out before a check on the page Mail of the admin side went well.
+- **Locked copies**: every night a server locks its database and settings for a key only the owner has, signs that, and two other servers fetch it. They can keep it, not open it. Old ones leave by their age and by nothing else, and an address outside rings when no new one comes.
 
 ## Reading order for a newcomer
 

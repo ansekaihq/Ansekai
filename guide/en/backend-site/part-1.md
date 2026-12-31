@@ -517,6 +517,9 @@ Share of a disk in use via `filesystem::space`; 0 on error.
 #### `check_backup(self, now)`
 Reads `backup.json`, where `ansekai-backup` writes how it ended (`ok`, `good` = when the last good one was, `message`). Raises `backup` when the last one failed, with the reason and the age of the last good one, or when the last good one is older than `kBackupOld`; clears it otherwise. A file that isn't what `ansekai-backup` writes is raised too: nobody knows then how the last one ended. No file, nothing to tell: a server on a developer's machine has none, `install.sh` makes the first one.
 
+#### `check_copies(self, now)`
+Reads `copies.json`, where `ansekai-copies` writes how the locked copies of other servers stand that this one keeps (`at`, and `server`, `newest` and `problem` for each). Raises `copies` with the first three names and their reasons when something is wrong, when nobody asked for `kCopiesOld`, or when the file can't be read. A server that keeps none has no file. The locked copy of this server itself is the field `copy` of `backup.json`: `check_backup` raises `copy` with its reason, apart from `backup`, because the backup on the disk is good all the same.
+
 #### `check(scylla_misses)`
 Every 30 s. Raises or clears: `disk <folder>` at 85 %; `security updates` when the file at `os_updates` (JSON `security` count, `since` epoch seconds) says updates wait 7 days or more, or can't be read; `backup` through `check_backup`; `database`; `scylla` (only when `scylla::enabled()`; needs two misses in a row; `scylla_misses` is kept by the caller); `errors` (from `http::take_counts()`: at least 10 failed and at least 5 % of requests; cleared when none failed or under 5 %); `slow` (15 or more over a second). A node returns here. The main also looks at `gossip::health()`: a member `dead` for at least `2 * check_every` (kept in a static `dead_since` map) raises `member <name>`; `alive` clears it; other states (suspect...) leave it as is. `take_counts` resets counters, so only this function should call it.
 
@@ -587,7 +590,7 @@ First it checks every locked column: one that the key in the file cannot open th
 
 Who calls what: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` writes with `seal_alerts`), `notify.cpp` (reads the bot token through `open_alerts`), `network.cpp` (every write of the network secret, the gossip key, the ticket key, the member key, the member secret and the password of ScyllaDB uses `seal`, so does the INSERT of a node secret into `network_members` in `join`; the `/api/network/key` handler `open`s that secret before `proof_of`), `auth/second_factor.cpp` (`admin_start` writes `totp_pending` with `seal`, `check` opens the secret before `right_step`; confirming copies `totp_pending` into `totp_secret` in SQL, so it stays locked).
 
-Backup: back the key file up apart from the database backups, a backup that leaks with its key gives both. A database copied to another server needs the same key file there, otherwise the secrets open as empty text. `deploy/install.sh` makes the file (see the deploy guide).
+Backup: the locked copies for other servers have the key file beside the database, only the key of the owner opens them. Never keep it beside a plain backup, one that leaks with its key gives both. A database copied to another server needs the same key file there, otherwise the secrets open as empty text. `deploy/install.sh` makes the file (see the deploy guide).
 
 ## Settings, constants and limits
 
@@ -601,6 +604,7 @@ Backup: back the key file up apart from the database backups, a backup that leak
 | alerts `kDiskBroken` | 0.95 | `/api/health` fails |
 | alerts `kSecurityWaits` | 7 days | Old security updates become a problem |
 | alerts `kBackupOld` | 50 h | No good backup for this long is a problem |
+| alerts `kCopiesOld` | 6 h | `ansekai-copies` runs every hour, longer than this without it is a problem |
 | alerts `kSendAgain` / `kNoticeTries` | 1 min / 12 rounds | A message no channel took goes again; a notice waits this long at most |
 | alerts `kFailedRequests` | 10 | 5xx per window (and 5 % of requests) to raise `errors` |
 | alerts `kSlowRequests` | 15 | Requests over a second per window |

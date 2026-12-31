@@ -55,8 +55,11 @@ What billing calls: Paddle (libcurl), the database (`db::Database`, `db::Transac
 | `backend/src/billing/billing.cpp` | the whole payments engine: routes, webhook, plan logic, charges, balance, rules, admin controls, background loop | [part 2](part-2.md#ansekaibackendsrcbillingbillingcpp--paddle-plans-top-ups-overage-charges-webhook-admin-payment-controls-and-the-billing-thread) |
 | `backend/src/billing/money.cpp` | pure arithmetic: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome`, `counts_since` | [part 3](part-3.md#backendsrcbillingmoneycpp--the-sums-of-billing-no-database) |
 | `backend/src/billing/counted.cpp` | which use has a price: `follow`, `measure_all`, `measure_one`, `priced`, `rest` | [part 2](part-2.md) |
+| `backend/include/ansekai/billing/steps.hpp`, `backend/src/billing/steps.cpp` | the rules of `counted.cpp` without the database: `step_of`, `count`, `fold`, `renamed` | [part 2](part-2.md) |
+| `backend/include/ansekai/billing/use_page.hpp`, `backend/src/billing/use_page.cpp` | the use on the servers on the Network page, and what the admin decides about it | [part 2](part-2.md) |
 | `backend/src/billing/paddle.cpp` | libcurl client for Paddle and the webhook signature check | [part 3](part-3.md#backendsrcbillingpaddlecpp--the-paddle-http-client-and-the-webhook-signature-check) |
 | `backend/include/ansekai/billing/prices.hpp`, `backend/src/billing/prices.cpp` | what the plans are sold for: the codes of Paddle, sold and old, and the import from the env file | [part 3](part-3.md#backendsrcbillingpricescpp--what-the-plans-are-sold-for) |
+| `backend/include/ansekai/billing/payment_link.hpp`, `backend/src/billing/payment_link.cpp` | what the page of a payment link of Paddle may know | [part 3](part-3.md#backendsrcbillingpayment_linkcpp--what-the-page-of-a-payment-link-may-know) |
 | `backend/include/ansekai/billing/plan_routes.hpp`, `backend/src/billing/plan_routes.cpp` | the page Plans of the admin side and the words of its critical actions | [part 3](part-3.md#backendsrcbillingplan_routescpp--the-page-plans-of-the-admin-side) |
 | `backend/src/billing/ARCHITECTURE.md` | how the parts fit, flows, state, threads, failures, tests, recipes | [ARCHITECTURE.md](../../../backend/src/billing/ARCHITECTURE.md) |
 

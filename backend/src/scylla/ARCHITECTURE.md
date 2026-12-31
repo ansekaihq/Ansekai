@@ -88,7 +88,7 @@ All state is in memory in `scylla.cpp`, in an anonymous namespace: `current` (a 
 - Exceptions that are pasted into CQL: `scylla_keyspace` and `scylla_replication` (from `.env`, trusted) and `.cql` files (from the source tree). Statement text is logged (first 60 characters) on errors, so no secrets in CQL.
 - A `Uuid` value is checked with `cass_uuid_from_string`; bad text makes `query` return nullopt without sending anything.
 - A cluster with a login gets the user and password of the Network page or of `.env`. `ANSEKAI_SCYLLA_CA` turns TLS on and the certificate of the cluster has to be signed by it: use a CA made for this cluster. The user needs the right to make the keyspace and its tables. The password is never logged and never sent back to the panel.
-- What servers say about use is signed row by row (`usage/shared.cpp`), so writing to ScyllaDB is not enough to speak for a server.
+- What servers say about use is signed row by row (`usage/shared.cpp`), so writing to ScyllaDB is not enough to speak for a server. In a network without ScyllaDB the same rows go over the main (`usage/member_store.cpp`), nothing here is asked then.
 
 ## Performance limits
 

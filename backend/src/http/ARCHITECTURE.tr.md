@@ -31,7 +31,7 @@
 
 - `request`, `response`, `range`, `websocket` saftır: bayt girer, değer çıkar; thread yok, durum yok. `range`, bir gövdenin parçalarını gönderenler için `Range` başlığını okur.
 - `router` rota listesini, gate, guard ve forward fonksiyonlarını tutar. Bağlantılardan haberi yoktur.
-- `stream` yalnızca bir arayüzdür (`Exchange`, `StreamContext`, `Returning`, `StreamOpen`). Özellik modülleri onu gerçekler (`storage/routes.cpp`, `network/releases.cpp`, `worlds/routes.cpp`).
+- `stream` yalnızca bir arayüzdür (`Exchange`, `StreamContext`, `Returning`, `StreamOpen`). `file_stream` onu bu makinedeki bir dosya için gerçekler: release paketleri ve kilitli kopyalar. Özellik modülleri onu gerçekler (`storage/routes.cpp`, `network/releases.cpp`, `worlds/routes.cpp`).
 - `server` durumu olan her şeyin sahibidir: soketler, zamanlayıcılar, havuz, TLS ve bağlantı kayıtları.
 
 ## 2. Ana veri akışları

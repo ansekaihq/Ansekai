@@ -13,7 +13,7 @@ Every command here was copied from a README, a `CMakeLists.txt`, a `package.json
 | The server | OpenSSL 3.2 or newer (the code asks for it; the deploy README says QUIC needs 3.5), libpq, libcurl, zlib, libngtcp2 + libngtcp2_crypto_ossl + libnghttp3, and the DataStax `cassandra` driver | `backend/CMakeLists.txt`, `deploy/README.md` |
 | The server (downloaded by CMake itself) | nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1, each verified by SHA256 | `backend/ARCHITECTURE.md` |
 | The database | PostgreSQL running locally. For tests, one that trusts the `postgres` user | README |
-| Usage and logs of a network | ScyllaDB (a single server can go without it, **the tests need it**) | README |
+| Usage and logs of a network | ScyllaDB (a server and a network can go without it, some tests need it, `E2E_NO_SCYLLA=1` leaves them out) | README |
 | The panel, Docs, the web SDK, the CLI | Node.js. Web SDK needs 22 or newer, CLI needs 20 or newer | `SDKs/web/package.json`, `SDKs/cli/package.json` |
 
 Folder layout: **Tsunagi and Kura must be next to Ansekai** (folders side by side), or set `TSUNAGI_DIR` and `KURA_DIR`.
@@ -59,7 +59,7 @@ cp backend/.env.example backend/.env
 
 The backend applies `backend/migrations` itself when it starts.
 
-For ScyllaDB (needed by the tests, optional for one server) on a developer machine:
+For ScyllaDB (needed by some tests, optional for a server and a network) on a developer machine:
 
 ```sh
 docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1

@@ -204,6 +204,8 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `plans_with_the_same_credit`: kredisi aynı olan ikisinden, hangi sırayla gelirse gelsin, daha çok çalıştırması olan, sonra daha pahalı olan sayılır ve silinmiş bir plan yine sayılır.
 - `ranges`: `month_range("2026-12")` `("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")` çiftini verir: Aralık bir sonraki yıla taşar.
 - `balances`: `pay_oldest_first(borç haritası, bakiye)` önceden ödenmiş bakiyeyi önce en eski aya harcar.
+- `moves`, `moves_from_the_release_before`, `moves_with_another_moment`, `names`, `old_copies`, `rollbacks`, `first_days`: küçük bir ağın satırları üzerinde `billing::steps` (`Bill`, onun `round_before`'u 1.25 gibi sayar). Sunuculara ne olursa olsun bir ay faturada bir kez durur, ücretsiz olan ücretsiz kalır.
+- `brakes`: `usage::brake::look`, bir sunucunun bir sürede bir hesap için ne kadar kullanım bildirebileceği.
 - `outcomes`: `charge_outcome(http status)` 200 ve 201 için `Outcome::Charged` döndürür; 0 (cevap yok), 408 (zaman aşımı) ve 502 (Paddle hatası) için `Outcome::Unknown` döndürür, çünkü Paddle tahsilatı zaten yapmış olabilir ve idempotency anahtarları yoktur, bu yüzden tahsilat körü körüne tekrar gönderilmez; 400 ...
 
 [part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestsbilling_testcpp--faturalamanın-para-kuralları-için-birim-testleri)
@@ -249,7 +251,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_payments_on_servers`: Main ya da bir node ScyllaDB'ye ulaşamazken ödemeler durur ve başlar: oyun hiç 403 vermez, aradaki kullanımın fiyatı yoktur ve bir sunucu payını söyleyene kadar `waiting` onun adını taşır. ScyllaDB ister.
 - `test_use_of_members`: Eski bir sürüme dönen, yeniden ileri gelen ve aynı adla yeniden katılan bir sunucu: her çalıştırma bir kez sayılır. ScyllaDB ister.
 - `test_use_of_two_rows`: Art arda aynı adı taşıyan iki sunucu: loop satırı ilkinindir ve bir kez sayılır, planın çalıştırmaları ikisinde birlikte ücretsizdir. ScyllaDB ister.
+- `test_use_that_waits_with_scylla`: Bir sunucunun kullanımı admini beklerken ScyllaDB geldi: orada da hiçbir faturada ve limitte değildir, susan bir sunucu da fark edilir. ScyllaDB ister.
 - `test_use_counted_twice`: 1.19.0'ın iki kez saydığı, sunucusunun sürümü bilinince gider; yalnızca öncekinden azını söyleyen bir sunucuda sayılmış olan kalır. ScyllaDB ister.
+- `test_payment_links`: Paddle'ın bir ödeme bağlantısının sayfası ne öğrenir: adını söylemeden kimin olduğunu; başka satıcılardan ve ortamlardan hiçbir şey; ve bağlantı deneyen yabancılar ne Paddle'a ne de satın alanlara yük olur.
 - `test_payments_of_many`: 1500 hesap: ödemelerin değişimi saniyeler içinde cevaplanır, onlar ölçülürken kimse beklemez ve işin ortasında silinebilirler.
 - `test_trials`: Admin bir planın denemesini kapatır ve açar: fiyatlar, bir checkout ve yine de başlayan bir deneme onu izler, süren bir deneme kalır.
 - `test_prices`: Studio için başka bir kod ve geri dönüş: sitenin gösterdiği, bir checkout'un sattığı, ve fiyatını koruyan bir abonelik.
@@ -434,12 +438,14 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_member_quic`: Neyi kanıtlar: bir üye QUIC üzerinden cevabını alır ve bağlantısını korur, admin onu çıkarınca saniyeler içinde kaybeder. `aioquic` yoksa atlanır.
 - `test_far_clock`: Neyi kanıtlar: saati bir zamanlar bir ay ileri olan bir main, hatırladığı numarayla da yalnızca imzaladığı bir numarayla da kendisi için cevap verir, birinin uydurduğu numarayla vermez.
 - `test_forgotten_member`: Neyi kanıtlar: main'in sustuğunu yazdığı anda admin'in unuttuğu bir üye unutulmuş kalır ve temiz bir sunucu onun adıyla katılır.
+- `test_member_addresses`: Neyi kanıtlar: bir üyeyi yalnızca main'in ping'ine verilen imzalı bir cevap taşır ve firewall'da bir adresi açık tutar. Yeniden gönderilen ya da aktarılan paketler bunu yapmaz ve çıkarılan bir üye hiçbir adresini açık bırakmaz.
 
 [part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2ememberspy--bozuk-ya-da-yanlış-ellerdeki-bir-üye)
 
 ### `e2e/network.py`
 
 - `test_network`: Büyük hikâye testi. `admin` yönetici çerezidir, `path` gizli yönetici yoludur (`X-Ansekai-Admin` başlığında gönderilir).
+- `test_main_moves`: Neyi kanıtlar: main'in adı bir süre başka yere götürür ve main üçüncü bir adreste geri gelir; her üye onu yeniden başlatmadan 90 saniye içinde bulur ve öteki adreste dinleyen hiçbir şey elde etmez. `unshare` ya da bir konteynerde root ister.
 - `test_updates`: "Update drain" (güncelleme boşaltma) mekanizmasının çalıştığını kanıtlar. Yeni bir sürüm almak istenen node yeni oda açmaz, çalışan odaların bitmesine izin verir ve odalar bitince kurulum yapar.
 - `test_peer_transports`: Üyelerin birbirini TCP, QUIC ya da HTTP üzerinden çağırabildiğini ve rotaların bunu umursamadığını kanıtlar. QUIC üzerinden 150 çağrı gider, bir bağlantının başta açtığı stream'den fazla.
 - `test_peer_strangers`: Peer portunun yabancılara karşı güvenli olduğunu kanıtlar. Hello göndermeden 300 düz TCP bağlantısı açar; 256'dan fazlası açık kalamaz (`held <= 256`); HTTP çöpü gönderen bir bağlantı hemen kapatılır; üyeler birbirine hâlâ ulaşır; tüm sessiz bağlantılar birkaç saniye sonra kapatılır.
@@ -453,9 +459,16 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_delete_games`: Oyun silmeyi kanıtlar. Yardımcılar `create` (bir oyun yapar ve e-posta/şifreyi açar), `wait_until`, `delete`.
 - `test_holds`: Hesaplar üzerindeki yönetici hold'larını (suspend, ban) kanıtlar. Node'u döndürür (yeniden başlamış olabilir).
 - `test_releases`: Node'lar için sürüm indirme rotalarını kanıtlar. `/api/network/release`, `X-Ansekai-Network-Key` içinde ağ anahtarı gerektirir (yoksa ya da yanlışsa 403, sürüm yoksa 404).
+- `test_copies`: Kilitli kopyaların rotalarını kanıtlar ve gerçek `deploy/scripts/copies.py` programını onlara karşı çalıştırır. Yalnızca ağ anahtarıyla, admin'in oturumu yetmez. En yeni önce ve bayt bayt, bütün olmayan kopya atlanır, hiçbir ad başka dosyaya ulaşmaz, silen bir şey yoktur ve çok fazla alan adres 429 alır.
 - `test_rollouts`: İmzalı bir sürümün node'lar arasında otomatik dağıtımını (rollout) kanıtlar. Yardımcılar `rollout`, `change`, `wait_for`, `sign(sequence)` (sahte bir `latest.json` yazar), `member`, `answer` (root update unit yanıtlamış gibi `take-state.json` yazar).
 
 [part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--üyeler-gossip-sunucular-arası-odalar-kotalar-holdlar-sürümler-rolloutlar)
+
+### `e2e/new_games.py`
+
+- `test_new_games`: Hangi sunucular yeni oyun kabul eder: kurulumun cevabı, anahtar ve onu kimin çevirebileceği, açık sunucusu olmayan bir bölge ve ağ; panel, jam'ler, programlar ve asistanlar için; sunucusu tam kapatılırken yapılan bir oyun ve ağın kendiliğinden geri getirdiği bir sunucu.
+
+[part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2enew_gamespy--hangi-sunucular-yeni-oyun-kabul-eder)
 
 ### `e2e/oauth.py`
 
@@ -632,6 +645,20 @@ Her testin her şeyi soran kendi sunucusu vardır, ortak olan ikinci adım olmad
 - `test_costs_nodes`: Başka sunucudaki oyunlar aynı sayfada durur, cevap vermeyen sunucunun adı yazılır. Admin ister ve bir node başlatır.
 
 [part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2eusagepy--kullanım-sayıları-ve-depolama-duvarı)
+
+### `e2e/shares.py`
+
+ScyllaDB'si olmayan bir ağın sunucularında hesapların ne kullandığı. Koşuda ScyllaDB varsa `without_scylla` bunların her biri için main'i onsuz başlatır. `Teller`, testin kendi anahtarıyla oynadığı bir üyedir.
+
+- `test_use_over_main`: Üç sunucu. Hepsi için tek fatura ve planın tek yeri, ötekilerde kullanılan için her sunucuda tutan limitler, odaların bölgeleri, main'in ve bir node'un yeniden başlaması, main'in uzakta olması, ayrılan bir sunucu.
+- `test_use_that_waited`: Hiçbir şey söylemeyen bir sunucu ödemeler kapalıyken de fark edilir. Onlar kapalıyken ya da sandbox'ta gelip bekleyen, geçirilince ücretsizdir; şimdiki kullanım ücretlendirilir.
+- `test_first_day`: Eski sürümdeki bir üye bir şey söylemez, uyarı onu ve neyin eksik olduğunu söyler. Güncellenince o zamana kadar kullandığı ücretsizdir, sonra gelenin fiyatı vardır.
+- `test_made_up_use`: Yanlış ellerdeki bir üye: orada oyunu olmayan hesaplar, başkalarının satırları, gelecekten ve eski satırlar, fazlası, bir sel, olmayan bölgeler. Adminin bekleyenler hakkında verdiği karar. Her şeyi ne zamana kadar söylediği ne geri ne ileri gider, geri aldığı yer açmaz ve onun adıyla gelen biri sıfırdan başlar.
+- `test_main_out_of_a_copy`: Bir kopyadan dönen main için `deploy/README.md`'deki SQL, kopya yapıldıktan sonra çıkarılmış bir sunucuyu dışarıda tutar.
+- `test_back_to_before`: Main'in kullanımını, onu yalnızca adsız bilen bir sürüme teslim eden `release.sh` SQL'i ve yeniden ileri gidiş.
+- `test_new_name`: Main başka bir ad alır ve geri döner, önceki sürümün bıraktığı satırlardan. Hiçbir şey iki kez sayılmaz.
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2esharespy--scylladb-olmadan-birçok-sunucudaki-kullanım)
 
 ### `e2e/website.py`
 
@@ -848,6 +875,7 @@ Her testin her şeyi soran kendi sunucusu vardır, ortak olan ikinci adım olmad
 - `answers_have_a_limit`: `http::collect` sınırının ötesinde bayt almaz.
 - `headers_stay_one_line`: Bir gövdenin türündeki ya da bir başlıktaki satır sonu yeni bir başlık başlatmaz.
 - `members_rest`: Cevapsız üç çağrı bir üyeyi dinlendirir, diğerleri devam eder.
+- `older_builds`: İki sürümün sayılarına göre `protocol::is_older`, sürüm olmayan hiçbir zaman eski değildir.
 - `certificates`: Yanlış türde bir alan sertifika olmaz ve yeni bir sertifika öncekinden sonradır.
 - `addresses_stay`: Bir üyenin adresleri ad sunucusu cevap vermezken ve bir değişiklikten sonra on dakika açık kalır.
 

@@ -122,7 +122,7 @@ Next 16 bu dosyaya `proxy` der (eskiden "middleware"). Sayfalar çizilmeden önc
 `"/_/missing"`: hiçbir sayfanın sahip olmadığı bir yol. Buraya rewrite etmek, 404 durumuyla normal 404 sayfasını verir; böylece gizli bir şey bir yazım hatasıyla aynı görünür.
 
 #### `pages` (sabit, Set)
-Kendi gerçek sayfası olan ilk yol parçaları: boş (ana sayfa), `dashboard`, `login`, `connect`, `jam`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Bunların dışındaki her tek ilk parça gizli yönetici yolu sayılır.
+Kendi gerçek sayfası olan ilk yol parçaları: boş (ana sayfa), `dashboard`, `login`, `connect`, `jam`, `setup`, `pay`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Bunların dışındaki her tek ilk parça gizli yönetici yolu sayılır.
 
 #### `adminPages` (sabit, Set)
 Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `plans`, `pre-registrations`, `plan-requests`, `mail`, `jams`, `incidents`, `operations`, `observe`, `stats`.

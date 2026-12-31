@@ -31,7 +31,7 @@ Turkish version: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md). Reading help, functio
 
 - `request`, `response`, `range`, `websocket` are pure: bytes in, values out, no threads, no state. `range` reads a `Range` header for whoever sends parts of a body.
 - `router` holds the route list, the gate function, the guard function and the forward function. It has no connection knowledge.
-- `stream` is only an interface (`Exchange`, `StreamContext`, `Returning`, `StreamOpen`). Feature modules implement it (`storage/routes.cpp`, `network/releases.cpp`, `worlds/routes.cpp`).
+- `stream` is only an interface (`Exchange`, `StreamContext`, `Returning`, `StreamOpen`). `file_stream` implements it for a file of this machine: packages of releases and locked copies. Feature modules implement it (`storage/routes.cpp`, `network/releases.cpp`, `worlds/routes.cpp`).
 - `server` owns everything stateful: the sockets, the timers, the pool, TLS and the connection records.
 
 ## 2. Main data flows

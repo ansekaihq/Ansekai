@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 215 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
+# backend-migrations — part 2: migrations 128 to 219 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 215, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 219, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -379,6 +379,18 @@ The page `admin-side` gets the page Plans, opening the admin side with password,
 ### `215_refused_trials.sql`: a trial that must end
 One column on `billing_subscriptions`: `trial_refused`. It is true for a trial that began while the admin had the trial of its plan turned off. The server decides it once, when it first keeps the subscription, so a trial that runs already is never ended by the switch. The billing thread ends the refused ones, also an hour later when Paddle was away.
 
+### `216_usage_told.sql`: use over the main
+For a network without ScyllaDB, filled on its main. On a node `usage_told` only has the rows the main gave it, for a start while the main is away. `usage_told` has the newest row of each account, kind (`saves`, a month like `2026-12`, `told`) and server, as the server signed it, with when it told it and when the main had it. `most`, `used_until` and `rate` belong to the brake of `usage/brake.cpp`, and the limits count `most` when the row says less by now. `thrown` and `good` are what the admin threw away last and the largest numbers before that. `usage_apart` has rows that say more than they should until the admin decided, with until when the server had told everything before the first of them (`heard`), `usage_left` the months of servers that left. `billing_servers.counts_from` is since when the use on a server counts. `usage/member_store.cpp` writes the first three, `billing/counted.cpp` the last one.
+
+### `217_usage_docs.sql`: the docs of the use over many servers
+Changes the pages `cluster` (without ScyllaDB), `configuration` (`ANSEKAI_USAGE_DOLLARS_AN_HOUR`), `installing`, `plans-and-billing` (one space for all servers, and what happens when it is full) and `admin-side` (the card on the Network page) with `replace`.
+
+### `218_new_games.sql`: which servers take new games, and where a member answers
+Two columns on `network_members`. `takes_games` is true unless the admin or the setup of the server said no; only the main reads it, when it picks the home of a new game. Gossip never changes it, and a row gossip has to write itself takes none until the admin says so. `addresses` says where a member answered a ping of this server in the last day, with a mark of the gossip key it answered under (`{"key": ..., "at": {ip: seconds}}`): gossip writes it, the list for the firewall and the next start of gossip read it.
+
+### `219_network_docs.sql`: the docs of new games, payment links and locked copies
+Changes the pages `cluster` (which servers take new games, where a member is, copies on other servers), `configuration` (the default payment link of Paddle), `installing` and `admin-side` with `replace`. A `replace` that finds nothing says nothing: when two files change the same line, the later one has to look for what the earlier one left there.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -415,7 +427,7 @@ One column on `billing_subscriptions`: `trial_refused`. It is true for a trial t
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `215_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `220_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: a bytes column and a helper like in 143, triggers for each statement like in 177, a backfill, and update `leave_storage()`.

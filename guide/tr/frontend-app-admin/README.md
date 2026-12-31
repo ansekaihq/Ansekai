@@ -41,6 +41,7 @@ Mimari: [ARCHITECTURE.tr.md](../../../frontend/src/app/%5Badmin%5D/ARCHITECTURE.
 | `[admin]/admin-payments.tsx` | Paddle aç/kapa, sandbox ya da production | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-paymentstsx--paddle-açkapa-sandbox-ya-da-production) |
 | `[admin]/admin-rollout.tsx` | İmzalı sürümü node'lara dağıtma | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-rollouttsx--imzalı-bir-sürümü-nodelara-kademeli-dağıtmak) |
 | `[admin]/admin-servers.tsx` | Katılım kodları, her sunucunun veritabanları, ScyllaDB girişi | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-serverstsx--katılım-kodları-her-sunucunun-veritabanları-ve-scylladb-girişi) |
+| `[admin]/admin-use.tsx` | Hesapların sunuculardaki kullanımı: her biri ne zamandan beri sayılıyor, ne bekliyor, kim planını aşıyor | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-usetsx--hesapların-sunucularda-ne-kullandığı) |
 | `[admin]/admin-security.tsx` | Admin girişi için ikinci adım (authenticator uygulaması) | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-securitytsx--admin-girişi-için-ikinci-adım-authenticator-uygulaması) |
 | `[admin]/second-step-gate.tsx` | İkinci adımı olmayan adminin sayfası: `AdminSecurity` artı devam düğmesi | [bölüm](part-1.md) |
 | `[admin]/video-file.ts` | Bir videoyu gönderilmeden önce okur (`readVideo`) | [bölüm](part-1.md#ansekaifrontendsrcappadminvideo-filets-gönderilmeden-önce-panelin-bir-video-hakkında-öğrendikleri) |

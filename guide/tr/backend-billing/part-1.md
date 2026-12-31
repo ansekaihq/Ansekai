@@ -114,6 +114,7 @@ HTTP route'larını kaydeder, hepsi `RouteMode::Blocking` (veritabanında ya da 
 |---|---|---|
 | GET | `/api/billing` | `state` |
 | GET | `/api/billing/offers` | `public_offers` |
+| GET | `/api/billing/link` | `link` |
 | POST | `/api/billing/checkout` | `checkout` |
 | POST | `/api/billing/cancel` | `cancel(request, true)` |
 | POST | `/api/billing/resume` | `cancel(request, false)` |

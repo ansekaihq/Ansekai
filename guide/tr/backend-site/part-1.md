@@ -517,6 +517,9 @@ Yalnızca main'de. `active` içinde gezer: söylenmiş bir `over` sorun "Resolve
 #### `check_backup(self, now)`
 `ansekai-backup`'ın nasıl bittiğini yazdığı `backup.json` dosyasını okur (`ok`, `good` = son iyi yedeğin zamanı, `message`). Sonuncusu başarısızsa sebebi ve son iyi yedeğin yaşıyla, ya da son iyi yedek `kBackupOld` süresinden eskiyse `backup` yükseltir; aksi halde temizler. `ansekai-backup`'ın yazdığı gibi olmayan bir dosya da yükseltilir: o zaman sonuncusunun nasıl bittiğini kimse bilmez. Dosya yoksa söylenecek bir şey de yoktur: geliştirici makinesindeki bir sunucuda bu dosya olmaz, ilkini `install.sh` yapar.
 
+#### `check_copies(self, now)`
+`ansekai-copies`'ın, bu sunucunun sakladığı başka sunuculara ait kilitli kopyaların durumunu yazdığı `copies.json` dosyasını okur (`at`, ve her biri için `server`, `newest`, `problem`). Bir şey yanlışsa ilk üç ad ve nedenleriyle, `kCopiesOld` süresince kimse sormadıysa ya da dosya okunamıyorsa `copies` yükseltir. Hiç saklamayan sunucuda dosya yoktur. Bu sunucunun kendi kilitli kopyası `backup.json` içindeki `copy` alanıdır: `check_backup`, `copy`'yi nedeniyle, `backup`'tan ayrı yükseltir, çünkü diskteki yedek yine de iyidir.
+
 #### `check(scylla_misses)`
 Her 30 sn'de. Yükseltir (raise) ya da temizler (clear): %85'te `disk <folder>`; `os_updates` konumundaki dosya (JSON `security` sayısı, `since` epoch saniye) güncellemelerin 7 gün ya da daha uzun süredir beklediğini söylüyorsa ya da okunamıyorsa `security updates`; `check_backup` ile `backup`; `database`; `scylla` (yalnızca `scylla::enabled()` iken; art arda iki kaçırma gerekir; `scylla_misses` çağıran tarafından tutulur); `errors` (`http::take_counts()` kaynaklı: en az 10 başarısız ve isteklerin en az %5'i; hiçbiri başarısız olmadığında ya da %5'in altındayken temizlenir); `slow` (bir saniyeyi aşan 15 ya da daha fazla). Bir node burada döner. Main ayrıca `gossip::health()` değerine de bakar: en az `2 * check_every` süredir `dead` olan bir üye (statik bir `dead_since` haritasında tutulur) `member <name>` yükseltir; `alive` temizler; diğer durumlar (suspect...) olduğu gibi bırakır. `take_counts` sayaçları sıfırlar, bu yüzden yalnızca bu fonksiyon çağırmalıdır.
 
@@ -587,7 +590,7 @@ Tek bir amaç için kendine ait bir anahtar: amacın, bu sunucunun anahtarı alt
 
 Kim neyi çağırır: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` `seal_alerts` ile yazar), `notify.cpp` (bot token'ını `open_alerts` ile okur), `network.cpp` (ağ sırrı, gossip anahtarı, bilet anahtarı, üye anahtarı, üye sırrı ve ScyllaDB şifresinin her yazımı `seal` kullanır, `join` içinde node sırrının `network_members`'a INSERT'ü de; `/api/network/key` işleyicisi bu sırrı `proof_of`'tan önce `open` ile açar), `auth/second_factor.cpp` (`admin_start` `totp_pending`'i `seal` ile yazar, `check` sırrı `right_step`'ten önce açar; onaylama `totp_pending`'i SQL içinde `totp_secret`'a kopyalar, böylece kilitli kalır).
 
-Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir. Başka sunucuya kopyalanan veritabanı orada aynı anahtar dosyasını ister, yoksa sırlar boş metin olarak açılır. Dosyayı `deploy/install.sh` yapar (deploy rehberine bak).
+Yedek: başka sunucular için kilitli kopyalarda anahtar dosyası veritabanının yanındadır, onları yalnızca sahibin anahtarı açar. Düz bir yedeğin yanında tutma, anahtarıyla birlikte sızan bir yedek ikisini de verir. Başka sunucuya kopyalanan veritabanı orada aynı anahtar dosyasını ister, yoksa sırlar boş metin olarak açılır. Dosyayı `deploy/install.sh` yapar (deploy rehberine bak).
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -601,6 +604,7 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 | alerts `kDiskBroken` | 0.95 | `/api/health` başarısız olur |
 | alerts `kSecurityWaits` | 7 days | Eski güvenlik güncellemeleri sorun olur |
 | alerts `kBackupOld` | 50 h | Bu kadar süredir iyi bir yedek olmaması sorundur |
+| alerts `kCopiesOld` | 6 sa | `ansekai-copies` her saat çalışır, onsuz bundan uzunu bir sorundur |
 | alerts `kSendAgain` / `kNoticeTries` | 1 min / 12 tur | Hiçbir kanalın almadığı mesaj yeniden gider; bir bildirim en fazla bu kadar bekler |
 | alerts `kFailedRequests` | 10 | `errors` yükseltmek için pencere başına 5xx (ve isteklerin %5'i) |
 | alerts `kSlowRequests` | 15 | Pencere başına bir saniyeyi aşan istekler |

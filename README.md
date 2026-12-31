@@ -27,7 +27,7 @@ createdb -h localhost -U postgres ansekai
 cp backend/.env.example backend/.env
 ```
 
-ScyllaDB keeps usage and logs for a network of servers. One server can go without it, the tests need it. On a machine of a developer:
+ScyllaDB can keep usage and logs for a network of servers. Without it the servers share what accounts use over the main, and the tests run with `E2E_NO_SCYLLA=1`. On a machine of a developer:
 
 ```bash
 docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1

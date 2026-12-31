@@ -83,6 +83,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/metrics.py` | grafikler ve Prometheus `/metrics` | [part 3](part-3.md#ansekaibackendtestse2emetricspy--grafikler-ve-prometheus-metrics) |
 | `e2e/native.py` | native SDK, Godot ve Unity uçtan uca testleri | [part 3](part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-ve-unity-uçtan-uca-testleri) |
 | `e2e/network.py` | üyeler, gossip, sunucular arası odalar, kotalar, hold'lar, sürümler, rollout'lar | [part 4](part-4.md#ansekaibackendtestse2enetworkpy--üyeler-gossip-sunucular-arası-odalar-kotalar-holdlar-sürümler-rolloutlar) |
+| `e2e/new_games.py` | hangi sunucuların yeni oyun kabul ettiği ve biri kapatılırken oluşturulan bir oyun | [part 4](part-4.md#ansekaibackendtestse2enew_gamespy--hangi-sunucular-yeni-oyun-kabul-eder) |
 | `e2e/oauth.py` | OAuth 2.1 ve MCP sunucusu | [part 4](part-4.md#ansekaibackendtestse2eoauthpy--oauth-21-ve-mcp-sunucusu) |
 | `e2e/operations.py` | sahte bir dış dünyayla yönetici Operations sayfası | [part 4](part-4.md#ansekaibackendtestse2eoperationspy--sahte-bir-dış-dünyayla-yönetici-operations-sayfası) |
 | `e2e/players.py` | token'lar, misafirler, Google, misafir temizliği, oyuncu listesi ve eylemleri, Player Data | [part 4](part-4.md#ansekaibackendtestse2eplayerspy--tokenlar-misafirler-google-misafir-temizliği-oyuncu-listesi-ve-eylemleri-player-data) |
@@ -101,6 +102,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/stress.py` | kalıcı bağlantılarda 64 istemci, hiçbir istek asılı kalmamalı | [part 6](part-6.md#ansekaibackendtestse2estresspy--kalıcı-bağlantılarda-64-istemci-hiçbir-istek-asılı-kalmamalı) |
 | `e2e/sync.py` | senkronize nesnelerin testleri (hareketler, hile, sunucu sahipli nesneler, ilgi alanı, SDK) | [part 7](part-7.md#ansekaibackendtestse2esyncpy--senkronize-nesnelerin-testleri-hareketler-hile-sunucu-sahipli-nesneler-ilgi-alanı-sdk) |
 | `e2e/usage.py` | kullanım sayıları ve depolama duvarı | [part 7](part-7.md#ansekaibackendtestse2eusagepy--kullanım-sayıları-ve-depolama-duvarı) |
+| `e2e/shares.py` | ScyllaDB olmadan birçok sunucudaki kullanım | [part 7](part-7.md#ansekaibackendtestse2esharespy--scylladb-olmadan-birçok-sunucudaki-kullanım) |
 | `e2e/website.py` | site: kurulum, yönetici tarafı, landing sahneleri, dokümanlar, durum, ön kayıt, sayılar | [part 7](part-7.md#ansekaibackendtestse2ewebsitepy--site-kurulum-yönetici-tarafı-dokümanlar-durum-ön-kayıt-sayılar) |
 | `e2e/wire.py` | odaların ikili biçimi ve QUIC varint'leri, bir istemcinin yazdığı gibi | [part 7](part-7.md#ansekaibackendtestse2ewirepy--odaların-ikili-biçimi-ve-quic-varintleri-bir-istemcinin-yazdığı-gibi) |
 | `e2e/worlds.py` | world dosyaları, yüklemeler, sürümler ve world'lü odalar | [part 7](part-7.md#ansekaibackendtestse2eworldspy--world-dosyaları-yüklemeler-sürümler-ve-worldlü-odalar) |

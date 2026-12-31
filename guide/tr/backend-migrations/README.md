@@ -87,13 +87,17 @@ Yollar bu klasöre göredir. Her migration'ın "Dosyalar" başlığı altında b
 | `213` | Her aboneliğin ne ödediği | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `214` | Admin tarafı, planlar ve ayarlar sayfaları: Planlar sayfası, kodlar, Paddle fiyatları | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `215` | Planının denemesi kapalıyken başlayan ücretsiz denemeler | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `216` | ScyllaDB'si olmayan bir ağda hesapların her sunucuda ne kullandığı, admini bekleyenler, bir sunucunun ne zamandan beri sayıldığı | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `217` | Birçok sunucu, ayarlar, planlar ve admin tarafı sayfaları: bütün sunuculardaki kullanım | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `218` | Hangi sunucuların yeni oyun kabul ettiği ve bir üyenin nereden cevap verdiği | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `219` | Birçok sunucu, ayarlar, kurulum ve admin tarafı sayfaları: yeni oyunlar, ödeme bağlantıları, kilitli kopyalar | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `146`, `150` ile `152`, `156`, `157` | Room bitiş bayrağı, world'ler, room world'leri, kick şüphesi, hile logları, ilgi yarıçapı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | Sabitler ve sınırlar | İzin verilen değerler (tick hızları, token günleri, kick şüphesi...) | [bölüm 1](part-1.md#ayarlar-sabitler-ve-limitler), [bölüm 2](part-2.md#ayarlar-sabitler-ve-sınırlar) |
 | Tuzaklar | Yazılmış bir migration'ı düzenleyince ne bozulur | [bölüm 1](part-1.md#dikkat-edilecekler), [bölüm 2](part-2.md#isıran-şeyler) |
 | Tarifler | Yeni tablo, docs değişikliği, Scylla tablosu, CHECK genişletme | [bölüm 1](part-1.md#nasıl-değiştirilir), [bölüm 2](part-2.md#nasıl-değiştirilir) |
 | Bütün modülün tasarımı | Akışlar, kilitler, hata, testler | [ARCHITECTURE.tr.md](../../../backend/migrations/ARCHITECTURE.tr.md) |
 
-Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 215". `backend/migrations` klasöründe 001 ile 215 arası dosyalar var. Bölüm 1 bazı yerlerde migration'ları grup halinde yazar (örneğin `096`/`098`, `104` ile `107`); numarayı grup başlığında arayın.
+Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 219". `backend/migrations` klasöründe 001 ile 219 arası dosyalar var. Bölüm 1 bazı yerlerde migration'ları grup halinde yazar (örneğin `096`/`098`, `104` ile `107`); numarayı grup başlığında arayın.
 
 ## Temel kavramlar
 

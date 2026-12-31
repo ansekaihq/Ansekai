@@ -24,7 +24,7 @@ browser opens /<adminPath>/<tab>
    |                   then language/access/region/name card -> POST /api/admin/setup
    |-- tab "landing" : AdminHero (videos behind the headline)  -> POST /api/admin/hero/upload, /api/admin/hero
    |                   section editor (Field tree)            -> POST /api/admin/content
-   |-- tab "network" : Network (AddServer, transport, members + DatabasePills, shared keys, ScyllaLogin) + AdminRollout
+   |-- tab "network" : Network (AddServer, transport, members + DatabasePills, ServerUseCard, shared keys, ScyllaLogin) + AdminRollout
    |-- tab "users"   : Users (list, hold, gift, cancel plan)
    |-- tab "plans"   : Plans (part 3)
    |-- tab "observe" : Observe (numbers, polled every 5 s)
@@ -189,15 +189,16 @@ Makes an empty copy of a value with the same shape: strings become `""`, boolean
 Recursive editor. A boolean draws nothing (visibility is handled by the section switch), and neither does the list `plans`: the cards of the plans have a part of their own (`PlanCards`, [part 3](part-3.md#plan-cardstsx--the-words-on-the-cards-of-the-landing)). A string draws an `<input>`, or a `<textarea rows=3>` with the `wide` style if longer than 70 characters or containing a newline. An array named `games` draws `GamePicker` (part 2): the landing's game list must come from this server's real games, not free text. Any other array draws a fieldset where each item has its own `Field` and a "×" remove button, plus "+ add". An object draws a group, one `Field` per key. All changes are immutable: a new array/object is built and passed to `onChange`. Edge case: a list whose first item is missing uses `""` as the sample, so a new row is a string.
 
 #### `Network({ network, words, language })`
-The "network" tab. State: `network` (copy of server state, refreshed), `now`, `note`, `asking` (which confirm dialog is open: remove, forget, end, renew), and `databases` with `again` from `useDatabases`.
+The "network" tab. State: `network` (copy of server state, refreshed), `now`, `note`, `asking` (which confirm dialog is open: remove, forget, end, renew, games), `switching` (the server whose switch for new games is on its way), and `databases` with `again` from `useDatabases`.
 - Effect: every 3000 ms `GET /api/admin/network` (gossip changes every second, so it asks every few seconds). On success it replaces `network` and `now`; on error it keeps the last answer.
 - `ago(time)`: relative time ("3 minutes ago") via `Intl.RelativeTimeFormat`, seconds below 60, minutes below 3600, else hours.
 - `endUpdate(name, deadline)`: POST `/api/admin/network/update` `{ name, deadline }`. A node that is updating tells its rooms to end by a deadline; the admin can only move the deadline closer (comment in code). Two buttons use it: "end in an hour" (deadline = now + 3 600 000 ms, shown only if the current deadline is more than one hour away) and "end now" (confirmed, deadline = now). Failure sets a note.
 - `remove(name, forget)`: POST `/api/admin/network/remove` `{ name, forget }`. "Remove" takes a node out for good: it never returns under its name and the others get new keys it never sees. "Forget" does the same but keeps the name free for a fresh install. Both are critical, like everything here but taking back a join code. On success the member is dropped from the local list and a note says forgotten / removed / removed with N games. If the server answers `member_has_games` a note says how many games block a forget. Other failures: generic failed note.
 - `pickTransport(transport)`: optimistic update. It sets the new value, POSTs `/api/admin/network/transport` `{ transport }`, and puts the old value back on any error, with a failed note, or without one when the admin closed the question. Transports: `tcp`, `quic`, `http`; they say how members call each other (the main picks, nodes follow). Each radio button also shows call counts, average time (`average(micros)` formats µs or ms) and fallbacks (`fellBack`) when `network.transports` has numbers.
+- `takeGames(name, takes)`: POST `/api/admin/network/games` `{ name, takes }`, critical. The switch of a server at the end of its row: on goes at once, off asks first. `stopPoints(name)` makes the lines of that dialog: the games that live there go on, and where new games of the region open then, on which servers or nowhere.
 - `average(micros)`: `"1.5 ms"` for 1000 µs or more, otherwise `"N µs"`.
 - `renew()`: POST `/api/admin/network/renew`, after a confirm dialog: every server gets a new gossip key and a new key for releases. Shows a note, `words.renewed` or the generic failed one.
-- Render: `<AddServer>`, transport card, a "behind" banner when `network.format < network.newestFormat` listing members whose `protocol[1]` is older, the members list (region, "this server", joined date, software version, last heard, `<DatabasePills>`, dead problem label, unsigned warning, update info, status badge, role badge, buttons end hour / end now / forget / remove; forget and remove are hidden for the server itself), the card of the shared keys (only with more than one member), `<ScyllaLogin>`, then `<AdminRollout>`, then the `ConfirmDialog` for the pending `asking`.
+- Render: `<AddServer>`, transport card, a "behind" banner when `network.format < network.newestFormat` listing members whose `protocol[1]` is older, a banner when no server takes new games, the members list (region, how many games live there, "this server", joined date, software version, last heard, `<DatabasePills>`, dead problem label, unsigned warning, update info, status badge, role badge, buttons end hour / end now / forget / remove; forget and remove are hidden for the server itself; a line when no server of its region takes new games; and the switch), `<ServerUseCard>`, the card of the shared keys (only with more than one member), `<ScyllaLogin>`, then `<AdminRollout>`, then the `ConfirmDialog` for the pending `asking`.
 Gotcha: a join code is only in the answer that made it (`AddServer`); the 3-second refresh brings the list of open codes, never a code.
 
 #### `Users({ words, language })`
@@ -244,7 +245,7 @@ Card in the setup tab. Draws a `WaitingCard` until `GET /api/admin/payments` ans
 - `move(to)`: for `on`/`off` sends `{ enabled }`, for `sandbox`/`production` sends `{ environment }`, both are critical. On success replaces state and says turned/moved. Errors: `payments_not_configured`, else failed. Always clears `pending` and the dialog.
 - `saveNote()`: POST `{ note }` (trimmed, max 500). The note is shown to visitors while payments are paused (default text is `pausedNote` from `@/lib/billing`, used as placeholder).
 - `openRequests(requests)`: optimistic toggle of "plan requests" (the form where people ask for a plan by hand, `PlanRequests` in part 2). It works with payments on or off, so no admin email is needed. Rolls back on error. Neither this nor the note is critical.
-- Render: a `Tag` for each environment; a line that says what runs, with the button "turn on/off" (disabled if no admin email, or off and nothing to sell in the running environment) and the button to switch to the other environment (disabled if no email or nothing to sell there); warnings; the line about the page Plans; the plan-requests switch; the note textarea; and a `ConfirmDialog` for `asking`.
+- Render: a `Tag` for each environment; a line that says what runs, with the button "turn on/off" (disabled if no admin email, or off and nothing to sell in the running environment) and the button to switch to the other environment (disabled if no email or nothing to sell there); warnings; the line about the page Plans; the address of payment links (`/pay` of this site, the default payment link at Paddle) with a button to copy it; the plan-requests switch; the note textarea; and a `ConfirmDialog` for `asking`.
 Gotcha: all four moves (turn on, turn off, go live, use sandbox) first open a `ConfirmDialog`; only `move` is called on confirm, and the dialog for the codes comes after it.
 
 ### `Ansekai/frontend/src/app/[admin]/admin-rollout.tsx` — roll a signed release out to the nodes
@@ -261,6 +262,16 @@ When the main signs a release it goes to the nodes by itself. This card shows it
 - Render: returns `null` while loading. With no rollout, only the explanation. Otherwise: release line (version, sequence, state, start time, and "others start at..." while the canary wait lasts), the settings form (only if state is running, paused or failed; pause/resume hidden when failed), and the member list with state, progress (only for `asked`), finish time (only for `done`), software, message, update info (only for `asked`), retry (failed members) and skip (waiting, asked or failed); retry and skip appear only while the rollout is running, paused or failed. The "others start at..." text shows only while the state is `running` and some member is still `waiting`.
 `othersAt` = earliest `finishedAt` of done members plus canary minutes. Edge case: with no done member `Math.min` of an empty list is Infinity, which `Number.isFinite` turns into 0.
 Used by `Network` in `admin-panel.tsx`.
+
+### `Ansekai/frontend/src/app/[admin]/admin-use.tsx` — what accounts use on the servers
+
+The card "Use of accounts on the servers" of the network tab. `Network` in `admin-panel.tsx` draws it and gives it the release of each member.
+
+#### `ServerUseCard({ software, words, language })`
+Reads `GET /api/admin/network/usage` at once and every 15 s, the last answer stays when one fails. It draws nothing on a server alone when nothing waits and nobody is over its plan. Three parts:
+- What waits (`apart`): the server, the account, the month with its dollars or the size, since when, and two buttons. `decide(row, through)` posts to `/api/admin/network/usage/decide` with the dollars that are shown, a critical action. `use_changed` says that it grew a lot since, 404 that it doesn't wait anymore.
+- The servers, in a network that shares over its main. `stateOf(server)` is one sentence: this server, since when it counts and until when it told everything, not counted yet, or not counted because it runs another release and needs the update.
+- Who keeps more on all servers together than the plan has (`over`), a hundred at most, with how much lies where.
 
 ### `Ansekai/frontend/src/app/[admin]/admin-servers.tsx` — join codes, the databases of each server and the login of ScyllaDB
 

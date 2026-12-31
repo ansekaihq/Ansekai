@@ -16,6 +16,7 @@ One Ansekai install is a **server**. Several servers can be joined into a **netw
 4. **Peers** (`peers.cpp`, `quic_client.cpp`): the fast road between members. One long-lived TCP (sealed) or QUIC connection per member instead of a new HTTPS request per call. When it fails, the caller falls back to plain HTTP.
 5. **Format number** (`protocol.cpp`): the version of the server-to-server messages, so servers on different builds can talk during an update.
 6. **Releases** (`releases.cpp`): every member gives out its newest signed release (manifest, keys, package) and a node accepts an order "take this release" from the main.
+7. **Locked copies** (`copies.cpp`): every server gives members the copies of itself that `ansekai-backup` locked and signed, and nothing else.
 7. **Rollouts and updating** (`rollouts.cpp`, `updating.cpp`): the main walks through the nodes one canary first, then waves, and asks each to take the newest release. A server about to update stops opening new rooms and closes old ones at a deadline.
 
 ## Where it sits
@@ -50,6 +51,7 @@ Words you will meet: a **plugin** is a Luau script a developer uploads; a **link
 | `include/ansekai/network/protocol.hpp` | format numbers | [part 1](part-1.md#backendincludeansekainetworkprotocolhpp--format-numbers-implementation-protocolcpp-another-part) |
 | `include/ansekai/network/quic_client.hpp` | `quic::Client`, `kAlpn`, the constants of the signed start of a call | [part 1](part-1.md#backendincludeansekainetworkquic_clienthpp--quic-client-to-a-member-implementation-quic_clientcpp-another-part) |
 | `include/ansekai/network/releases.hpp` | release routes | [part 1](part-1.md#backendincludeansekainetworkreleaseshpp--release-routes-implementation-releasescpp) |
+| `include/ansekai/network/copies.hpp`, `src/network/copies.cpp` | routes that give out the locked copies of this server | [part 3](part-3.md#backendsrcnetworkcopiescpp--the-routes-that-give-out-the-locked-copies) |
 | `include/ansekai/network/rollouts.hpp` | rollout loop and admin routes | [part 1](part-1.md#backendincludeansekainetworkrolloutshpp--taking-releases-to-nodes-implementation-rolloutscpp) |
 | `include/ansekai/network/updating.hpp` | `State`, updating functions | [part 1](part-1.md#backendincludeansekainetworkupdatinghpp--this-server-is-updating-state-implementation-updatingcpp) |
 | `src/network/gossip.cpp` | the UDP failure detector, membership news, certificates in news, replay guard | [part 1](part-1.md#backendsrcnetworkgossipcpp--the-gossip-loop-swim-like-member-watcher-over-udp) |
@@ -71,12 +73,12 @@ Each part also ends with "Settings, constants and limits", "Things that bite" an
 - **Network key**: text `ansekai-net:<id>:<secret>`. Every member holds it and shows it when it asks for a release. It lets nobody join.
 - **Gossip key**: a shared secret that authenticates gossip packets (HMAC) and seeds the TCP peer keys. It changes with the network key when a member is taken out and when the admin makes new shared keys.
 - **Certificate**: a card the main signs for each member (name, role, region, and the member's public key). Gossip carries it so a member can verify strangers without the database.
-- **Member key**: each member's own Ed25519 key pair. It signs gossip packets, the TCP hello, the calls to other members, the question for the keys and the use this server writes to ScyllaDB.
+- **Member key**: each member's own Ed25519 key pair. It signs gossip packets, the TCP hello, the calls to other members, the question for the keys and what this server tells of the use of accounts.
 - **Incarnation**: a counter only a member raises about itself; the higher number is the newer news. At start it is the current time in ms.
 - **Ticket**: a signed, short-lived string. `t2` is a panel ticket (a user acts on one game of one member). `t3` is a member ticket of the main for one purpose. The special pair user `-`, game `-` means "a system call from the main".
 - **Home**: the member where a game lives. It is chosen once by `homes::place`.
 - **Transport**: how members call each other: `http`, `tcp` or `quic`. The main chooses it for the network.
-- **Format number**: the version of server-to-server messages. Today this build reads 2 and 3. In 3 a call names its receiver and is good once, and a member signs its rows in ScyllaDB.
+- **Format number**: the version of server-to-server messages. Today this build reads 2 and 3. In 3 a call names its receiver and is good once, and a member signs its rows about use.
 - **Release, rollout, canary, wave**: a signed build; the main's plan to take it to every node; the first node taken alone; the groups that follow.
 - **Updating**: the state a server enters when `release.sh` writes `request.json`.
 

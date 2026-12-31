@@ -24,7 +24,7 @@ browser opens /<adminPath>/<tab>
    |                   then language/access/region/name card -> POST /api/admin/setup
    |-- tab "landing" : AdminHero (videos behind the headline)  -> POST /api/admin/hero/upload, /api/admin/hero
    |                   section editor (Field tree)            -> POST /api/admin/content
-   |-- tab "network" : Network (AddServer, transport, members + DatabasePills, shared keys, ScyllaLogin) + AdminRollout
+   |-- tab "network" : Network (AddServer, transport, members + DatabasePills, ServerUseCard, shared keys, ScyllaLogin) + AdminRollout
    |-- tab "users"   : Users (list, hold, gift, cancel plan)
    |-- tab "plans"   : Plans (part 3)
    |-- tab "observe" : Observe (numbers, polled every 5 s)
@@ -189,15 +189,16 @@ Bir değerin aynı şekle sahip boş bir kopyasını yapar: string'ler `""` olur
 Özyinelemeli editör. Boolean hiçbir şey çizmez (görünürlük bölüm anahtarıyla yönetilir), `plans` listesi de: planların kartlarının kendi parçası vardır (`PlanCards`, [3. bölüm](part-3.md#plan-cardstsx--açılış-sayfasındaki-kartların-metinleri)). String bir `<input>` çizer; 70 karakterden uzunsa ya da satır sonu içeriyorsa `wide` stiliyle `<textarea rows=3>` çizer. `games` adlı dizi `GamePicker` (2. bölüm) çizer: landing'in oyun listesi serbest metinden değil, bu sunucunun gerçek oyunlarından gelmelidir. Diğer her dizi, her öğesinin kendi `Field`'ı ve "×" kaldırma düğmesi olan, artı "+ add" içeren bir fieldset çizer. Nesne bir grup çizer, her anahtar için bir `Field`. Tüm değişiklikler değişmezdir (immutable): yeni bir dizi/nesne oluşturulur ve `onChange`'e geçirilir. Uç durum: ilk öğesi olmayan liste örnek olarak `""` kullanır, yani yeni satır bir string olur.
 
 #### `Network({ network, words, language })`
-"network" sekmesi. State: `network` (sunucu durumunun yenilenen kopyası), `now`, `note`, `asking` (hangi onay diyaloğunun açık olduğu: remove, forget, end, renew) ve `useDatabases`'ten gelen `databases` ile `again`.
+"network" sekmesi. State: `network` (sunucu durumunun yenilenen kopyası), `now`, `note`, `asking` (hangi onay diyaloğunun açık olduğu: remove, forget, end, renew, games), `switching` (yeni oyun anahtarı yolda olan sunucu) ve `useDatabases`'ten gelen `databases` ile `again`.
 - Effect: her 3000 ms'de `GET /api/admin/network` (gossip her saniye değişir, bu yüzden birkaç saniyede bir sorar). Başarıda `network` ve `now` değiştirilir; hatada son cevap korunur.
 - `ago(time)`: `Intl.RelativeTimeFormat` ile göreli zaman ("3 minutes ago"); 60'ın altında saniye, 3600'ün altında dakika, aksi halde saat.
 - `endUpdate(name, deadline)`: POST `/api/admin/network/update` `{ name, deadline }`. Güncellenen bir node odalarına bir son tarihe kadar bitmelerini söyler; admin son tarihi yalnızca yaklaştırabilir (koddaki yorum). İki düğme bunu kullanır: "end in an hour" (deadline = now + 3 600 000 ms, yalnızca mevcut son tarih bir saatten uzaksa gösterilir) ve "end now" (onaylı, deadline = now). Başarısızlık bir not ayarlar.
 - `remove(name, forget)`: POST `/api/admin/network/remove` `{ name, forget }`. "Remove" bir node'u kalıcı olarak çıkarır: adıyla asla geri dönmez ve diğerleri onun asla görmediği yeni anahtarlar alır. "Forget" aynısını yapar ama adı yeni bir kurulum için boş bırakır. İkisi de kritiktir, bir katılım kodunu geri almak dışında buradaki her şey gibi. Başarıda üye yerel listeden düşürülür ve bir not forgotten / removed / removed with N games der. Sunucu `member_has_games` cevabı verirse, bir not forget'i kaç oyunun engellediğini söyler. Diğer başarısızlıklar: genel failed notu.
 - `pickTransport(transport)`: iyimser güncelleme (optimistic update). Yeni değeri ayarlar, POST `/api/admin/network/transport` `{ transport }` gönderir ve herhangi bir hatada eski değeri geri koyar; failed notuyla, admin soruyu kapattıysa notsuz. Transport'lar: `tcp`, `quic`, `http`; üyelerin birbirini nasıl çağırdığını belirtirler (main seçer, node'lar uyar). Her radyo düğmesi ayrıca, `network.transports` sayı içeriyorsa çağrı sayılarını, ortalama süreyi (`average(micros)` µs ya da ms biçimlendirir) ve geri dönüşleri (fallback, `fellBack`) gösterir.
+- `takeGames(name, takes)`: POST `/api/admin/network/games` `{ name, takes }`, kritik. Satırının sonundaki sunucu anahtarı: açmak hemen gider, kapatmak önce sorar. O diyaloğun satırlarını `stopPoints(name)` yapar: orada yaşayan oyunlar sürer, ve bölgenin yeni oyunları o zaman nerede açılır, hangi sunucularda ya da hiçbir yerde.
 - `average(micros)`: 1000 µs ya da daha fazlası için `"1.5 ms"`, aksi halde `"N µs"`.
 - `renew()`: bir onay diyaloğundan sonra POST `/api/admin/network/renew`: her sunucu yeni bir gossip anahtarı ve sürümler için yeni bir anahtar alır. Bir not gösterir, `words.renewed` ya da genel failed notu.
-- Çizim: `<AddServer>`, transport kartı, `network.format < network.newestFormat` olduğunda `protocol[1]` değeri daha eski olan üyeleri listeleyen bir "behind" banner'ı, üye listesi (bölge, "this server", katılma tarihi, yazılım sürümü, son duyulma, `<DatabasePills>`, ölü sorun etiketi, imzasız uyarısı, güncelleme bilgisi, durum rozeti, rol rozeti, end hour / end now / forget / remove düğmeleri; forget ve remove sunucunun kendisi için gizlidir), ortak anahtarlar kartı (yalnızca birden fazla üye varken), `<ScyllaLogin>`, sonra `<AdminRollout>`, sonra bekleyen `asking` için `ConfirmDialog`.
+- Çizim: `<AddServer>`, transport kartı, `network.format < network.newestFormat` olduğunda `protocol[1]` değeri daha eski olan üyeleri listeleyen bir "behind" banner'ı, hiçbir sunucu yeni oyun kabul etmediğinde bir banner, üye listesi (bölge, orada kaç oyunun yaşadığı, "this server", katılma tarihi, yazılım sürümü, son duyulma, `<DatabasePills>`, ölü sorun etiketi, imzasız uyarısı, güncelleme bilgisi, durum rozeti, rol rozeti, end hour / end now / forget / remove düğmeleri; forget ve remove sunucunun kendisi için gizlidir; bölgesinin hiçbir sunucusu yeni oyun kabul etmiyorsa bir satır; ve anahtar), `<ServerUseCard>`, ortak anahtarlar kartı (yalnızca birden fazla üye varken), `<ScyllaLogin>`, sonra `<AdminRollout>`, sonra bekleyen `asking` için `ConfirmDialog`.
 Dikkat: bir katılım kodu yalnızca onu yapan cevapta bulunur (`AddServer`); 3 saniyelik yenileme açık kodların listesini getirir, bir kodu asla.
 
 #### `Users({ words, language })`
@@ -244,7 +245,7 @@ Setup sekmesindeki kart. `GET /api/admin/payments` cevap verene kadar bir `Waiti
 - `move(to)`: `on`/`off` için `{ enabled }`, `sandbox`/`production` için `{ environment }` gönderir, ikisi de kritiktir. Başarıda state'i değiştirir ve turned/moved der. Hatalar: `payments_not_configured`, aksi halde failed. `pending` ve diyaloğu her zaman temizler.
 - `saveNote()`: POST `{ note }` (kırpılmış, en fazla 500). Not, ödemeler duraklatılmışken ziyaretçilere gösterilir (varsayılan metin `@/lib/billing` içindeki `pausedNote`'tur, placeholder olarak kullanılır).
 - `openRequests(requests)`: "plan requests"in iyimser anahtarı (insanların elle plan istediği form, 2. bölümdeki `PlanRequests`). Ödemeler açıkken de kapalıyken de çalışır, bu yüzden admin e-postası gerekmez. Hatada geri alınır. Ne bu ne de not kritiktir.
-- Çizim: her ortam için bir `Tag`; neyin çalıştığını söyleyen bir satır, yanında "turn on/off" düğmesi (admin e-postası yoksa ya da kapalıyken çalışan ortamda satılacak bir şey yoksa devre dışı) ve diğer ortama geçme düğmesi (e-posta yoksa ya da orada satılacak bir şey yoksa devre dışı); uyarılar; Planlar sayfasını söyleyen satır; plan-requests anahtarı; not textarea'sı; ve `asking` için bir `ConfirmDialog`.
+- Çizim: her ortam için bir `Tag`; neyin çalıştığını söyleyen bir satır, yanında "turn on/off" düğmesi (admin e-postası yoksa ya da kapalıyken çalışan ortamda satılacak bir şey yoksa devre dışı) ve diğer ortama geçme düğmesi (e-posta yoksa ya da orada satılacak bir şey yoksa devre dışı); uyarılar; Planlar sayfasını söyleyen satır; ödeme bağlantılarının adresi (bu sitenin `/pay` adresi, Paddle'daki varsayılan ödeme bağlantısı) ve kopyalama düğmesi; plan-requests anahtarı; not textarea'sı; ve `asking` için bir `ConfirmDialog`.
 Dikkat: dört hareketin hepsi (turn on, turn off, go live, use sandbox) önce bir `ConfirmDialog` açar; yalnızca onayda `move` çağrılır ve kod diyaloğu ondan sonra gelir.
 
 ### `Ansekai/frontend/src/app/[admin]/admin-rollout.tsx` — imzalı bir sürümü node'lara kademeli dağıtmak
@@ -261,6 +262,16 @@ Main bir sürümü imzaladığında bu sürüm node'lara kendiliğinden gider. B
 - Çizim: yüklenirken `null` döndürür. Rollout yoksa yalnızca açıklama. Aksi halde: sürüm satırı (version, sequence, state, başlangıç zamanı ve canary beklemesi sürerken "others start at..."), ayar formu (yalnızca state running, paused ya da failed ise; failed iken pause/resume gizli) ve state, ilerleme (yalnızca `asked` için), bitiş zamanı (yalnızca `done` için), software, message, güncelleme bilgisi (yalnızca `asked` için), retry (failed üyeler) ve skip (waiting, asked ya da failed) ile üye listesi; retry ve skip yalnızca rollout running, paused ya da failed iken görünür. "others start at..." metni yalnızca state `running` iken ve bir üye hâlâ `waiting` iken gösterilir.
 `othersAt` = biten üyelerin en erken `finishedAt` değeri artı canary dakikaları. Uç durum: biten üye yoksa boş listenin `Math.min` değeri Infinity'dir ve `Number.isFinite` bunu 0'a çevirir.
 `admin-panel.tsx` içindeki `Network` tarafından kullanılır.
+
+### `Ansekai/frontend/src/app/[admin]/admin-use.tsx` — hesapların sunucularda ne kullandığı
+
+Ağ sekmesindeki "Hesapların sunuculardaki kullanımı" kartı. Onu `admin-panel.tsx` içindeki `Network` çizer ve her üyenin sürümünü verir.
+
+#### `ServerUseCard({ software, words, language })`
+Hemen ve her 15 s'de `GET /api/admin/network/usage` okur, biri başarısız olunca son cevap kalır. Yalnız bir sunucuda, bekleyen bir şey ve planını aşan kimse yoksa hiçbir şey çizmez. Üç kısım:
+- Bekleyen (`apart`): sunucu, hesap, dolarıyla ay ya da büyüklük, ne zamandan beri ve iki düğme. `decide(row, through)`, görünen dolarla `/api/admin/network/usage/decide` adresine POST eder, kritik bir eylemdir. `use_changed` o zamandan beri çok büyüdüğünü, 404 artık beklemediğini söyler.
+- Main'i üzerinden paylaşan bir ağda sunucular. `stateOf(server)` tek cümledir: bu sunucu, ne zamandan beri sayıldığı ve ne zamana kadar her şeyi söylediği, henüz sayılmadığı ya da başka bir sürümde olduğu için sayılmadığı ve güncellenmesi gerektiği.
+- Bütün sunucularda birlikte planının verdiğinden fazlasını saklayanlar (`over`), en çok yüz, neyin nerede durduğuyla.
 
 ### `Ansekai/frontend/src/app/[admin]/admin-servers.tsx` — katılım kodları, her sunucunun veritabanları ve ScyllaDB girişi
 

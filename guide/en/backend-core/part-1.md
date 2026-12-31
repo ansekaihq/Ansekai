@@ -117,13 +117,14 @@ Timers (all in seconds, the tests make them short)
 Releases and updates (paths on disk)
 - `releases_path`: the release packages this server has. Members take them from here.
 - `release_state_path`: what `release.sh` installed here (its manifest and the sequences it saw).
+- `copies_path`: the locked copies of this server that `ansekai-backup` leaves for the members that keep them.
 - `release_keys_path`: the list of release keys, signed with the root key.
 - `update_path`: `release.sh` asks for an update here, and this server tells how many rooms are left.
 - `os_updates_path`: `ansekai-os-check` writes how many security updates of the system wait here.
 - `members_path`: the addresses of the other members. `ansekai-firewall` opens gossip and member calls to those addresses only.
 
 ScyllaDB (the replicated database for usage and logs)
-- `scylla_hosts`: empty keeps usage and logs on this server.
+- `scylla_hosts`: empty keeps logs on this server and shares usage over the main of the network.
 - `scylla_port`, `scylla_keyspace`, `scylla_replication` (copies of every row in each datacenter, 3 for a real cluster), `scylla_datacenter` (empty lets the driver pick).
 - `scylla_user`, `scylla_password`: the login of the cluster; the one typed on the Network page counts before it. The user needs the right to make the keyspace and its tables.
 - `scylla_ca`: PEM file of the certificate that signed the one of the cluster, it turns TLS on. Use a CA made for this cluster.
@@ -321,7 +322,7 @@ Environment variable, default, and rule for each setting:
 - `ITCH_URL` -> `itch_url`, `https://itch.io`. The tests point it at an itch.io of their own.
 - `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY` (empty), `ANSEKAI_TLS_PORT` (4443).
 - `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600, `ANSEKAI_FILE_CHECK` 86400: all at least 1. `ANSEKAI_KEEP_DELETED` 172800: 0 lets the bytes of a deleted file go with the next sweep.
-- `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
+- `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_COPIES_PATH` (`/var/backups/ansekai-out`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
 - `ANSEKAI_UPDATE_EMPTY` 600 (at least 1), `ANSEKAI_ROLLOUT_CHECK` 15 (at least 1).
 - `ANSEKAI_METRICS_TOKEN`, `ANSEKAI_FRONTEND_SECRET`: empty.
 - `ANSEKAI_SETUP_TOKEN` -> `setup_token`, empty: the setup asks for no code then.
@@ -343,6 +344,7 @@ Environment variable, default, and rule for each setting:
 - `ANSEKAI_PADDLE_ENVIRONMENT` `sandbox`, `ANSEKAI_PADDLE_API_URL` empty.
 - Paddle accounts (below).
 - `ANSEKAI_BILLING_USAGE_EVERY` 600, `ANSEKAI_BILLING_CHECK_EVERY` 3600, `ANSEKAI_BILLING_WEEK` 604800, `ANSEKAI_SPEND_CHECK_EVERY` 30: all at least 1.
+- `ANSEKAI_USAGE_DOLLARS_AN_HOUR` 20 (`usage_dollars_an_hour`, 1 to 1000000): how fast the use of one account on one server may grow in a network without ScyllaDB before the main asks the admin.
 - `ANSEKAI_AWS_ACCESS_KEY_ID`, `ANSEKAI_AWS_SECRET_ACCESS_KEY`, `ANSEKAI_OPERATIONS_URL`: empty.
 - `ANSEKAI_OPERATIONS_EVERY` 21600 (at least 1), `ANSEKAI_COSTS_EVERY` 86400 (at least 1), `ANSEKAI_STORE_GRACE` 86400 (at least 0).
 

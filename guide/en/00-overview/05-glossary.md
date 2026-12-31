@@ -110,7 +110,7 @@ A **module** is one feature of a game that can be switched on or off, with a **m
 | **Code (of a player)** | Eight letters that come by mail and prove a mailbox: for a forgotten password, a proven email or another one. It works only together with the **ticket** the game client got. A game designs how its mail looks, the words are of the server |
 | **Plan** | What an account has that sets its limits, such as memory, cloud saves, ticks, loops. Solo is free; a new server also starts with Studio and Live, and the admin makes others on the page Plans. The plans stand in the table `plans`. One that isn't sold any more stays with whoever has it |
 | **Price code** | The `pri_...` of a price in Paddle a plan is sold for, one for a month and one for a year, in the sandbox and for real money. It belongs to its plan for good |
-| **Usage** | What a game uses (CPU time, ticks, traffic, storage). Counted and priced; Scylla shares it between servers |
+| **Usage** | What a game uses (CPU time, ticks, traffic, storage). Counted and priced; the servers share it over the main or over Scylla |
 | **Paddle** | The payment provider named in `backend/.env.example` ("Payments through Paddle"); stays off while its key is empty |
 | **Unlimited** | A switch for an owner's own server: every account gets the unlimited plan, no prices |
 
@@ -155,7 +155,7 @@ A **module** is one feature of a game that can be switched on or off, with a **m
 | --- | --- |
 | **PostgreSQL** | The main database (tables, rows, SQL) |
 | **Migration** | A numbered SQL file that changes the tables. Rule: never add to a migration once it was written, add the next number |
-| **ScyllaDB** | A database that speaks the Cassandra protocol, replicated. Keeps usage and logs for a network |
+| **ScyllaDB** | A database that speaks the Cassandra protocol, replicated. Can keep usage and logs for a network |
 | **CQL** | The query language of Scylla |
 | **Object store / bucket / object** | Kura's model: a bucket holds objects named by keys |
 | **ETag** | The SHA-256 of a whole object in Kura |

@@ -42,7 +42,7 @@ __main__.py
   |      |   -> test_peer_strangers -> test_quotas -> test_delete_games
   |      |   -> test_holds -> test_updates -> test_member_keys
   |      |   -> test_gossip_attacks   (called from inside)
-  |-- Step test_releases, test_rollouts
+  |-- Step test_releases, test_copies, test_rollouts
   |-- Step test_operations
 ```
 
@@ -124,6 +124,14 @@ Restarts the main with a number of gossip a month ahead in its database. The mem
 #### `test_forgotten_member(admin, path)`
 A session of `psql` holds the row of the member. The admin forgets the member, which waits for the row, then the member goes quiet, so the main writes its new state and waits behind that. When the session ends the row has to be gone and stay gone, and a fresh server joins under the same name.
 
+#### `test_member_addresses(admin, path)`
+Somebody at another address of the machine (`Elsewhere`, `127.0.0.66`) sends fresh packets of a member again. The main asks him a few times who he is and goes on to ask the member where it is. Then he answers with the key of the member, like one that passes packets on: the member answers where it is too and stays there. Only when the real one falls silent he becomes its address, his address stands in the file for the firewall within a minute and the member is alive again. Another member gets a note with his address, made under the key of gossip of now. The admin takes the first one out, the key changes, and the address leaves the file although the note is still there.
+
+### `Ansekai/backend/tests/e2e/new_games.py` — which servers take new games
+
+#### `test_new_games(admin, path)`
+Plays three servers with `Member`, the first one answered no in its setup. A region without an open server isn't offered and answers 409 `region_closed` with the open ones. Only the admin switches, with a server of the network and a yes or no, and no news of the network turns the switch. A row the network brings back by itself has the switch off. The games of a closed server go on. With the main closed a call without a region goes to the open one, with all closed every way to make a game answers 409 `new_games_closed`: the panel, a jam (its place stays free), a program and an assistant over MCP. At the end the races: `psql` holds the row of an account while its game is made and the admin switches the picked server off meanwhile, so the game goes to another one or nowhere; and the switch waits for a game that is being written.
+
 ### `Ansekai/backend/tests/e2e/network.py` — members, gossip, rooms across servers, quotas, holds, releases, rollouts
 
 This file has 15 test functions and 5 small helpers. It imports a lot (crypto, sockets, subprocess) because it forges packets. Its imports end with `import worlds` (used once, in `test_room_network`, to upload a world file) and the three star-imports. All of these tests need the whole test setup (a main, ScyllaDB in a docker container, a second and third Postgres database for nodes, `NODE_DATABASES`). Other names used and defined in `harness.py`: `MAIN_NAME` (the main's address as other members know it), `GOSSIP_PORT` (4105), `PEER_PORT` (4107), `BASE`, `DATABASE`, `ADMIN` (psql admin arguments), `server_environment`, `SCYLLA_KEYSPACE`, `SCYLLA_CONTAINER`, `PANEL`.
@@ -151,6 +159,9 @@ The big story test. `admin` is the admin cookie, `path` is the hidden admin path
 
 Side effects: starts and kills processes, writes to databases, sends forged UDP. Risk: many timing waits (up to 70 s in `test_homes`), so it is slow.
 Before the node starts again a record of deaths is written beside its files: the main shows what rests there, and the admin lifts it through the main only.
+
+#### `test_main_moves()`
+A main and two nodes of their own, under names of `harness.Names`: a file in the place of `/etc/hosts` that only these servers read (`unshare`, or the real file when the tests run as root in a container). The name of one node leads where nobody listens, so it can only be reached after it wrote first. The name of the main is led to another address of the machine where the test listens and sends every packet on to the others: nobody takes it for the main, and the places members answered from stay in the file for the firewall. The main comes back at a third address without a note of where the others were, and everybody has it again within 90 seconds, without a restart. Then it moves once more without a break.
 
 #### `test_updates(admin, path, node, node_url)`
 
@@ -194,7 +205,7 @@ Returns `{"local": id, "remote": id}`. Gives the admin plan `live`. Claims: the 
 
 #### `test_quotas(admin, node_url, homes)`
 
-Proves the cloud-save quota counts across servers. Each server writes its own signed row in the ScyllaDB table `signed_usage` (and an unsigned one in `account_usage`). Checks: node and main write their rows; `/api/game/usage` `storage.accountUsed` equals both sums; rows of servers the network never had count for nothing; nor does the row of a server that was taken out (its key is in `network_removed`, `http://elsewhere.test`); as a member it counts and pushes the account near the plan limit (500 GB) and a write over it gives 403 `storage_full` while the rest can be used. With ScyllaDB paused (`docker pause`) for 17 seconds a server only uses an even part (a third) of what is left; after unpause the whole plan counts again. Finally a player upload writes a row in `monthly_usage` for the bill, and `/api/network/usage` on the node gives 404 (usage no longer goes over HTTP). The cheat reports of a game on a node show the emails of its players to the owner in the panel and not to a deploy key.
+Proves the cloud-save quota counts across servers. Each server writes its own signed row in the ScyllaDB table `signed_usage` (and an unsigned one in `account_usage`). Checks: node and main write their rows; `/api/game/usage` `storage.accountUsed` equals both sums; rows of servers the network never had count for nothing; nor does the row of a server that was taken out (its key is in `network_removed`, `http://elsewhere.test`); as a member it counts and pushes the account near the plan limit (500 GB) and a write over it gives 403 `storage_full` while the rest can be used. With ScyllaDB paused (`docker pause`) for 17 seconds a server only uses an even part (a third) of what is left; after unpause the whole plan counts again. Finally a player upload writes a row in `monthly_usage` for the bill, and `POST /api/network/usage` on the node gives 404 (only the main of a network without ScyllaDB takes it, see `shares.py`). The cheat reports of a game on a node show the emails of its players to the owner in the panel and not to a deploy key.
 
 #### `fresh_key()`
 
@@ -243,6 +254,9 @@ Proves admin holds (suspend, ban) on accounts. Returns the node (it may restart)
 #### `test_releases(admin, path)`
 
 Proves the release download routes for nodes. `/api/network/release` needs the network key in `X-Ansekai-Network-Key` (403 without or with wrong, 404 when no release). The test writes `latest.json`, `latest.json.sig`, release keys and their `.sig` into `ANSEKAI_RELEASES_PATH` and `ANSEKAI_RELEASE_KEYS`; the route returns them byte for byte (signatures as hex). `/api/network/release/package?name=` streams a 900 KB plus 17 bytes file whole, needs the key, refuses names that could reach other files (`../`, encoded slash, `.sig`) with 400, and gives 404 for a missing package. `release.sh` checks signatures itself, the server does not.
+
+#### `test_copies(admin, path)`
+First `keeps_a_copy` runs the real program of `deploy/scripts/copies.py` against this server, with its folders in a folder of the test: it opens the key of the network in the database, takes the newest copy whole, and leaves one that somebody else signed. Then the test plays `ansekai-backup` and puts five locked copies into `ANSEKAI_COPIES_PATH`, beside a label without its signature, one that is too long, one that is no JSON and files with other names. Without the network key nothing comes, not for the admin either. The list has the five, the newest first, byte for byte with their signatures. A copy of more than one piece comes whole. Names with `..`, with an ending, with a null byte or that are no number get 400, `DELETE` changes nothing, and an address that takes copy after copy gets 429 with `retryAfter` while it can still ask for the list.
 
 #### `test_rollouts(admin, path)`
 

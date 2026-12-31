@@ -60,7 +60,7 @@ Resme notlar, hepsi kodda kontrol edildi:
 
 - Panel oyunun verisiyle doğrudan konuşmaz. `frontend/ARCHITECTURE.md`'den: C++ backend panelin çağırdığı "tek şeydir". Tarayıcı Next.js ile konuşur, `/api/*` backend'e yönlendirilir (README, "Run").
 - Sunucu tek bir programdır. `backend/CMakeLists.txt` bir `ansekai_core` kütüphanesi (`main.cpp` hariç `src/*.cpp` hepsi) ve `ansekai` çalıştırılabilir dosyasını (`src/main.cpp`) derler. `main.cpp` "sadece bağlar": modülleri ve thread'leri başlatır (`backend/ARCHITECTURE.md`).
-- ScyllaDB tek sunucu için isteğe bağlıdır. README: "One server can go without it, the tests need it."
+- ScyllaDB isteğe bağlıdır. Onsuz bir ağda sunucular hesapların ne kullandığını main üzerinden paylaşır, loglar da oyunun home'unda kalır.
 
 ## Neden beş veri gönderme yolu?
 
@@ -148,7 +148,7 @@ Her saniye her sunucu rastgele bir üyeye UDP ile ping atar. Cevap yoksa birkaç
 | **Her node'daki PostgreSQL (ve main kendi oyunları için)** | Oyuncular, oyuncu oturumları, Player Data, Realtime Database, modül ayarları, kullanım sayaçları |
 | **Her sunucuda Kura** | Storage dosyaları ve Cache'in disk kısmı. Varsayılan klasörler: `backend/storage` ve `backend/cache` (README) |
 | **Bellek** | Cache'in bellek kısmı, TCP ve UDP link oturumları, çalışan odalar ve döngüler, henüz kaydedilmemiş sayaçlar |
-| **ScyllaDB (her sunucuda ortak)** | Her sunucudaki her hesabın kullanımı, fatura ayları, eklenti ve döngü logları (30 gün) |
+| **ScyllaDB (her sunucuda ortak, onu kullanan bir ağda)** | Her sunucudaki her hesabın kullanımı, fatura ayları, eklenti ve döngü logları (30 gün) |
 
 Kısaca: main "hesap -> oyunlar" ve "oyun -> home" bilgisini bilir. Home oyunun geri kalan her şeyini tutar.
 

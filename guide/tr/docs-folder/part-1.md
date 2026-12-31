@@ -77,7 +77,7 @@ Başlık yorumu: sunucu Debian 13 içinde derlenir ve e2e testleri PostgreSQL ve
 #### `name: Backend`
 
 #### `on:` tetikleyicileri
-- `main` dalına `push`, yalnızca `backend/**`, `frontend/**`, `deploy/install.sh`, iş akışının kendisi, `.github/scripts/backend-ci.sh` veya `.github/scripts/e2e-requirements.txt` değiştiğinde.
+- `main` dalına `push`, yalnızca `backend/**`, `frontend/**`, `deploy/install.sh`, testlerin okuduğu `deploy` dosyaları (`release.sh`, `README.md`, `scripts/copies.py`), iş akışının kendisi, `.github/scripts/backend-ci.sh` veya `.github/scripts/e2e-requirements.txt` değiştiğinde.
 - `pull_request` yalnızca `frontend/**` veya iş akışı dosyası için (yani PR'lar yalnızca panel işini çalıştırır; aşağıdaki e2e üzerindeki `if` koşuluna bakın).
 - `schedule`: `23 2 * * *` (her gece: testler ve fuzzer'lar) ve `41 3 * * 0` (her Pazar: sanitizer'lar).
 - Elle çalıştırmak için `workflow_dispatch`. `tests` girdisi uçtan uca testlerin adlarını alır (`test_setup test_worlds`): yalnızca bunlar koşar, fuzzer'lar ve sanitizer'lar olmadan ve bir push'un koşusunu bitirmek yerine onun yanında. Daha önceki bir testin yaptığına ihtiyaç duyan testin listesinde o test de olmalı.

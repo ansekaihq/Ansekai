@@ -21,8 +21,8 @@ proxy.ts: server not set up AND request from this machine?  -> let through
 SetupPage (server component) -> Logo + <Setup/> (reads the site) -> <SetupForm needsToken/> (client component)
    |
    v
-main : welcome > language > role(+region, code) > admin > access > [verify] > done
-node : welcome > language > role(+region, code) > node > done
+main : welcome > language > role(+code) > games(+region) > admin > access > [verify] > done
+node : welcome > language > role(+code) > games(+region) > node > done
    |                                         |
    | finish(): POST /api/setup {admin...}    | join(): POST /api/setup {role:"node",...}
    | verify(): POST /api/account/email/code  |
@@ -64,7 +64,7 @@ How reachable the site is. `"local"` means only this machine, `"public"` means t
 The two server roles described above.
 
 #### `flows` (constant)
-An object that lists the steps for each role, in order. Main: `welcome, language, role, admin, access, verify, done`. Node: `welcome, language, role, node, done`. Declared `as const` so TypeScript knows the exact names. Used to compute `Step`, the progress bar and which step is current. Note: `verify` is in the main flow even though the wizard may skip it.
+An object that lists the steps for each role, in order. Main: `welcome, language, role, games, admin, access, verify, done`. Node: `welcome, language, role, games, node, done`. Declared `as const` so TypeScript knows the exact names. Used to compute `Step`, the progress bar and which step is current. Note: `verify` is in the main flow even though the wizard may skip it.
 
 #### `type Step`
 The union of all step names across `flows[Role]`. It is the type of the `step` state.
@@ -78,7 +78,7 @@ The only component. `needsToken`: the server has a setup code, the `role` step a
 **State** (all `useState`):
 - `step` (starts `"welcome"`), `language` (`"en"`), `role` (`"main"`).
 - Node data: `joinCode` (the code the admin of the main made for this server, looks like `ansekai-join:...`; it says where the main is), `name` (this node's name, placeholder `eu-1.example.com`), `members` (the list the backend returns after joining).
-- Shared: `region`, `token` (the setup code, trimmed when it is sent).
+- Shared: `region`, `takesGames` (whether new games open on this server, yes at first), `token` (the setup code, trimmed when it is sent). `gamesAnyway` turns true when the main took a node but not its no.
 - Admin data: `username`, `password`, `again` (password repeat), `email`.
 - Verify data: `ticket` (the proof the backend gives so it knows which email code we mean), `code`.
 - Access data: `access` (`"local"`), `landing` (false: whether the public landing page is on), `landingTouched` (false: has the user changed the landing switch by hand), `unlimited` (false: the "unlimited" switch; sent as `unlimited` and saved by the backend in `site_settings.unlimited`; the backend comment says that when it is left out, plans work as usual, so the switch lifts the plan limits (unclear: exact effect is on the backend side)).
@@ -100,10 +100,10 @@ Submit handler of the admin form. Calls `preventDefault`. If `password !== again
 #### `finish(event)` (async)
 Submit handler of the access form; the real "create the main" call.
 1. Sets `pending`, clears the error.
-2. `POST /api/setup` with JSON `{ token, username, password, email, language, public, landing, unlimited, region }`.
+2. `POST /api/setup` with JSON `{ token, username, password, email, language, public, landing, unlimited, region, takesGames }`.
 3. Reads the JSON body; a parse failure becomes `null` (`.catch(() => null)`).
 4. Success means `response.ok` and `body.user.adminPath` exists. Then it stores `adminPath`. If `body.code.ticket` exists, the backend sent an email code: save the ticket and go to `verify`. If not (the code could not be sent), go to `done`; the comment says the email is left for the admin side to handle.
-5. Failure: errors `invalid_username`, `username_taken`, `invalid_password`, `invalid_email` send the user back to the `admin` step; `invalid_region` and `wrong_setup_token` send them to the `role` step (where the region and the setup code are). It uses `setStep` directly here so the error is not cleared. The message is `words.errors[body.error]` or the generic `words.failed`.
+5. Failure: errors `invalid_username`, `username_taken`, `invalid_password`, `invalid_email` send the user back to the `admin` step; `invalid_region` sends them to the `games` step and `wrong_setup_token` to the `role` step, where these are typed. It uses `setStep` directly here so the error is not cleared. The message is `words.errors[body.error]` or the generic `words.failed`.
 6. A network exception shows `words.failed`. `pending` is reset at the end.
 
 Edge: a response that is ok but has no `adminPath` is treated as failure with `words.failed` (or the error text if one is present).
@@ -115,7 +115,7 @@ Submit handler of the verify form. The admin is already created and signed in by
 Called by the "resend" button. `POST /api/account/email` with `{ email, password }`. On success with a new ticket, replaces `ticket` and clears `code`. Otherwise shows an error. It sends the password again, so the backend can re-check the account (the reason is not stated in this file).
 
 #### `join(event)` (async)
-Submit handler of the node form. `POST /api/setup` with `{ token, role: "node", code: joinCode.trim(), name, language, region }`. The code is trimmed to remove pasted spaces. Success needs `response.ok` and `body.members`; then it stores `members` and goes to `done`. Otherwise it shows the mapped error or `words.failed`; `wrong_setup_token` also goes back to the `role` step.
+Submit handler of the node form. `POST /api/setup` with `{ token, role: "node", code: joinCode.trim(), name, language, region, takesGames }`. The code is trimmed to remove pasted spaces. Success needs `response.ok` and `body.members`; then it stores `members`, notes in `gamesAnyway` whether the main opens new games here although the answer was no, and goes to `done`. Otherwise it shows the mapped error or `words.failed`; `wrong_setup_token` also goes back to the `role` step and `invalid_region` to `games`.
 
 #### `address` (derived constant)
 If `adminPath` is set: `window.location.origin + "/" + adminPath` (empty origin during server render, guarded by `typeof window`). Otherwise an empty string. This is the hidden admin URL shown on the final screen.
@@ -125,7 +125,8 @@ Layout: a wrapper (classes `login.wrap` and `styles.wrap`) with a dragon picture
 
 - **welcome**: the word "Welcome" as letters in `span`s with an `animationDelay` of 70 ms times the index, a hardcoded line `Ansekai · Hoş geldin` (Turkish for "welcome"), and a round arrow button that goes to `language`.
 - **language**: a radiogroup of buttons from `languages` (flag text = upper-cased id, label). Click sets `language`, and the whole wizard re-renders in that language. Back goes to welcome, Next to role.
-- **role**: a form. Two radio buttons for main/node, each with a title and a small text. A required text input for `region` (max 40 chars, placeholder "Europe", with a hint). With `needsToken` also a required input for the setup code (monospace, no autocomplete, with a hint that says where it is). Submit goes to `admin` for a main and `node` for a node. Shows the error area. The error `p` has `key={error}` so it re-animates when the message changes.
+- **role**: a form. Two radio buttons for main/node, each with a title and a small text. With `needsToken` a required input for the setup code (monospace, no autocomplete, with a hint that says where it is). Submit goes to `games`. Shows the error area. The error `p` has `key={error}` so it re-animates when the message changes.
+- **games**: a form. Two radio buttons for whether new games open on this server, the no with a sentence that differs for a main and a node, and a required text input for `region` (max 40 chars, placeholder "Europe", with a hint). Submit goes to `admin` for a main and `node` for a node.
 - **node**: form for joining. Fields: join code (monospace, autofocus, required), node name (required, with hint). Submit runs `join`. The buttons are disabled while `pending`; the label changes to `words.joining`.
 - **admin**: form for the first admin. Username: 3 to 32 chars, pattern `[A-Za-z0-9_.\-]+`, autofocus. Email: type email, max 254. Password and again: 8 to 128 chars each, `autoComplete="new-password"`. Submit runs `checkAdmin`.
 - **access**: form with two radio choices (local / public), a `SwitchRow` for the landing page (flipping it sets `landingTouched`), and a `SwitchRow` for unlimited. Submit runs `finish`. Back is disabled while pending.
@@ -142,8 +143,8 @@ Not part of this chunk's code listing, but it exists. In one line each, the clas
 
 | Name | Value | Meaning |
 |---|---|---|
-| `flows.main` | welcome, language, role, admin, access, verify, done | Steps of a main. |
-| `flows.node` | welcome, language, role, node, done | Steps of a node. |
+| `flows.main` | welcome, language, role, games, admin, access, verify, done | Steps of a main. |
+| `flows.node` | welcome, language, role, games, node, done | Steps of a node. |
 | `welcome` | "Welcome" | Animated greeting, not translated. |
 | letter delay | index * 70 ms | Stagger of the greeting animation. |
 | `questions` | flow length - 2 | Count of progress dots. |
@@ -161,7 +162,7 @@ Not part of this chunk's code listing, but it exists. In one line each, the clas
 ## Things that bite
 
 - **Nothing reaches the server until the end.** Going back and forth is free; the first request is `finish` or `join`.
-- **The region and the setup code are typed on the `role` step but sent in the final call.** An `invalid_region` or `wrong_setup_token` error is why `finish` sends the user back to `role`, not `admin`. If you move the region field, update that branch.
+- **The region is typed on the `games` step and the setup code on the `role` step, but both are sent in the final call.** That is why `finish` and `join` send the user back there after `invalid_region` or `wrong_setup_token`, not to `admin`. If you move one of the fields, update that branch.
 - **The main flow always contains `verify`.** If you add or remove a step, `questions` (length minus 2) and the progress bar change; `done` and `welcome` must stay first and last because of that formula.
 - **Error text lookup is by code.** `words.errors[body.error]` falls back to `words.failed`. A new backend error code needs a line in every language of `dictionaries` in `@/lib/i18n` (not read in this chunk) or users see the generic message.
 - **Landing follows access only until touched.** `landingTouched` is never reset.

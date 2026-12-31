@@ -138,7 +138,9 @@ Runs psql on the main database, returns stripped stdout. Despite the name it ret
 #### `stop_nodes()`
 Terminates and waits every process in `nodes`, clears the list.
 
-#### `start_node(index, wait=True, **values)`
+#### `class Names`
+Names that lead where the test says, from one moment to the next: `lead(name, ip)`. glibc reads `/etc/hosts` for every lookup, so the servers get a file of their own in its place: `before` is the command in front of the server (`unshare` with a mount of its own). Root in a container writes the real file, and `close()` puts back what stood there.
+#### `start_node(index, wait=True, before=(), **values)`
 Starts another server (the "node") on its own ports (`PORT + 10*(index+1)`, plus 3 for TCP, 4 UDP, 5 gossip, 6 peer), drops and recreates its database, uses a temp folder for storage, cache, update and members file, `ANSEKAI_TLS_CERT` and `ANSEKAI_SETUP_TOKEN` empty, `ANSEKAI_UPDATE_EMPTY=2`, plus `values` as env overrides. Uses `sys.argv[1]` as the binary. Attaches `files` and `environment` to the process object. Returns `(process, url)`. With `wait=False` returns while it still starts.
 
 #### `join_code(admin, path, name="")`
@@ -163,7 +165,7 @@ A value that starts with `enc1:` is a secret of `site_settings` the server locke
 `sql` on the first node database / on the main database.
 
 #### `cql(statement)`
-Runs `cqlsh -e` inside the ScyllaDB docker container, with `-u` and `-p` when `E2E_SCYLLA_LOGIN` is set; returns stdout; raises on failure.
+Runs `cqlsh -e` inside the ScyllaDB docker container, with `-u` and `-p` when `E2E_SCYLLA_LOGIN` is set; returns stdout; raises on failure. In a run without ScyllaDB (`E2E_NO_SCYLLA`) it fails at once and starts no Docker, so no container of anybody is touched.
 
 #### `scylla_rows(statement)`
 Parses the cqlsh table: rows between the dashed line and the `(n rows)` line, split on `|`.

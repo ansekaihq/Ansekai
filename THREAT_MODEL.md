@@ -62,14 +62,17 @@ Contents:
 |---|---|---|
 | Root key (`root.key`, passphrase) | owner's computer only | signs the list of release keys; whoever holds it can get code onto every server |
 | Release key | main, `/etc/ansekai/release.key` | signs manifests |
+| Backup keys (two, each with a passphrase) | the owner's computer and a second place, never on a server | open every locked copy of every server; when both are lost no copy opens |
 | Ticket private key, network secret, gossip key, member secrets | database `site_settings`, `network_members.secret` (main), locked with AES-256-GCM | forge member calls, sign members, read releases |
 | Password of ScyllaDB | database `site_settings.scylla_password`, locked with AES-256-GCM, on every server; or the env file | read and write the shared usage and logs |
 | Admin authenticator secrets | database `users.totp_secret`, `users.totp_pending`, locked with AES-256-GCM | pass the admin second step |
 | Email of an admin | an inbox outside of the server, its address in `users.email` | gets the codes that open the admin side and confirm critical actions; without the password and the app no code goes there |
 | Open admin side of a session | database `sessions.admin_until`, 8 hours at most | look at everything and change what is plain |
 | Tickets of the admin side | database `admin_confirms`: SHA-256 of ticket, code and request, and the words, 10 minutes | open the admin side or let one critical action through |
-| Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database, and the codes of players and the links below their mails are made with keys from it; back it up apart from the database backups, a backup that leaks with its key gives both |
-| Network key (`ansekai-net:...`) | `site_settings` of every member | download releases; it lets nobody join |
+| Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database, and the codes of players and the links below their mails are made with keys from it; never keep it beside a plain backup of the database, a backup that leaks with its key gives both; in a locked copy they lie together |
+| Key that signs the copies of a server | `/etc/ansekai/backup-sign.key`, root 600, on each server | copies in the name of that server; it opens none |
+| Locked copies of servers | `/var/backups/ansekai-out` of the server itself, `/var/backups/ansekai-copies` of two others, the owner's computer | with a backup key everything of a server but the files of players and the release key; without one their size and time |
+| Network key (`ansekai-net:...`) | `site_settings` of every member | download releases and locked copies; it lets nobody join and opens no copy |
 | Join code (`ansekai-join:...`) | shown to the admin once, the database has its SHA-256 (`network_invites`) | lets one server in, once and within an hour |
 | Master database (PostgreSQL) | main | accounts, games, players, billing state |
 | Game API key | public by design | picks a game; proves nothing |
@@ -127,6 +130,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 - Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello and 16 of one member, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that, and a member that was taken out loses the connection), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
 - Join: only on the main, with a code the admin made: once, within an hour, for one address if the admin wants. Using the code up and making the member is one transaction. The code carries the public key of the main, and the new server takes no answer that isn't signed with it. A name that is taken or removed is refused whatever the code (`network_removed`); the key of a forgotten member opens nothing (`network_forgotten`). The admin hears of every server that joins.
 - Keys: a member asks for the shared keys with an HMAC proof of its secret and a signature of its key over network, name and time (60 s); a new member key must be signed by the old one. `admin_remove` and `admin_renew` make the shared keys new, the nodes have them at once.
+- Use of accounts: every server tells the others what accounts use on it, over ScyllaDB or, in a network without one, over the main (`POST /api/network/usage`, `usage/member_store.cpp`). Over the main only a member with its own key gets an answer, one call at a time and 240 a minute, 500 rows in each. The main keeps a row only for an account that has a game on that server, by its own list of games. The use of one account on one server may grow by 20 dollars an hour (`usage/brake.cpp`), an account may keep 1 TB there: what is above waits, is charged to nobody and told to nobody until the admin decided, which is a critical action. How much may come at once goes by until when the server told everything, a moment of now that never goes back. A server that tells less than before gives nobody room: the limits go on with the largest numbers, like the bill. The admins hear of that, and of a server that tells use of accounts it has no game of. A server hears only of accounts with a game on it and checks the signatures itself; what it has to believe the main are the largest numbers of a server that tells less now, and the rules of the accounts come from the main as well.
 - ScyllaDB: login and TLS (`ANSEKAI_SCYLLA_CA`). Each server signs its rows about use with its member key over network, account, month, server and numbers; the bill and the limits count only rows of members that are signed right, nothing below zero, no older row in the place of a newer one and none from the future (`usage/shared.cpp`). A server that joins again under its name counts from nothing, a row with the key it had before says nothing once the new one told something.
 - Names must be real domain names (`allowed_address`); `insecure_network` relaxes this for developer machines only.
 
@@ -134,14 +138,20 @@ The main is the most valuable target: it holds the account database, signs ticke
 
 SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memory, a 60 s time skew limit and, in format 2, a signature by the member key. Certificates are needed for unknown members or changed role/region; a member's own build info is accepted only from itself; "down" claims need two accusers in 30 s; an "alive" relayed by another needs the member's own stamp. Fields of another type count as missing and a packet that can't be read ends nothing. A server keeps the number it says it is alive with over a restart, whatever its clock did (`network/ARCHITECTURE.md` section 6).
 
+Where a member is follows from its answers alone: an address from DNS, and one a signed packet came from, is only asked beside the one in use, each with a number of its own, and only an answer from exactly that address, signed, under that number counts. The address the name leads to goes first, then the one in use; another one takes over when neither answers (`try_address` and `settle` in `network/gossip.cpp`). The list for the firewall (`write_members`) has the addresses the names lead to and, for a day, those a member answered from while its name leads elsewhere: 4 of these for a member, 8 addresses of its name, only plain IPs, none from the future. They carry a mark of the gossip key, so a server that is taken out leaves nothing open.
+
 | STRIDE | Threat | Mitigation |
 |---|---|---|
 | S | Fake node joins | join code good once and for an hour, only the main admits, notice to the admin (`network/network.cpp`) |
 | S | A server that plays the main to a new one | the code carries the main's public key, certificate and ticket key have to match it (`join_main`) |
-| S | Made up use in ScyllaDB | rows signed by their server (`usage/shared.cpp`) |
+| S | Made up use in the name of a server | rows signed by their server (`usage/shared.cpp`) |
+| T | A member that makes up use of accounts, floods the main with it or sends old rows again | only accounts with a game there, a rate in dollars and the admin above it (`usage/brake.cpp`), one call at a time, an older row never takes the place of a newer one, and what was seen once isn't charged again (`billing/steps.cpp`). Use that waited is charged only when it had a price as it came (`counted::had_price`) |
 | T | A member call sent on or sent again | receiver and a number used once in the signature (`rooms/network.cpp`); a call that may have run goes again only when it does nothing the second time, the writes of a trip have numbers that are saved with them and run once, also when the home started again; a counting write whose answer got lost isn't run by anybody else |
 | D | One slow game takes the trips and the starts to a server from the others | games whose trips take long have places of their own, 3 to one home; one start of a game on a server at a time, starts with a world apart from the others; what one game waits for says nothing about the server to the rest |
 | S | Fake gossip | MAC + replay + signature + certificate |
+| S | A packet of a member is sent again from another address, or its packets are passed on, to become its address or to get into the firewall | the address has to answer a ping of its own and the member stays where it answers itself (`network/gossip.cpp`); at most 8 addresses are asked in a second, whatever comes in |
+| S | The name of a member leads to somebody else for a while | he is only asked and has no key to answer with; the member stays where it answered |
+| E | A server that was taken out stays in the firewall under the name of another one | addresses count only under the gossip key they answered with, and the key changes with every server that goes |
 | S | Fake member call | signed tickets, Ed25519 caller signature; over TCP a signed hello, over QUIC a signature at the start of the call that works on one connection only (`network/peers.cpp`, `take_hello` in `webtransport/server.cpp`) |
 | D | A stranger on the port of members | TCP: hello within 5 s, 256 connections without one; QUIC: the signature within 5 s and 64 KiB, 256 connections per address, Retry; both: calls of one member have a part of the queue and of the threads; over QUIC a member that sends faster than its calls run waits |
 | T | Altered node call | signature covers the ticket text; peer frames are AEAD |
@@ -262,6 +272,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `GET /api/jams`, `POST /api/jams/join`, `POST /api/jams/game` | signed-in user | `request_user`; a held account can't join or move a game; only own games go into the places of own jams, with the row of the account held, and the plan never gets a game more than it has room for; the code is the only way in and compared in constant time, its link may be public, so the seats say how many come in; they are taken with the row held, and an account made with the code takes its seat in the same transaction, also while pre-registration is on | joining and moving a game: 10 a minute each per account |
 | `/api/admin/jams*` | admin | `admin_of` (404 to others); addresses of itch.io are reduced to the name of a jam before anything is fetched; a logo is at most 400 KB and told by its bytes; a gift is a paid plan for at most 24 months or at most $1000 a person, goes only to people who are in the jam and aren't banned, once each, and the same one twice within a minute is refused | looking up: 20 a minute |
 | `/api/admin/mail*` | admin | `admin_of` (404 to others); the switch opens only after a check of the same settings came back; a number for a developer is never above what Amazon takes | site limit |
+| `GET /api/billing/link` | anyone with a payment link of Paddle | payments on; only an id of the right form; only a transaction of this site in the environment that runs, one a browser made for no customer of ours is refused; answers the state, the public token of the checkout and the account with the first letter of its email | 10 a minute per address, 30 for all strangers together and then one for each line up to 30 more, a count of its own for an account with a subscription, 2 wait for Paddle at once |
 | `/api/billing/paddle` | Paddle only | HMAC-SHA256 over `ts:rawbody`, constant-time, 300 s window | none besides the signature |
 | `GET /api/admin/state`, `POST /api/admin/unlock`, `/unlock/code`, `/lock` | admin whose session didn't open the admin side | `admin_before_unlock` (hidden path + login + `is_admin` + TOTP) else 404; the state says only what to give, the email with its first letter alone | `auth_limit` for the unlock; 10 wrong in 15 min for an admin, 5 tries for a ticket, 5 mails in 10 min |
 | `POST /api/admin/confirm` | admin with the side open | `admin_of`; password and app, for a path of the table that is critical and a body whose words can be made | as for the unlock |
@@ -270,7 +281,8 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/api/plan-requests` | owner | sign-in; takes only a plan that is sold and dearer than the own one; the admin routes of it as above, approving is critical | site limit |
 | `/api/oauth/*`, `/oauth/*`, `/mcp` | see section 10 | | |
 | `/mcp/docs` | anyone, where the site is public | none, an `Authorization` header is not read | 60 calls a minute from one address (IPv6 per /64), a body of 16 KB, a question of 500 bytes |
-| `/api/game/ticket`, `/api/regions` | owner / anyone | sign-in and ownership | site limit |
+| `/api/game/ticket`, `/api/regions` | owner / signed-in user | sign-in and ownership; the regions are those with a server that takes new games | site limit |
+| `POST /api/admin/network/games` | admin, on the main only | `admin_of`, critical; a server of the network and a yes or no. The words of the code say where new games go then | site limit |
 | `/metrics` | local panel or scraper | `is_local` or bearer token | none |
 | `/api/health`, `/api/site*`, `/api/docs*` | anyone | none | `/api/site` exempt from the site limit |
 | `GET, POST /api/mail/choices` | holder of the link below a mail, also on a node | key of the link, locked by the server | 30 presses a minute for one link |
@@ -280,7 +292,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 
 | Route | Who may call | Auth check |
 |---|---|---|
-| `POST /api/network/join` | a new member, on the main only (a node answers 404) | join code (its hash, unused, under an hour, for this name), name, region, format, member key, not taken, not removed |
+| `POST /api/network/join` | a new member, on the main only (a node answers 404) | join code (its hash, unused, under an hour, for this name), name, region, format, member key, not taken, not removed; whether it takes new games is a yes or no, the admin changes it later |
 | `POST /api/network/mail/send`, `/api/network/mail/name` | a member, on the main only | member ticket; only for a game that lives on this member. The main reads the owner, the plan, the address and every limit from its own database |
 | `POST /api/network/key`, `/rekey` | a member | HMAC proof with member secret and a signature of the member key; new key signed by the old; `/rekey` needs a ticket |
 | `POST /api/network/update` | main to node | ticket |
@@ -472,9 +484,10 @@ Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks,
 
 - **Webhooks** (`POST /api/billing/paddle`): `signed_by_paddle` checks HMAC-SHA256 over `ts:rawbody`, constant-time compare, 300 s window both ways. Events of the other environment answer `{ignored}`. After 5 refusals in a row billing asks Paddle and may alert the admin. A known subscription that is moved to a price no plan has keeps its plan and the admin gets an alert. A new subscription gives a plan only when its customer was made here, its custom data carries the proof of the checkout (an HMAC over the account and the customer, compared in constant time) and its price is on sale; any other is left and the admin gets an alert. JSON fields are read with `text` and `amount_of`, which never throw on odd shapes.
 - **Browser input**: sign-in, payments on, JSON, ranges (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stop floors), terms accepted, game ownership; 10 top-up attempts (`kTopupsPerHour`), 20 checkouts and 20 customer pages (`kCallsPerHour`) and 3 tries again of a refused charge (`kRetriesPerHour`) per hour per account, counted before Paddle is asked.
+- **Payment links** (`/pay`, `GET /api/billing/link`, `billing/payment_link.cpp`): the mails of Paddle lead there and nobody signs in. The page says whose account the payment is for before a card is typed, by the customer the server made and never by the data that travels with a transaction. It can't stand in a frame. No page of the panel lets Paddle.js open the transaction an address names (`lib/paddle.ts`), so a link with the payment of somebody else puts nothing over the checkout of an account.
 - **Secrets**: the Paddle API key and webhook secret are never logged; every admin hears of a change of payments, plans and prices after it. Card data never reaches Ansekai.
 - **Admin**: payments, plans, prices, revenue and the payments switch are admin routes (404 for anyone else). Making, pricing, selling and deleting a plan and moving payments are critical (part 4). The body names the state the admin decided on (`revision`), it is compared again with every plan and price held (`billing/plan_routes.cpp`): a confirmed change never lands on something nobody looked at, and of two at once one is done. A price code belongs for good to the plan and interval it was first saved for, so nobody who pays is moved to another plan by a code. A code is only letters, digits and underscores before it becomes a part of an address at Paddle.
-- **Spend control**: plan limits, overage and stops (`usage::over_limit`) stop costly work while sign-in and saves continue (`players/routes.cpp` gate). Use above the plan needs an active subscription. It stops after two refusals of a charge until Paddle says it is paid, after a chargeback until the bank gives the payment back, and on the last day of a subscription, when the last charge is made. What was used under a higher limit stays owed after the limit goes down (`overage_floors`). Use only has a price while payments run (`billing/counted.cpp`), however late a server tells it, and a card never pays a month of Solo.
+- **Spend control**: plan limits, overage and stops (`usage::over_limit`) stop costly work while sign-in and saves continue (`players/routes.cpp` gate). Use above the plan needs an active subscription. It stops after two refusals of a charge until Paddle says it is paid, after a chargeback until the bank gives the payment back, and on the last day of a subscription, when the last charge is made. What was used under a higher limit stays owed after the limit goes down (`overage_floors`). Use only has a price while payments run (`billing/counted.cpp`), however late a server tells it, and a card never pays a month of Solo. What a server told until its first whole round reached the main has none either. Every server stands under its own name in the bill, and a release before that reads a row beside it, so neither another name nor going back charges a month twice.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -486,6 +499,9 @@ Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks,
 | S | Subscription with a made up customer or account | proof of the checkout, customer made here, price on sale; no plan otherwise |
 | R | Use above the plan that isn't paid | stops after two refusals or a chargeback, floors for lowered limits, one trial per account |
 | D | One account uses up the calls to Paddle | limits per account and hour, before Paddle is asked |
+| S | A link that makes somebody pay for the account of another one | the page names the account with the first letter of its email, or says that it belongs to none; the customer of the payment can't be changed there |
+| D | Strangers open payment links all the time | few per address and for all together, an answer is kept for 30 s, and they have 2 places of their own, never one of those who buy |
+| I | Trying ids of transactions | 26 random letters, few tries, and an answer without a name or an amount |
 | S | A checkout opened by hand with a price that isn't sold any more | a new subscription begins only on a price that is sold, or a day after it was replaced or its plan was stopped (`prices::still_sold`) |
 | D | Taking the last price away to stop cancels and renewals | they go on while the keys are there and any price was ever sold (`prices::runs`) |
 | D | Paddle hangs | the public prices are read by one thread of their own, no request waits for them; 3 requests at once wait for a purchase, a cancel or a code of the admin, the next gets 503 `paddle_busy` |
@@ -548,7 +564,7 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 - A release counts as installed only after its health check: until then it is on trial, the main gives it to nobody, and a stop at any step ends in the release before or in the check at the next start, which also finishes the units and scripts. A lost terminal stops nothing. What a server says it runs comes from the folder of its program.
 - The migrations of a release run as the user of the server before the switch, the password of the database stays in the environment.
 - The Cloudflare Worker (`deploy/watch/worker.js`) is an out-of-band uptime alert.
-- `deploy/test/run.sh` runs 44 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks, the symlink swapper, locks and folders of other users, cuts of an install and updates from 1.18.0.
+- `deploy/test/run.sh` runs 52 steps in two Debian 13 containers, including locked copies that are forged, cut or old and a server that floods them, forged package, lying member, lying `status.json`, old-state tricks, the symlink swapper, locks and folders of other users, cuts of an install and updates from 1.18.0.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -564,6 +580,30 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 | E | Compromised main signs a bad release | the main holds the release key, not the root key |
 
 Backups: `deploy/scripts/backup.sh` makes nightly dumps in `/var/backups/ansekai`, a folder only root reads (700), kept 14 days, the newest three always. One that fails, a result that can't be read, or none for two nights, is an alert. They are restored as the role `ansekai`.
+
+### Locked copies on other servers
+
+With the backup keys of the owner in `/etc/ansekai/backup.pub`, `backup.sh` locks the dump, `secret.key`, the settings and the certificates into one file each night and signs what is said of it. Two other servers fetch it with `ansekai-copies`, the owner sets it up and opens copies with `deploy/restore.sh`. Without that file nothing leaves a server. Not trusted here: the server that keeps a copy, the server a copy comes from, and the line between them.
+
+- **Who can open one**: only the owner. The keys are made on the owner's computer and are never on a server, nor open on a disk. The lock is X25519 with ML-KEM-768, weaker keys are refused, so a copy taken today isn't opened by a quantum computer later. The release key is in no copy.
+- **Who can take one**: whoever has the network key (`network/copies.cpp`), 30 files an hour for one address. It learns sizes, times and what machine it was.
+- **Who can put one there**: a taker believes the sign keys root got from the owner. The signature comes first, then the name, a number that only goes up and isn't ahead of the clock, the size, the keys it is locked for and the hash of the file.
+- **Who can take one away**: nobody from outside, there is no such route. Copies leave by their age, counted with numbers nobody can set back. Above the limit new copies share two places and the old ones stay, so a server that was broken into can fill those two with rubbish and no more. The disk keeps 3 GB or a tenth of it free, whichever is more.
+- **The server program** (user `ansekai`) reads the copies of its own server and nothing else: not the ones of others, not the sign key, not the addresses that ring. The unit of the taker runs without capabilities and writes two folders.
+- **Silence is the alarm**: the taker calls an address outside when a new copy came, so neither a server that is gone nor one that lies can keep the owner from hearing. Nothing about the servers goes with the call.
+- **The owner's computer** takes nothing from a server on its word: labels are checked with the keys it knows, only known files come out of a copy, the dump runs as a user without rights and without a network, SSH goes without an agent, and a server with a new sign key is believed only after its name was typed. The key of before then proves only copies from before that. Each call has a time and a size, and the addresses that are asked come from the owner's own list, so one server that was broken into keeps the owner from no copy of another one.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | A copy in the name of another server | a sign key for each server, given by the owner; the name is in the signed text |
+| T | A copy is cut, changed or replaced by an old one | hash and size in the signed text, a number that only goes up, a name on the disk only after the last byte |
+| T | A server that was broken into pushes the good copies out | copies leave by age alone, the limit stops and never deletes |
+| R | A server signs different copies for different ones | `restore.sh list` compares them |
+| I | A server that keeps copies is broken into | they are locked, the key isn't there |
+| I | The network key goes to another address | HTTPS with a checked certificate, no redirect is followed |
+| D | A server sends rubbish, drips its bytes or has no end | a limit for each server and copy, a time for each, room is checked before, one server keeps no other one waiting |
+| D | A member downloads copies around the clock | limits for one address and for all, in the hour and at once |
+| E | What is in a copy runs on the owner's computer | known files only, restored as a user without rights, in a container without a network where there is one |
 
 ## 12. Mails of games
 

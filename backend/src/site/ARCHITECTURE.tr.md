@@ -79,7 +79,7 @@ router -> critical::guard() (2.8) -> handler -> (admin) admin_of(): X-Ansekai-Ad
 herhangi bir thread: alerts::raise/clear/tell  -> events kuyruğu (en çok 1000, bellekte)
                     |
 alerts::run thread'i, her 5 sn
-   check()   her 30 sn: disk, os güncellemeleri, yedek, veritabanı, scylla, 5xx, yavaş, ölü member (main)
+   check()   her 30 sn: disk, os güncellemeleri, yedek, başkalarının kopyaları, veritabanı, scylla, 5xx, yavaş, ölü member (main)
    deliver():  main -> take(event)       node -> main'e POST /api/network/alert
                                                  (bir olay söylenince kuyruktan çıkar)
    remind():   sadece main  "Problem" / "Still a problem" (30 dk) / "Resolved"
@@ -183,7 +183,7 @@ search_docs (mcp.cpp)
 | Durum | Nerede | Not |
 |---|---|---|
 | Site ayarları | `site_settings` tablosu (tek satır) ve `current` (`shared_ptr<const Settings>`, mutex) | `site::load` ile tazele |
-| Sır anahtarı | `secret_key_path` dosyası (varsayılan `/etc/ansekai/secret.key`, 64 hex harf), `secrets::configure` bir kez okur | `install.sh` yapar; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
+| Sır anahtarı | `secret_key_path` dosyası (varsayılan `/etc/ansekai/secret.key`, 64 hex harf), `secrets::configure` bir kez okur | `install.sh` yapar; düz bir veritabanı yedeğinin yanında tutma, anahtarıyla birlikte sızan bir yedek ikisini de verir; kilitli kopyada birlikte dururlar |
 | Uyarı kuyruğu `events`, `raised`, `active` | `alerts.cpp` belleği, tek mutex | yeniden başlatınca kaybolur; hâlâ süren sorunu `check` tekrar yükseltir |
 | Çökme işareti | dosya `<storage klasörü>/.running` | `started` yazar, `stopping` siler |
 | Telegram offset'i, bot adı | `notify.cpp` belleği | adı `bot_mutex` korur |

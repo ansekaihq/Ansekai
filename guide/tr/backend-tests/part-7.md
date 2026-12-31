@@ -173,6 +173,34 @@ Admin ister ve bir node başlatır. Bir hesabın buradaki ve oradaki oyunları t
 - 5.5 sn sonra sayılar `realtime_usage` veritabanı tablosundadır ve iki kez sayılmaz.
 Yan etkiler: iç `sql` yardımcısı üzerinden doğrudan `psql` (`subprocess` ile `ADMIN` ve `DATABASE`), `users.storage_bytes` değerini düzenler, bir oyun satırı siler. Kırılgan nokta: sabit 5.5 sn uyku, sayaçların periyodik boşaltılmasını (flush) bekler.
 
+### `Ansekai/backend/tests/e2e/shares.py` — ScyllaDB olmadan birçok sunucudaki kullanım
+
+Hepsi admini ister. Koşuda ScyllaDB varsa `without_scylla` main'i onlar için onsuz, sonra yeniden onunla başlatır. `counted(user, server)`, `overage_use` içinde fiyatı olandır, `seen` main'in gördüğü, `counts` bir sunucunun artık sayılıp sayılmadığı. Bir milyon plugin çalıştırması yirmi senttir; testler `plugin_usage` yazar ve doları bilir.
+
+#### `class Teller`
+Testin oynadığı ve testin istediğini bildiren bir üye (`members.py` içindeki `Member`). `row(...)` bir satırı imzalar, başka bir ad ya da anahtarla da; `send(...)` onları bir üye gibi gönderir, `tells(...)` tam bir turdur.
+
+#### `test_use_over_main(admin, path)`
+Bir main ve iki node, her birinde oyunu olan bir hesap. 180 milyon çalıştırma tek faturada durur, her sunucu aynı doları söyler ve her birindeki oyun, hepsinin birlikte kullandığı için durdurulur. Bir oyunun bölgeleri main'e ulaşır, sunucusu kapalıyken değiştiyse de, ve oyun silinince kalır. Main'in ya da bir node'un yeniden başlamasından sonra hiçbir şey iki kez sayılmaz. Batıda dolu olan bir plan main'de de doludur; onu aşan bir hesap adminin sayfasında durur ve yine de daha azını kaydedebilir. Main bir süre durur, bu sırada yeniden başlayan bir node hesabı yine durdurur ve o sırada kullanılan ardından gelir. İki sunucu ayrılır, ayları kalır.
+
+#### `test_use_that_waited(admin, path)`
+Ödemeler kapalıdır ve bir üye 1.24.0 çalıştırır: uyarı yine gelir. Sonra üç kez altı yüz dolar bekler: ödemeler kapalıyken geleni, admin production'a geçmeden önce sandbox'ta geleni ve şimdiki. Geçirilince yalnızca sonuncunun fiyatı vardır.
+
+#### `test_first_day(admin, path)`
+Ödemeler baştan beri çalışır. Bir üye 1.24.0 çalıştırdığını söyler ve bir şey bildirmez: uyarı onu, sürümünü ve güncellemeyi söyler, kurallar onu dışarıda bırakır. Sonra güncellenir ve elli milyon çalıştırmayı parça parça bildirir: bunun hepsi olduğunu söylemeden önce de sonra da sayılmazlar. Üstüne gelen üç milyonun ikisi sayılır. İkinci bir hesabın o ilk turda yüz doları vardır: bekler, geçirilince o da gerisi kadar ücretsizdir.
+
+#### `test_made_up_use(admin, path)`
+Bir üyenin anahtarıyla yapabilecekleri. Her kötü satır veritabanını olduğu gibi bırakır. Bir kerede 500 dolar bekler; zaman ve küçük adımlar bunu değiştirmez, ötekiler bunu duymaz ve admin onu atar ya da geçirir: gördüğünden başka bir miktar için verilen karar reddedilir. Her şeyi ne zamana kadar söylediği ne çok eski ne de yarına ait bir an olabilir, ardına bir kerede bütün aylar sığmaz. Atılan ve geri alınan yer açmaz ve kullanım gizlemez: main'deki otuz dolar yirmi dolarlık bir planın üstünde kalır ve gerçek sayıların üstüne gelenin fiyatı vardır. Bir kez daha atılınca sunucu oradan saymaya devam eder. Aynı adla katılan başka bir üye, öncekinin söylediğini kullanamaz. Aynı anda kırk çağrı birer birer cevap alır ve bir kez sayılır. Yalnız kendi hesaplarını duyar.
+
+#### `test_main_out_of_a_copy(admin, path)`
+Bir kopyadan dönen main'in ilk başlatmadan önce aldığı SQL'i `deploy/README.md` içinden alır ve main dururken bir üye için çalıştırır. Üye ilk andan itibaren duyulmaz, main'in kendisi bununla çıkarılamaz.
+
+#### `test_back_to_before(admin, path)`
+`hand_back`'in SQL'ini `deploy/release.sh` içinden alır ve durmuş bir main'in satırlarında çalıştırır: her şey fiyatıyla adsız satırda durur, ikinci çalıştırma hiçbir şeyi değiştirmez, iki satır sayı sayı birleşir ve şimdiki sunucu oradan devam eder.
+
+#### `test_new_name(admin, path)`
+Satırlar, önceki bir sürümün bıraktığı hale getirilir; sonra main başlar, başka bir ad, eski adını ve yeniden öbür adı alır. Elli milyon çalıştırma elli kalır.
+
 ### `Ansekai/backend/tests/e2e/jams.py` — game jam'ler
 
 Kendi itch.io'su vardır (`PORT + 46`'da `FakeItch`), içinde bir jam'in sayfası durur. Kapalı olabilir ya da sunucuyu sayfalarından uzak tutabilir.

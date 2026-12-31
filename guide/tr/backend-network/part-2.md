@@ -78,6 +78,9 @@ Bu programın sürümünün nerede olduğunu aklında tutar ve numarasını ilk 
 #### `release_of(std::string_view software)` — `protocol.cpp` içinde
 Bir sunucunun yapısı için söylediği metinde `kReleaseMark` (`" · release "`) işaretinin ardındaki numara; kaynaktan derlenmiş ya da henüz duyulmamış biri için -1. `rollouts.cpp` ve `releases.cpp` kullanır.
 
+#### `is_older(software, than)` — `protocol.cpp` içinde
+Bir yapının ötekinden eski sürümde olup olmadığı, ikisinin de ilk boşluktan önceki sayılarına göre. Hiçbir şey söylemeyen ya da sürüm olmayan bir şey söyleyen eski sayılmaz. Sayılmayan kullanım uyarıları ve main'i geri dönen bir node kullanır.
+
 #### anonim `release_folder`, `release_state`, `software_text`, `read_at`
 Sürümün klasörü, `release.sh`'nin durum klasörü, `software()` fonksiyonunun döndürdüğü metin ve ne zaman okunduğu; hepsi `mutex` altında.
 
@@ -113,6 +116,8 @@ Dosyanın başında özel sabitler ve yardımcılardan oluşan anonim bir namesp
 - `kTimeoutSeconds` = 10: `post_json` için curl zaman aşımı.
 - `kLookupTimeout` = 3 saniye: `write_members`'ın tüm üyeler için ad sunucusuna birlikte verdiği süre.
 - `kKeepAddress` = 10 dakika: bir adın artık göstermediği adres bu kadar daha açık kalır; bazı adlar adreslerini sırayla verir.
+- `kKeepAnswered` = 24 saat: bir üyenin cevap verdiği adresin, adı başka yere götürürken ne kadar açık kalacağı.
+- `kMaxAnswered` = 4, `kMaxAddresses` = 8: bir üyenin hatırlanan adresleri ve adından dosyaya giren adresler. `ansekai-firewall` çok uzun bir dosyayı yok sayar, bu yüzden kimse onu dolduramamalı.
 
 #### `struct Key { id, secret }` (özel)
 Ayrıştırılmış bir ağ anahtarı. `parse_key` döndürür.
@@ -197,19 +202,19 @@ Katılım kodu gösteren yeni bir node'u kabul eder. Adımlar:
 6. Biçim denetimi `shares_format`, yoksa 426.
 7. Bölge: boş ise `Default`, değilse `clean_region`; geçersizse 400 `invalid_region`.
 8. `network_removed` içindeki bir ad 409 `name_removed` verir.
-9. `memberKey` 64 hex harf olmalıdır, yoksa 400 `invalid_member_key`: her üye kendi anahtarıyla imzalar.
+9. `memberKey` 64 hex harf olmalıdır, yoksa 400 `invalid_member_key`: her üye kendi anahtarıyla imzalar. `takesGames`, yani sunucuda yeni oyun açılıp açılmayacağı, bir evet ya da hayırdır (yoksa 400 `invalid_request`); bu sorudan önceki bir sunucu kabul eder.
 10. `network_members` içinde zaten olan bir ad 409 `name_taken` verir. Bir üyenin adı kendisinindir; temiz olarak geri dönen bir sunucu, admin eskisini unuttuktan sonra alınır.
 11. Bir sertifika imzalar (`certify`, main'in `ticket_private` anahtarıyla) ve yeni rastgele bir üye sırrı üretir.
 12. Tek bir transaction içinde: kod kullanılmış olur (`network_invites` üzerinde, hash'iyle yalnızca kullanılmamış, süresi geçmemiş ve bu ad için olan kodu bulan bir UPDATE; yoksa 403 `wrong_join_code`) ve üye eklenir (başkası daha hızlıysa 409 `name_taken`). Tek kodla gelen iki sunucu burada birbirini bekler; başarısız olan bir katılma kodu geçerli bırakır. Üye sırrı kilitli saklanır (`site::secrets::seal`), `signs_keys` baştan true olur.
 13. `gossip::admit(...)` üyeyi gossip'e hemen bildirir ve admin, adı ve bölgesiyle "A server joined the network" bildirimini alır.
-14. Cevap: ağ id'si, gossip anahtarı, bilet açık anahtarı, sertifika, üye sırrı, ağ sırrı, ScyllaDB girişi, protokol aralığı ve üye listesi.
+14. Cevap: ağ id'si, gossip anahtarı, bilet açık anahtarı, sertifika, üye sırrı, ağ sırrı, ScyllaDB girişi, saklandığı hâliyle `takesGames`, protokol aralığı ve üye listesi.
 Cevap gizli materyaldir; yalnızca bir kod gösteren sunucuya, HTTPS üzerinden gider (bkz. `allowed_address`).
 
 #### `transports_json()` (özel)
 http, tcp ve quic için `peers::counts` değerlerinden `{calls, fellBack, averageUs}` döndürür. `admin_network` tarafından kullanılır.
 
 #### `admin_network(request)` (özel rota işleyicisi, `GET /api/admin/network`)
-Yalnızca yönetici (`site::admin_of`, değilse sayfayı gizlemek için 404 `not_found`). Ağ sayfasının verisini kurar: her üye için status, lastSeen, software, protokol aralığı, peer portu, güncelleme bilgisi (son tarih ve room'lar) ve `signs` (sertifikasında üye anahtarı olup olmadığı). Status gossip sağlığından gelir; bu sunucu kendini `alive` işaretler ve kendi yazılımını, protokol aralığını ve güncelleme durumunu doldurur. Gossip'in duymadığı bir üye `"unknown"` olur. Göndermeden önce her girdiden `gossipPort` ve `certificate` alanlarını çıkarır. En üst seviyede ağ id'si, `invites` (hâlâ geçerli olan katılım kodları: `id` olarak hash'in ilk 16 harfi, kimin için oldukları ve ne zaman bittikleri; kodun kendisi yalnızca bir kez gösterilir), bu sunucunun adı ve bölgesi, gönderilen `format`, `newestFormat`, mevcut `transport` ayarı ve `transports` sayaçları vardır.
+Yalnızca yönetici (`site::admin_of`, değilse sayfayı gizlemek için 404 `not_found`). Ağ sayfasının verisini kurar: her üye için status, lastSeen, software, protokol aralığı, peer portu, güncelleme bilgisi (son tarih ve room'lar) `signs` (sertifikasında üye anahtarı olup olmadığı), `takesGames` ve orada kaç oyunun yaşadığını söyleyen `games`. Status gossip sağlığından gelir; bu sunucu kendini `alive` işaretler ve kendi yazılımını, protokol aralığını ve güncelleme durumunu doldurur. Gossip'in duymadığı bir üye `"unknown"` olur. Göndermeden önce her girdiden `gossipPort` ve `certificate` alanlarını çıkarır. En üst seviyede ağ id'si, `invites` (hâlâ geçerli olan katılım kodları: `id` olarak hash'in ilk 16 harfi, kimin için oldukları ve ne zaman bittikleri; kodun kendisi yalnızca bir kez gösterilir), bu sunucunun adı ve bölgesi, gönderilen `format`, `newestFormat`, mevcut `transport` ayarı ve `transports` sayaçları vardır.
 
 #### `admin_invite(request)` (özel rota işleyicisi, `POST /api/admin/network/invite`)
 Yalnızca yönetici, main üzerinde (409 `not_the_main`). Gövde `{name}`; boşsa kod herhangi bir sunucu içindir. Bir ad geçerli olmalı (400 `invalid_name`), çıkarılmış olmamalı (409 `name_removed`) ve alınmış olmamalıdır (409 `name_taken`). 7 günden önce biten kodlar silinir; `kMaxInvites` kod açıkken 409 `too_many_codes` cevaplar. Rastgele bir sır üretir, `network_invites` içinde ad ve bir saat sonraki bitişle birlikte yalnızca SHA-256'sını saklar ve 201 `{code, name, expiresAt}` cevaplar. Kod bir daha okunamaz.
@@ -238,8 +243,11 @@ Yalnızca yönetici. Gövde `{user, password}`, her biri en fazla `kMaxLogin` ha
 #### `admin_transport(request)` (özel rota işleyicisi, `POST /api/admin/network/transport`)
 Yalnızca yönetici. Gövde `{"transport": "http|tcp|quic"}` JSON ve geçerli bir ad olmalıdır, yoksa 400 `invalid_transport`. `site_settings` içine `peer_transport` yazar ve ayarları yeniden yükler (bu da `peers::set_transport` çağırır). Node'lar bunu bir sonraki `refresh_key` çalıştırışlarında öğrenir. Not: bu sunucunun main olup olmadığını denetlemez (belirsiz: bir node'un yöneticisi bunu ayarlayabilir, ama bir sonraki `refresh_key` onu main'in değeriyle ezer).
 
+#### `admin_games(request)` (özel rota işleyicisi, `POST /api/admin/network/games`)
+Yalnızca yönetici, main üzerinde (409 `not_the_main`), kritik. Gövde `{name, takes}`: ağın bir sunucusu (404 `member_not_found`) ve bir evet ya da hayır. Yalnızca `homes::place`'in okuduğu `network_members.takes_games` sütununu yazar. Güncelleme, o anda bu sunucuya yazılan bir oyunu bekler (`homes::hold`); cevaptan sonra hiçbiri gelmez. Gossip bu sütuna asla dokunmaz.
+
 #### `admin_setup(request)` (özel rota işleyicisi, `POST /api/admin/setup`)
-Yalnızca yönetici. Kurulum sayfasının sorduklarını, yönetici hesabı hariç, değiştirir: `language` (`en` ya da `tr`), `public` (bool), `landing` (bool), `region` ve `name`. Tüm denetimler herhangi bir yazmadan önce yapılır (400 `invalid_request`, `invalid_region`, `invalid_name`). Tek bir transaction içinde: ad değiştiyse ve `network_members` içinde başka herhangi bir üye varsa 409 `name_locked` döner (ad yalnızca tek başınayken değiştirilebilir); aksi halde satırı yeniden adlandırır ve bu home'a (ya da `''`) sahip oyunları yeni ada taşır. Sonra `site_settings`'i, üyenin bölgesini ve burada home'lanmış oyunların bölgesini günceller. Commit ve `site::load` sonrasında `certify_members` çağırır, çünkü yeni bir ad ya da bölge yeni bir sertifika ister. `{}` döndürür.
+Yalnızca yönetici. Kurulum sayfasının sorduklarını, yönetici hesabı hariç, değiştirir: `language` (`en` ya da `tr`), `public` (bool), `landing` (bool), `region` ve `name`. Tüm denetimler herhangi bir yazmadan önce yapılır (400 `invalid_request`, `invalid_region`, `invalid_name`). Tek bir transaction içinde: ad değiştiyse ve `network_members` içinde başka herhangi bir üye varsa 409 `name_locked` döner (ad yalnızca tek başınayken değiştirilebilir); aksi halde `billing::counted::rename` açık ayların kullanımını yeni ada götürür, böylece hiçbiri yeni görünmez; satırı yeniden adlandırır ve bu home'a (ya da `''`) sahip oyunları yeni ada taşır. Sonra `site_settings`'i, üyenin bölgesini ve burada home'lanmış oyunların bölgesini günceller. Commit ve `site::load` sonrasında `certify_members` çağırır, çünkü yeni bir ad ya da bölge yeni bir sertifika ister. `{}` döndürür.
 
 #### `keys_text(network, name, time)` (özel)
 Bir üyenin main'den anahtarları isterken kendi anahtarıyla imzaladığı metin: `"network-keys\n<network>\n<name>\n<time>"`. `key_for_member` ve `refresh_key` tarafından kullanılır.
@@ -292,11 +300,17 @@ Ad `://` içeriyorsa olduğu gibi kullanılır, yoksa önüne `https://` konur. 
 #### `configure(config)` — public
 `config.members_path` değerini hatırlar. Başlangıçta `main.cpp` tarafından çağrılır.
 
+#### `plain_ip(ip)`, `trim_answered(answered, now)`, `answered_text(answered, gossip_key)`, `answered_from(text, gossip_key, now)` — public
+Bir üyenin bir ping'e imzalı olarak nereden cevap verdiği, `network_members.addresses` içinde saklandığı hâliyle: `{"key": <gossip anahtarının hash'inden 16 harf>, "at": {<ip>: <saniye>}}`. `trim_answered` bir günden eskiyi ve gelecekten olanı atar, en yeni dördünü tutar. `answered_from`, işaret başka bir anahtarınsa hiçbir şey vermez: anahtar, çıkarılan her sunucuyla değişir, bu yüzden onun uydurmuş olabileceği hiçbir şey sonradan sayılmaz. IP olmayan dışarıda kalır; bunlar root için bir dosyanın satırları olur.
+
+#### `answering_elsewhere(answered, found)` — public
+Ad şu anda başka bir yere götürse de açık kalan adresler, örneğin main'in önünde bir sayfa dururken. Son cevap adın götürdüğü yerden geldiği sürece hiçbiri (gossip yalnızca üyenin bulunduğu yeri yazar): başka her adres ya ayrıldığı ya da birinin paketlerini aktardığı bir adrestir.
+
 #### `open_addresses(seen, found, listed, now)` — public
-Bir üyenin dosyada kalan adresleri. `found`, ad sunucusunun verdiğidir: cevap vermediyse hiçbir şey, adın adresi yoksa boş bir liste. Bulunan adresler zamanıyla `seen` içine yazılır; `kKeepAddress` boyunca görülmeyenler gider. Cevap yokken `seen` içindeki her şey kalır: ad sunucusu çalışmıyor diye bir üye ağdan ayrılmış olmaz. Hiçbir şey görülmemişse ve cevap da yoksa (süreç yeni başladı), dosyada önceden duran tüm adresler (`listed`) kalır, biri bu üyenin olabilir. `tests/members_test.cpp` içinde test edilir.
+Bir üyenin dosyada kalan adresleri. `found`, ad sunucusunun verdiğidir: cevap vermediyse hiçbir şey, adın adresi yoksa boş bir liste. Bulunan adresler zamanıyla `seen` içine yazılır; `kKeepAddress` boyunca görülmeyenler ve en yeni `kMaxAddresses` dışındakiler gider. Cevap yokken `seen` içindeki her şey kalır: ad sunucusu çalışmıyor diye bir üye ağdan ayrılmış olmaz. Hiçbir şey görülmemişse ve cevap da yoksa (süreç yeni başladı), dosyada önceden duran tüm adresler (`listed`) kalır, biri bu üyenin olabilir. `tests/members_test.cpp` içinde test edilir.
 
 #### `write_members(database)` — public
-Her satırda bir IP adresi olan bir dosya yazar (dosyayı kimin yazdığını ve kimin okuduğunu söyleyen, `#` ile başlayan bir ilk yorum satırından sonra); bu, diğer HER üyenin adresleridir ve root olarak çalışan `ansekai-firewall`'un gossip ve üye portlarını açması içindir. Yol ayarlanmamışsa ya da ağ yoksa hiçbir şey yapmaz. Bütün adlar `sockets::lookup` ile aynı anda sorulur ve `kLookupTimeout` süresini paylaşır; bir üyenin hangi adreslerinin kalacağına `open_addresses` karar verir. Yeni metin dosyayla aynıysa hiçbir şey yapmaz (dosya zamanı değişmez). Aksi halde `<path>.part` yazar ve dosyanın üzerine `rename` eder; böylece root bir dosyanın yarısını hiç okumaz. `homes.cpp` içindeki bakım döngüsü tarafından her dakika çağrılır. Yazma hatası sessizce yok sayılır.
+Her satırda bir IP adresi olan bir dosya yazar (dosyayı kimin yazdığını ve kimin okuduğunu söyleyen, `#` ile başlayan bir ilk yorum satırından sonra); bu, diğer HER üyenin adresleridir ve root olarak çalışan `ansekai-firewall`'un gossip ve üye portlarını açması içindir. Yol ayarlanmamışsa ya da ağ yoksa hiçbir şey yapmaz. Bütün adlar `sockets::lookup` ile aynı anda sorulur ve `kLookupTimeout` süresini paylaşır; bir üyenin hangi adreslerinin kalacağına `open_addresses` ve `answering_elsewhere` karar verir. Önceki dosya yalnızca hakkında başka hiçbir şey bilinmeyen bir üye için yardımcı olur. Yeni metin dosyayla aynıysa hiçbir şey yapmaz (dosya zamanı değişmez). Aksi halde `<path>.part` yazar ve dosyanın üzerine `rename` eder; böylece root bir dosyanın yarısını hiç okumaz. `homes.cpp` içindeki bakım döngüsü tarafından her dakika çağrılır. Yazma hatası sessizce yok sayılır.
 
 #### `clean_region(text)` — public
 Kırpar, sonra yalnızca ASCII harf/rakam, boşluk, `-_.()` ve 127'nin üstündeki herhangi bir bayttan (`ü` gibi UTF-8 harfler) oluşan 1..40 karakteri kabul eder. Geçersizse `""` döner. Not: UTF-8'in düzgün biçimlendirilmiş olup olmadığını denetlemez.
@@ -332,17 +346,17 @@ Ayarlar yüklendikten sonra başlangıçta çalışır. Önce unutulan anahtarla
 - Kurulum bitmemişse ve `.env` bir katılım kodu içeriyorsa (`config.network_key`): kodu okur ve adı doğrular (hata olursa bir ipucu yazdırır ve döner: "it waits for its setup"), ad ve main için `allowed_address` denetler, `join_main` ile katılır ve başarıda `store_join` yapıp `joined network <id> as <name>` yazdırır. Katılamayan bir sunucu yine de başlar; kurulum sayfası yeniden deneyebilir.
 Çağıran: `main.cpp`.
 
-#### `create(database, config, region)` — public
-Bir main'in ağını kurar. Kurulum transaction'ı içinde çalışmalıdır. Adı seçer (`own_name`), bölgeyi temizler (boşsa `config.region`, sonra `Default`), iki Ed25519 çifti üretir (bilet çifti, kendi üye çifti) ve `site_settings` tablosunu `WHERE network_id = ''` ile günceller: rastgele id, sır, gossip anahtarı, bölge ve anahtarlar. Kendi sertifikasını `main` rolüyle imzalar, saklar, `network_members` içindeki satırını ekler/günceller ve home'u boş olan oyunları bu sunucuya ve bölgeye taşır. Çağıranlar: `start` (eski main'ler) ve `site.cpp` (yeni bir main'in kurulumu).
+#### `create(database, config, region, takes_games)` — public
+Bir main'in ağını kurar. Kurulum transaction'ı içinde çalışmalıdır. Adı seçer (`own_name`), bölgeyi temizler (boşsa `config.region`, sonra `Default`), iki Ed25519 çifti üretir (bilet çifti, kendi üye çifti) ve `site_settings` tablosunu `WHERE network_id = ''` ile günceller: rastgele id, sır, gossip anahtarı, bölge ve anahtarlar. Kendi sertifikasını `main` rolüyle imzalar, saklar, `network_members` içindeki satırını ekler/günceller ve home'u boş olan oyunları bu sunucuya ve bölgeye taşır. `takes_games` kurulumda verilen cevaptır. Çağıranlar: `start` (eski main'ler) ve `site.cpp` (yeni bir main'in kurulumu).
 
 #### `setup_node(body, config)` — public
-Kurulum sayfasının "bir ağa katıl" yolu. `code` değerini (400 `invalid_code`), adı (`invalid_name`), adın ve main'in güvenli olduğunu (`insecure_name`) ve bölgeyi (`invalid_region`) doğrular; bir üye çifti üretir; `join_main` çağırır (hata cevabını olduğu gibi döndürür); isteğin `language` değeriyle `store_join` yapar; hiçbir şey güncellenmediyse (kurulum zaten bitmiş) 404 döner. Başarıda ağ id'si, ad ve üyelerle 201 döner. Çağıran: `site.cpp`.
+Kurulum sayfasının "bir ağa katıl" yolu. `code` değerini (400 `invalid_code`), adı (`invalid_name`), adın ve main'in güvenli olduğunu (`insecure_name`) ve bölgeyi (`invalid_region`) doğrular; bir üye çifti üretir; `join_main` çağırır (hata cevabını olduğu gibi döndürür); isteğin `language` değeriyle `store_join` yapar; hiçbir şey güncellenmediyse (kurulum zaten bitmiş) 404 döner. Başarıda ağ id'si, ad, üyeler ve `takesGames` ile 201 döner: kurulum hayır dediği hâlde true olması, main'in bu sorudan önceki bir sürümde olduğunu ve yeni oyunları yine de burada açtığını söyler; sayfa bunu yazar. Çağıran: `site.cpp`.
 
 #### `is_network_key(text)` — public
 Metin bir anahtar olarak ayrıştırılıyorsa, bu sunucunun bir ağ id'si varsa ve anahtar bu ağın id'si ve sırrıyla sabit zamanda eşleşiyorsa true. `releases.cpp` tarafından sürüm indirmelerini korumak için kullanılır; ağ anahtarının açtığı tek şey budur.
 
 #### `add_routes(router, config)` — public
-On yedi rotayı kaydeder (hepsi `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `GET /api/network/databases`, `POST /api/network/lift`, `POST /api/admin/network/lift`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/invite`, `POST /api/admin/network/uninvite`, `POST /api/admin/network/renew`, `GET /api/admin/network/databases`, `POST /api/admin/network/scylla`, `POST /api/admin/network/transport`, `POST /api/admin/setup`. `join` lambda'sı `config` değerini referansla yakalar, bu yüzden config router'dan uzun yaşamalıdır. Çağıran: `main.cpp`.
+On sekiz rotayı kaydeder (hepsi `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `GET /api/network/databases`, `POST /api/network/lift`, `POST /api/admin/network/lift`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/invite`, `POST /api/admin/network/uninvite`, `POST /api/admin/network/renew`, `GET /api/admin/network/databases`, `POST /api/admin/network/scylla`, `POST /api/admin/network/transport`, `POST /api/admin/network/games`, `POST /api/admin/setup`. `join` lambda'sı `config` değerini referansla yakalar, bu yüzden config router'dan uzun yaşamalıdır. Çağıran: `main.cpp`.
 
 ### `backend/include/ansekai/network/peers.hpp` — peers.cpp'nin dış yüzü
 
@@ -518,6 +532,8 @@ Bir üyeye giden bağlantıları dinlendirmeden bırakır. Bir üye çıkarıld�
 | `kMaxStrangers` | 256 | hello demeyen bağlantılar |
 | `kMaxOfMember` / `kMaxUnread` | 16 / 64 MiB | bir üyenin bağlantıları / okumadan bırakabileceği cevaplar |
 | `kLookupTimeout` / `kKeepAddress` | 3 s / 10 dk | `write_members`'ın ad sunucusu süresi / eski bir adresin açık kalma süresi |
+| `kKeepAnswered` | 24 saat | cevap verdiği bir adres açık kalır |
+| `kMaxAnswered` / `kMaxAddresses` | 4 / 8 | bir üyenin hatırlananları / adından dosyaya girenler |
 | `peers::call` varsayılan çağrı zaman aşımı | 15 s | çağıran vermediğinde |
 | Kullanılan Config alanları | `members_path`, `node_name`, `public_url`, `region`, `network_key`, `gossip_port`, `insecure_network`, `release_state_path`, `peer_port`, `gossip_address`, `tls_certificate`, `tls_key` | config modülüne bakın |
 | Kullanılan ayar sütunları | `setup_done`, `role`, `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`, `ticket_private`, `ticket_public`, `certificate`, `member_secret`, `member_private`, `member_public`, `peer_transport`, `scylla_user`, `scylla_password`, `language`, `public`, `landing` | `site_settings` içinde | (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` ve `scylla_password` `network.cpp` içinde `site::secrets::seal` ile yazılır ve `site::load` ile açılır; `network_members` içindeki `secret` de main'de aynı şekilde kilitlenir; site rehberine bak.)

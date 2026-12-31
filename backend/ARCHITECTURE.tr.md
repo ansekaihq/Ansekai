@@ -63,7 +63,7 @@ SIGTERM -> signal thread
 ## Durum ve nerede yaşar
 
 - Bellek: usage sayacı, loop ve room log tamponları, oturumlar (`link::SessionTable`), room'lar, loop'lar. Çökerse yaklaşık 5 saniyelik sayılar kaybolur (ticker ve son yazmanın sebebi budur).
-- Veritabanı: PostgreSQL (migration'lar `backend/migrations` içinde), ağın usage ve logları için ScyllaDB (`backend/cql`).
+- Veritabanı: PostgreSQL (migration'lar `backend/migrations` içinde), onu kullanan bir ağın usage ve logları için ScyllaDB (`backend/cql`); onsuz sunucular usage'ı main üzerinden paylaşır.
 - Dosyalar: `.env` ve `migrations/` binary'ye gömülü mutlak yol `ANSEKAI_SOURCE_DIR` ile bulunur; `storage/` ve `cache/` varsayılan olarak onun altındadır, `config.storage_path`/`cache_path` verilmediyse. `<depolama yolu>.crashes`, sunucu öldüğünde kimin kodunun çalıştığını tutar (`core/crashes`).
 
 ## Thread'ler ve kilitler

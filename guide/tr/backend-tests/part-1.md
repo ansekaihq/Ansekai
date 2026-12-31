@@ -108,6 +108,12 @@ Sekiz testi sırayla çağırır ve `ok` yazar. Herhangi bir başarısızlık s�
 #### `balances()`
 `pay_oldest_first(borç haritası, bakiye)` önceden ödenmiş bakiyeyi önce en eski aya harcar. Borçlar {2026-12: 500, 2026-10: 300, 2026-11: 400} ve bakiye 500 iken, Ekim'in tamamı olan 300'ü ve Kasım'dan 200'ü öder, Aralık'a hiçbir şey ödemez. 5000 bakiye her şeyi öder; 0 hiçbir şey ödemez (boş harita); negatif (-200) hiçbir şey ödemez. Dönen harita yalnızca ay başına ödenenleri tutar.
 
+#### `moves()`, `moves_from_the_release_before()`, `moves_with_another_moment()`, `names()`, `old_copies()`, `rollbacks()`, `first_days()`
+`ansekai/billing/steps.hpp` kuralları, küçük bir ağın sunucularıyla bir hesabın bir aydaki satırları olan `Bill` üzerinde. `round(...)`, her sunucu ne kadar saydığını söyleyince main'in yaptığıdır, `round_before(...)` 1.25'in aynı satırlarla yaptığı. 100 çalıştırmalı bir main ve 30 çalıştırmalı bir node faturada 130'dur, sonra ne olursa olsun: node main olur ve main geri gelir; önceki bir sürümün yazdığı satırlarla, kesirlerini yitirmiş bir katılma anıyla; main başka bir ad alır, onu önce bir sunucu taşımış olsa da; bir sunucu eski bir kopyadan çıkar ve daha azını söyler; main önceki sürüme döner ve yeniden gelir, birkaç kez. Bir sunucunun ilk tam turuna kadar söylediği görülür ve ücretsizdir.
+
+#### `brakes()`
+`usage::brake::look`: az şey yapmış bir hesaba bir kerede hızın bir günü ve bir saati, bir satır ne kadar sık gelirse gelsin hızdan fazlası değil, uzakta kalmış bir sunucuya hepsi, çoktan bitmiş bir aya hiçbir şey; kimsenin sayamayacağı sayılar reddedilir.
+
 #### `outcomes()`
 `charge_outcome(http status)` 200 ve 201 için `Outcome::Charged` döndürür; 0 (cevap yok), 408 (zaman aşımı) ve 502 (Paddle hatası) için `Outcome::Unknown` döndürür, çünkü Paddle tahsilatı zaten yapmış olabilir ve idempotency anahtarları yoktur, bu yüzden tahsilat körü körüne tekrar gönderilmez; 400 ve 429 için `Outcome::Refused` döndürür, bu durumlarda Paddle cevap vermiş ve hiçbir şey tahsil etmemiştir, bu yüzden tekrar sormak güvenlidir.
 
@@ -150,7 +156,7 @@ Tüm kurulumu yapar, sonra çalıştırır, sonra temizler.
 4. Sahte servisleri thread'lerde başlatır: sahte Google (`GOOGLE_PORT` üzerinde `FakeGoogle`), sahte Paddle (`billing.start_paddle()`), uyarı alıcısı (`alerts.start_receiver()`), `operations.start_fake()`, sahte itch.io (`jams.start_itch()`), sahte Amazon (`amazon.start_amazon()`) ve sahte SMTP sunucusu (`SMTP_PORT` üzerinde `FakeSmtp`, daemon thread'ler). Portlar hızla yeniden kullanılabilsin diye `socketserver.ThreadingTCPServer` üzerinde `allow_reuse_address` ayarlar.
 5. `proxies` içinde iki `FaultProxy` nesnesi oluşturur: biri PostgreSQL'in önünde (`DATABASE_PROXY_PORT`'tan 5432'ye), biri ScyllaDB'nin önünde (`SCYLLA_PROXY_PORT`'tan `SCYLLA_PORT`'a). Sunucu bunlar üzerinden bağlanır, böylece hata testleri veritabanlarını kesebilir ya da askıda bırakabilir.
 6. `environment` kurar: `os.environ` kopyası artı `DATABASE_URL` (proxy üzerinden), `ANSEKAI_PORT`, `ANSEKAI_PUBLIC_URL`, `ANSEKAI_FRONTEND_SECRET`, `ANSEKAI_SETUP_TOKEN` (main'in kurulumu onu sorar), `ANSEKAI_NODE_NAME` (main kendi URL'si ile bilinir), sahte Google'a işaret eden Google client id/secret ve token/keys URL'leri, `ANSEKAI_LOGIN=true` (geliştiricinin `.env` dosyası giriş yapmayı kapatmış olabilir), sahte mail sunucusuna işaret eden SMTP ayarları (böylece testler asla gerçeğini kullanmaz), `ANSEKAI_STATUS_MINUTE=1` ve `ANSEKAI_GUEST_SWEEP=1` (sayaçları ve boştaki misafir temizliğini hızlandırır) ve `billing.environment()`, `alerts.environment()`, `operations.environment()`, `metrics.environment()`, `faults.environment()`, `game_mail.environment()` (oyunların mail hesapları testlerin mail sunucusuna gider, `ANSEKAI_MAIL_TEST`) ve `amazon.ENVIRONMENT` (bizim adreslerimiz testlerin Amazon'una gönderir) içinden gelen dict'ler. Ayrıca `ANSEKAI_ADMIN_SECOND_STEP=false` (testlerin admini yalnız parolayla girer; `test_second_factor` adımı elle kurar) ve `ANSEKAI_SECRET_KEY_FILE` değerini `SECRET_KEY`'e, geçici klasördeki bir dosyaya ayarlar, böylece `site_settings` sırları testlerde de kilitlenir.
-7. Sürüm (release) ayarları: bir geçici klasör (`ANSEKAI_RELEASES_PATH`, `ANSEKAI_RELEASE_STATE`, `ANSEKAI_RELEASE_KEYS`, `ANSEKAI_UPDATE_PATH`, `ANSEKAI_ROLLOUT_CHECK=1`, `ANSEKAI_MEMBERS_FILE`).
+7. Sürüm (release) ayarları: bir geçici klasör (`ANSEKAI_RELEASES_PATH`, `ANSEKAI_RELEASE_STATE`, `ANSEKAI_RELEASE_KEYS`, `ANSEKAI_UPDATE_PATH`, `ANSEKAI_COPIES_PATH`, `ANSEKAI_ROLLOUT_CHECK=1`, `ANSEKAI_MEMBERS_FILE`).
 8. TLS: geçici bir sertifika ve anahtar üretmek için `openssl req -x509 ... prime256v1 ... -days 1 -subj /CN=localhost` çalıştırır, sonra `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY`, `ANSEKAI_TLS_PORT`, `ANSEKAI_TCP_PORT`, `ANSEKAI_UDP_PORT`, `ANSEKAI_GOSSIP_PORT`, `ANSEKAI_PEER_PORT`, `ANSEKAI_INSECURE_NETWORK=true` ("Every server of the tests is plain HTTP on this machine") ve ScyllaDB host'larını (`WITH_SCYLLA` false ise boş), portunu ve keyspace'ini ayarlar.
 9. Depolama: `ANSEKAI_STORAGE_PATH` ve `ANSEKAI_CACHE_PATH` için geçici klasörler ve `ANSEKAI_CACHE_MEMORY=3` (megabayt; testlerin doldurabileceği kadar küçük).
 10. Ortamı `server_environment` içine kopyalar (node başlatan testler onu yeniden kullansın diye), sunucuyu `subprocess.Popen([sys.argv[1]], env=environment)` ile başlatır, `server_process["pid"]` ve `server_process["process"]` değerlerini kaydeder (main'i öldüren bir test yenisini başlatır ve buraya koyar).
@@ -374,6 +380,9 @@ Olaylar ve tıklamalar her sırada. Ödemesinden önce gelen bir iade, bakiyede 
 #### `test_paddle_hangs(admin, path)`
 Testlerin Paddle'ı çağrıları alır ve hiçbir şey söylemez (`paddle["answering"]` temizlenir, `paddle["holding"]` tuttuğu yoldur). Herkese açık fiyatlar için kırk istek, dört saniye içinde fiyatlarla birlikte tutulanlarla, hiçbiri yoksa fiyatsız cevaplanır; o sırada bir hesaba hizmet verilir ve fiyatlar Paddle ile geri gelir. Sonra aynı anda on top-up: üçü bekler, yedisi hemen 503 `paddle_busy` alır ve diğer herkese hizmet verilir.
 
+#### `test_payment_links(admin, path)`
+Elinde bir bağlantı olan birinin gördüğü hâliyle `GET /api/billing/link`. Bir işlemin id'si olmayan hiçbir şey testlerin Paddle'ına ulaşmaz. Başarısız olmuş bir yenileme, kimin olduğunu e-postanın ilk harfiyle, sahibine ise onun olduğunu söyler ve otuz saniye boyunca Paddle'a bir kez sorar. Ödenmiş ve iptal edilmiş olanlar bunu söyler. Custom data'sı bir kurbanın adını veren bir işlem yine de müşterisinin hesabını gösterir; bir tarayıcının bizim olmayan bir müşteri için yaptığı açılmaz. Sandbox ve production karışmaz, kapalı ödemeler hiçbir şey açmaz, Paddle'ın sözleri logda kalır. Paddle takılıyken iki kişi bekler, üçüncüsü hemen 503 duyar ve giriş yapmış biri yine satın alır. Bir adres dakikada on, bütün yabancılar birlikte otuz kez bakabilir. Ondan sonra yeni biri yine tek bir bağlantı açar, toplamda otuz kez daha; aboneliği olan bir hesabın ise kendi hakkı vardır.
+
 #### `test_payments_of_many(admin, path)`
 Kullanımı olan 1500 hesap: ödemeleri kapatıp açmak saniyeler içinde cevaplanır, hesaplar ölçülürken sunucu herkese cevap verir ve o zamana kadar kullandıklarının fiyatı yoktur. Sonra sunucu her birinin kurallarını yazarken farklı anlarda silinirler ve sunucu çalışmaya devam eder.
 
@@ -385,6 +394,9 @@ ScyllaDB ister. `UseOfMember`, tek bir hesabın kullanım satırlarını kendisi
 
 #### `test_use_of_two_rows(admin, path)`
 ScyllaDB ister. Loop çalıştırmış bir sunucu unutulur, onun adıyla katılan yalnızca okuma yapar ve 1.18'e döner: ScyllaDB'deki loop satırı öncekine aittir ve bir kez sayılır. Planın içindeki çalıştırmalar ikisinde birlikte ücretsizdir.
+
+#### `test_use_that_waits_with_scylla(admin, path)`
+ScyllaDB ister. Bir üye katılır ve hiçbir şey söylemez, kimsenin ScyllaDB adresini vermediği bir sunucu gibi: adminler ne zamandan beri olduğunu duyar. Sonra altı yüz doları `usage_apart` içinde bekler ve üye aynı sayıları ScyllaDB'ye söyler: hiçbir faturada ve limitte değildirler, admin attıktan sonra da; üstüne gelen sayılır. Sonra üye hiçbir şey söylemez ve adminler bunu duyar.
 
 #### `test_use_counted_twice(admin, path)`
 ScyllaDB ister. Main, 1.19.0'ın iki kez saydığı bir satırla ve gossip sunucudan hiçbir şey duymazken başlar: sürümü bilinene kadar hiçbir şey değişmez, sonra iki kez gelen gider. Şimdiki bir sürümde olup görülenden azını söyleyen bir sunucuda sayılmış olan kalır.
@@ -459,7 +471,7 @@ Bir `UdpLink` yapar ve soketini, sunucuya bağlanmadan önce verilen yerel kayna
 | `AMAZON_PORT` | 4149 | Sahte Amazon SES, `amazon.py` içinde |
 | `DATABASE_PROXY_PORT`, `SCYLLA_PROXY_PORT` | 4117, 4118 | PostgreSQL ve ScyllaDB önündeki hata proxy'leri |
 | `SCYLLA_PORT` | 9142 (env `E2E_SCYLLA_PORT`) | Geliştirme ScyllaDB konteyneri portu |
-| `E2E_NO_SCYLLA` | env | ScyllaDB olmadan sunucu logları ve kullanımı kendisi tutar; ağ testleri ona ihtiyaç duyar |
+| `E2E_NO_SCYLLA` | env | ScyllaDB olmadan sunucular kullanımı main üzerinden paylaşır, logları kendileri tutar; ona ihtiyaç duyan testler atlanır |
 | `SLOWER` | env `E2E_SLOWER`, varsayılan 1 | Sanitizer ile derlenmiş sunucu birkaç kat yavaş çalışır, tutması gereken süre bununla çarpılır; `backend-ci.sh` TSan ve ASan için 3 verir |
 | `E2E_ONLY` | env | Bir testi adıyla seçer |
 | `ANSEKAI_STATUS_MINUTE` | 1 | Durum testlerde her saniye sayar |

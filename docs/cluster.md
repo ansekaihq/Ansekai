@@ -56,7 +56,8 @@ How it runs now:
 - Every packet carries its time and two signatures: the **gossip key** of the network keeps out anyone outside it, and the **key of the member** that sent it tells which member that is, the others check it with the certificate of the sender. A packet from outside, one a member signed for another or an old copy is dropped.
 - Only a member itself signs that it is alive, the others pass its signed word on. No member can keep a dead one alive, and nobody can say a member is down at an incarnation it never had to push it out of reach.
 - The gossip key comes with the join, it changes whenever the admin takes a member out.
-- The address of a member comes from its packets, DNS is only asked for a member nobody heard from yet.
+- A member is where it **answers a ping, signed**. An address from DNS, or one a packet came from, is only tried beside the one in use. The one its name leads to goes first, then the one in use, and any other takes over only when neither answers.
+- A member this server heard nothing from for 30 seconds is looked up in DNS every 20 seconds and tried there, and where it answered in the last day. So a member that moves is found again within 90 seconds, whatever DNS said in between.
 - The UDP port of gossip (`ANSEKAI_GOSSIP_PORT`, 4004) must be open between members.
 
 ## Regions
@@ -64,6 +65,15 @@ How it runs now:
 Every server has a **region**, a name like `Europe` or `Türkiye`. The setup asks for it, a node that joins from `.env` takes `ANSEKAI_REGION`. A region can have many servers.
 
 A new game picks a region in the panel. The main gives it to the healthy server of that region with the fewest games and writes that server as its **home**. The game never moves: its region and its home stay for life, there is no route that changes them. A game made without a region opens in the region of the main.
+
+**Which servers take new games** is up to the admin: the setup of a server asks for it, and the Network page has a switch for each one. The main alone reads it, when it picks the home of a new game.
+
+- The games that live on a server that takes no new ones go on for good, with their players, files, code and rooms. Rooms of games from other servers still open there, they go by region.
+- The other servers of the region get its new games. When it was the last one, the region leaves the list for new games and `POST /api/games` answers `409 region_closed` with the regions that are open.
+- With the region of the main closed, a game without a region opens in the region of the server that is open and in the network the longest.
+- When no server takes new games, nobody can create one: `409 new_games_closed`, from the panel, the API, an AI assistant and in a game jam alike.
+- Once the switch answered, no game opens there anymore, also none that was being made at that moment.
+- A server the network brings back into the list by itself, after an older copy of the database was put back, takes none until the admin turns its switch on: the answer of its setup isn't known anymore.
 
 The main writes a game for another server as **pending** and lets the account go before it calls the home, so a slow home never holds the next game of the account. When the home takes it the game is ready. A home that doesn't answer leaves it pending: the main tries again every 10 seconds, and after 2 minutes it drops the game and tells the home to drop it too, in case the home wrote it and only the answer was lost.
 
@@ -108,9 +118,11 @@ The bytes of a deleted or replaced file stay on the disk for two days (`ANSEKAI_
 
 In short: the main knows **account → games** and **game → home**, the home keeps **everything of the game**. The main has a row for every game, also for games on other servers, but only to know its owner, key, region and home; what the game does lives on its home.
 
-| ScyllaDB, shared by every server |
+| ScyllaDB, shared by every server of a network that has one |
 | --- |
 | Usage of every account on every server, the months of the bill, logs of plugins and loops |
+
+Without it the main keeps the usage the others told it in its own database, and logs stay on the home of the game.
 
 The main database is copied to the standby by **PostgreSQL streaming replication**, synchronous with a fallback to asynchronous when the standby is down. Panel data changes rarely, so a synchronous copy costs little and a takeover loses nothing. Developers stay signed in after a takeover because sessions are copied too.
 
@@ -135,7 +147,7 @@ When the home is down the panel shows *"This node has a problem, we are working 
 
 ## Usage, limits and money
 
-Usage of the whole network lives in **ScyllaDB**, every server is a client of the same cluster and every region a datacenter of it with 3 copies.
+Every server knows what an account uses on all of them, so the limits of a plan and the bill are one for the whole network. The servers tell each other in one of two ways. A network starts [without ScyllaDB](#without-scylladb), then they do it over the main. With `ANSEKAI_SCYLLA_HOSTS` on every server the usage of the whole network lives in **ScyllaDB**, every server is a client of the same cluster and every region a datacenter of it with 3 copies.
 
 - **One limit for everything kept.** The cloud saves of a plan (Solo 1 GB, Studio 50 GB, Live 500 GB) hold Player Data, the Realtime Database, files and the cache on disk together, files have no room of their own. Only the size of one file has its own limit (50 MB, 1 GB, 5 GB). Saves come before the cache: when a save or a file needs room, the oldest disk keys of the cache go.
 - **No limits for anyone.** Ansekai is open source, a server of its own owner needs no prices. The setup and the Site tab of the admin side have a switch that gives every account the unlimited plan: no game limit, no wall for saves, the most loops and ticks, no plans to buy and no bill in the panel. The main decides it and sends `unlimited` as the plan of every account to the homes, a node never decides it by itself. Turned off, every account is back on the plan it had.
@@ -158,9 +170,20 @@ A cluster with a login takes its user and password from the **ScyllaDB login** o
 
 The Network page says for every server whether it reaches **PostgreSQL** and **ScyllaDB** now.
 
-A server without `ANSEKAI_SCYLLA_HOSTS` keeps usage and logs for itself, which is all a single server needs.
+### Without ScyllaDB
 
-The first version had the main ask every node over HTTP and hand out shares of each plan. It is gone: it made the main special and needed care to never hand out too much.
+A network works without `ANSEKAI_SCYLLA_HOSTS`, and a single server needs none. Every server gives the main the same signed rows every 5 seconds: what accounts keep when it changed, the months of the bill every 30 seconds. The answer brings the rows of the other servers for the accounts that have a game on it, and it checks their signatures itself. Logs of plugins and loops stay on the home of the game.
+
+- **A server is believed only so far.** A row counts for accounts that have a game on that server. The use of one account on one server may grow by 20 dollars an hour (`ANSEKAI_USAGE_DOLLARS_AN_HOUR` on the main), and one that did little lately has a day of that at once. More waits: it is charged to nobody and told to nobody until the admin lets it through or throws it away on the Network page. Let through it is charged only when use there had a price as it came: what is from before the server counted, or from while payments were off, stays free. An account that is said to keep more than 1 TB on one server waits there too. The admins hear of both, and of a server that tells use of accounts it has no game of.
+- **Since when a server counts.** What was used on a server before the main had its first whole round stays free, however long payments run. For a new server that is its first minutes, for one that comes from a release before this it is everything until the update. The Network page says since when each server counts.
+- **A server on an older release tells nothing.** What is used there is neither charged nor held back until it is updated. After 20 minutes the admins get an alert that names it and its release.
+- **The main is away.** Every server goes on with the last numbers it has, and after 15 seconds with an even part of what was left, like above. One that starts again meanwhile still has them. What was used comes when the main is back.
+- **A server that tells less than before**, like after an old copy of it came back, gives nobody room: the limits go on with the largest numbers it told, like the bill.
+- **A server that leaves** stays on the bill with the months it was here. What it kept is no part of the plan anymore, nobody reaches it there.
+
+An account that keeps more on all servers together than its plan has loses nothing. It only can't save what takes more space. The home page of its games says so, and the Network page of the admin lists who it is and where it lies.
+
+In the bill every server stands under its own name, the main too.
 
 ## Deleting a game
 
@@ -184,9 +207,11 @@ The admin can't be held. The users page shows every account with its plan, games
 
 The observation page of the admin side shows what the main sees, every few seconds: its build and uptime, games that are active, opening, deleted or stopped by a hold, accounts that are held, whether ScyllaDB answers and when usage was last shared, and for every member its health, its games and the calls of the main to it: how many, how many failed, how long they take and whether the main leaves it alone now.
 
-## Backups (waiting)
+## Copies on other servers
 
-The standby of the main and backups of the nodes wait: they will be done on the server side by replicating every database. The plan of step 5 below stays as it is until then.
+With a backup key of the owner each server locks a copy of its database, its settings and its certificates every night and signs it. Two other servers fetch it over `GET /api/network/copies`, with the key of the network, and check it with the sign key the owner gave them. They can keep it and not open it, and nobody can delete or read a copy on another server. A copy leaves by its age alone, so a server that was broken into can't push the good ones out. An address outside rings when no new copy comes. Without a backup key nothing leaves a server. How to set it up, open one and bring a server back is in [deploy/README.md](../deploy/README.md#copies-on-other-servers).
+
+A server that is gone costs what happened since its last copy, and the files of players on it. A main that others follow live waits: step 5 below stays as it is until then.
 
 ## Rooms (later)
 
@@ -237,5 +262,5 @@ ScyllaDB is shared, two builds read and write the same tables. A change there fo
 2. **Gossip over UDP, health of members, the network page of the admin side.** *(done)*
 3. **Games placed on nodes by region, the main forwards the panel to them, the SDK finds homes.** *(done)*
 4. **Usage and logs in ScyllaDB, every server writes its own row, soft limits.** *(done)*
-5. Standby main and backups of nodes, done on the server side by replicating every database. *(waiting)*
+5. Locked copies of every server on two others. *(done)* A main that others follow live. *(waiting)*
 6. Rooms and relays.

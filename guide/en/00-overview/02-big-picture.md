@@ -60,7 +60,7 @@ Notes on the picture, each checked in the code:
 
 - The panel never talks to the game's data directly. From `frontend/ARCHITECTURE.md`: the C++ backend is "the only thing the panel calls". The browser talks to Next.js, and `/api/*` is forwarded to the backend (README, "Run").
 - The server is one program. `backend/CMakeLists.txt` builds a library `ansekai_core` (all of `src/*.cpp` except `main.cpp`) and the executable `ansekai` (`src/main.cpp`). `main.cpp` "only wires": it starts the modules and the threads (`backend/ARCHITECTURE.md`).
-- ScyllaDB is optional for a single server. README: "One server can go without it, the tests need it."
+- ScyllaDB is optional. In a network without it the servers share what accounts use over the main, and logs stay on the home of the game.
 
 ## Why five ways to send data?
 
@@ -147,7 +147,7 @@ From `docs/cluster.md`, "Where data lives":
 | **PostgreSQL on each node (and on the main for its own games)** | Players, player sessions, Player Data, the Realtime Database, module settings, usage counters |
 | **Kura on each server** | The files of Storage, and the disk part of the Cache. Default folders: `backend/storage` and `backend/cache` (README) |
 | **Memory** | The memory part of the Cache, sessions of TCP and UDP links, running rooms and loops, counters not yet saved |
-| **ScyllaDB (shared by every server)** | Usage of every account on every server, bill months, logs of plugins and loops (30 days) |
+| **ScyllaDB (shared by every server, in a network that has one)** | Usage of every account on every server, bill months, logs of plugins and loops (30 days) |
 
 In short: the main knows "account to games" and "game to home". The home keeps everything of the game.
 

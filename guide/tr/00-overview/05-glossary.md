@@ -110,7 +110,7 @@ Bir **modül**, bir oyunun açılıp kapatılabilen tek özelliğidir ve ona nas
 | **Kod (bir oyuncunun)** | Maille gelen ve bir posta kutusunu kanıtlayan sekiz harf: unutulan bir şifre, kanıtlanan bir e-posta ya da yenisi için. Yalnız oyun istemcisinin aldığı **biletle** birlikte çalışır. Mailinin görünümünü oyun tasarlar, sözleri sunucunundur |
 | **Plan** | Bir hesapta olan ve limitlerini belirleyen şey; bellek, bulut kaydı, tick, döngü gibi. Solo ücretsizdir; yeni bir sunucu Studio ve Live ile de başlar, başkalarını admin Planlar sayfasında yapar. Planlar `plans` tablosunda durur. Artık satılmayan bir plan, alan kişide kalır |
 | **Fiyat kodu** | Bir planın satıldığı Paddle fiyatının `pri_...` kodu; ay ve yıl için birer tane, sandbox'ta ve gerçek parayla. Kalıcı olarak kendi planına aittir |
-| **Kullanım (usage)** | Bir oyunun kullandığı (CPU süresi, tick, trafik, depolama). Sayılır ve fiyatlanır; Scylla onu sunucular arasında paylaştırır |
+| **Kullanım (usage)** | Bir oyunun kullandığı (CPU süresi, tick, trafik, depolama). Sayılır ve fiyatlanır; sunucular onu main ya da Scylla üzerinden paylaşır |
 | **Paddle** | `backend/.env.example` içinde adı geçen ödeme sağlayıcı ("Payments through Paddle"); anahtarı boşken kapalı kalır |
 | **Unlimited (sınırsız)** | Bir sahibin kendi sunucusu için anahtar: her hesap sınırsız planı alır, fiyat yok |
 
@@ -155,7 +155,7 @@ Bir **modül**, bir oyunun açılıp kapatılabilen tek özelliğidir ve ona nas
 | --- | --- |
 | **PostgreSQL** | Ana veritabanı (tablolar, satırlar, SQL) |
 | **Migration** | Tabloları değiştiren numaralı bir SQL dosyası. Kural: yazılmış bir migration'a asla ekleme yapma, sonraki numarayı ekle |
-| **ScyllaDB** | Cassandra protokolünü konuşan, kopyalanan bir veritabanı. Bir ağın kullanımını ve loglarını tutar |
+| **ScyllaDB** | Cassandra protokolünü konuşan, kopyalanan bir veritabanı. Bir ağın kullanımını ve loglarını tutabilir |
 | **CQL** | Scylla'nın sorgu dili |
 | **Nesne deposu / bucket / nesne** | Kura'nın modeli: bir bucket, anahtarlarla adlandırılmış nesneleri tutar |
 | **ETag** | Kura'da bir nesnenin tamamının SHA-256'sı |

@@ -16,6 +16,7 @@ Bir Ansekai kurulumu bir **server**'dır (sunucu). Birkaç sunucu bir **network*
 4. **Peers** (`peers.cpp`, `quic_client.cpp`): üyeler arasındaki hızlı yol. Her çağrı için yeni HTTPS isteği yerine üye başına uzun ömürlü bir TCP (mühürlü) veya QUIC bağlantısı. Bozulursa çağıran düz HTTP'ye döner.
 5. **Biçim numarası** (`protocol.cpp`): sunucudan sunucuya mesajların sürümü; farklı build'deki sunucular güncelleme sırasında konuşabilsin diye.
 6. **Releases** (`releases.cpp`): her üye en yeni imzalı release'ini (manifest, anahtarlar, paket) verir; bir node main'den "bu release'i al" emrini kabul eder.
+7. **Kilitli kopyalar** (`copies.cpp`): her sunucu üyelere kendisinin `ansekai-backup`'ın kilitleyip imzaladığı kopyalarını verir, başka bir şey vermez.
 7. **Rollouts ve updating** (`rollouts.cpp`, `updating.cpp`): main node'ları önce bir canary, sonra dalgalar halinde gezer ve her birinden en yeni release'i almasını ister. Güncellenmek üzere olan sunucu yeni oda açmayı bırakır ve eski odaları bir son tarihte (deadline) kapatır.
 
 ## Nerede durur
@@ -50,6 +51,7 @@ Karşına çıkacak kelimeler: **plugin** geliştiricinin yüklediği Luau beti�
 | `include/ansekai/network/protocol.hpp` | biçim numaraları | [bölüm 1](part-1.md#backendincludeansekainetworkprotocolhpp--format-numaraları-uygulama-protocolcpp-başka-bir-bölüm) |
 | `include/ansekai/network/quic_client.hpp` | `quic::Client`, `kAlpn`, bir çağrının imzalı başının sabitleri | [bölüm 1](part-1.md#backendincludeansekainetworkquic_clienthpp--bir-üyeye-quic-istemcisi-uygulama-quic_clientcpp-başka-bir-bölüm) |
 | `include/ansekai/network/releases.hpp` | release route'ları | [bölüm 1](part-1.md#backendincludeansekainetworkreleaseshpp--release-routeları-uygulama-releasescpp) |
+| `include/ansekai/network/copies.hpp`, `src/network/copies.cpp` | bu sunucunun kilitli kopyalarını veren route'lar | [bölüm 3](part-3.md#backendsrcnetworkcopiescpp--kilitli-kopyaları-veren-routelar) |
 | `include/ansekai/network/rollouts.hpp` | rollout döngüsü ve admin route'ları | [bölüm 1](part-1.md#backendincludeansekainetworkrolloutshpp--releaseleri-nodelara-taşımak-uygulama-rolloutscpp) |
 | `include/ansekai/network/updating.hpp` | `State`, updating fonksiyonları | [bölüm 1](part-1.md#backendincludeansekainetworkupdatinghpp--bu-sunucu-güncelleniyor-durumu-uygulama-updatingcpp) |
 | `src/network/gossip.cpp` | UDP hata dedektörü, üyelik haberleri, haberdeki sertifikalar, replay koruması | [bölüm 1](part-1.md#backendsrcnetworkgossipcpp--gossip-döngüsü-udp-üzerinden-swim-benzeri-üye-izleyici) |
@@ -71,12 +73,12 @@ Her bölümün sonunda ayrıca "Ayarlar, sabitler ve sınırlar", "Dikkat edilme
 - **Network key**: `ansekai-net:<id>:<secret>` biçiminde metin. Her üyede durur ve bir release isterken gösterilir. Kimseyi ağa almaz.
 - **Gossip key**: gossip paketlerini doğrulayan (HMAC) ve TCP peer anahtarlarını besleyen ortak sır. Bir üye çıkarıldığında ve admin yeni ortak anahtarlar yaptığında network key ile birlikte değişir.
 - **Certificate**: main'in her üye için imzaladığı kart (name, role, region ve üyenin açık anahtarı). Gossip taşır; böylece üye yabancıyı veritabanı olmadan doğrulayabilir.
-- **Member key**: her üyenin kendi Ed25519 anahtar çifti. Gossip paketlerini, TCP hello'yu, diğer üyelere yapılan çağrıları, anahtarları isteyen soruyu ve bu sunucunun ScyllaDB'ye yazdığı kullanımı imzalar.
+- **Member key**: her üyenin kendi Ed25519 anahtar çifti. Gossip paketlerini, TCP hello'yu, diğer üyelere yapılan çağrıları, anahtarları isteyen soruyu ve bu sunucunun hesapların kullanımı hakkında söylediğini imzalar.
 - **Incarnation**: yalnız üyenin kendisi hakkında artırdığı sayaç; büyük olan daha yeni haberdir. Başlangıçta ms cinsinden şimdiki zamandır.
 - **Ticket**: imzalı, kısa ömürlü metin. `t2` panel ticket'ıdır (bir kullanıcı bir üyedeki bir oyunda iş yapar). `t3` main'in tek bir amaç için üye ticket'ıdır. Özel ikili user `-`, game `-` "main'den sistem çağrısı" demektir.
 - **Home**: oyunun yaşadığı üye. `homes::place` ile bir kez seçilir.
 - **Transport**: üyelerin birbirini çağırma yolu: `http`, `tcp` veya `quic`. Ağ için main seçer.
-- **Biçim numarası**: sunucudan sunucuya mesajların sürümü. Bugün bu build 2 ve 3'ü okur. 3'te bir çağrı alıcısını söyler ve bir kez geçerlidir, bir üye de ScyllaDB'deki satırlarını imzalar.
+- **Biçim numarası**: sunucudan sunucuya mesajların sürümü. Bugün bu build 2 ve 3'ü okur. 3'te bir çağrı alıcısını söyler ve bir kez geçerlidir, bir üye de kullanım satırlarını imzalar.
 - **Release, rollout, canary, wave**: imzalı build; main'in onu her node'a taşıma planı; tek başına alınan ilk node; ardından gelen gruplar.
 - **Updating**: `release.sh` `request.json` yazınca sunucunun girdiği durum.
 

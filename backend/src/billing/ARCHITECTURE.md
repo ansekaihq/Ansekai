@@ -8,7 +8,7 @@ Detailed per-function reading: [part 1](../../../guide/en/backend-billing/part-1
 
 ```
  headers (backend/include/ansekai/billing/)
-   billing.hpp   money.hpp   paddle.hpp   prices.hpp   plan_routes.hpp
+   billing.hpp   money.hpp   paddle.hpp   prices.hpp   plan_routes.hpp   payment_link.hpp
  sources (this folder)
    billing.cpp  ------------> money.cpp     pure sums, no database, no clock
         |  \---------------> paddle.cpp     libcurl client + webhook signature check
@@ -17,6 +17,7 @@ Detailed per-function reading: [part 1](../../../guide/en/backend-billing/part-1
         +--> prices.cpp      what the plans are sold for, in site_settings.prices
         |         ^
         |   plan_routes.cpp  the page Plans of the admin side: auth::plan_store + prices + paddle, words for site::critical
+        +--> payment_link.cpp  what the page of a payment link may know: one transaction of Paddle, for whoever opened it
         +--> db (Database, Transaction, thread_connection)
         +--> auth (plans, request_user), usage (month_spend, standing_of)
         +--> games::enforce_game_limit, loops::apply_plan, game_mail::try_again, network::homes::push_user
@@ -26,8 +27,11 @@ Detailed per-function reading: [part 1](../../../guide/en/backend-billing/part-1
 - `paddle.cpp`: three globals (`sandbox`, `production`, `fallback`), `has_keys`, `call`, `call_in`, `problem`, `Place`, `signed_by_paddle`.
 - `prices.cpp`: a book of prices for each environment, sold and old (`runs`, `sells`, `sold`, `still_sold`, `owner_of`, `replace`), the import from the env file (`take_over`) and what Paddle says of them (`learn`).
 - `plan_routes.cpp`: the routes below `/api/admin/plans` and the words of the critical ones.
+- `payment_link.cpp`: `look`, the answer of `GET /api/billing/link`.
 - `money.cpp`: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `counts_since`, `charge_outcome`.
 - `counted.cpp`: which use has a price (`follow`, `measure_all`, `measure_one`, `priced`, `rest`). It reads `usage::measure` and writes `billing_spans`, `overage_use` and `billing_servers`.
+- `steps.cpp`: the rules of that without the database and without a clock: what is new in the numbers a server tells (`step_of`, `count`), whose membership they are of, another name of a server (`renamed`), and the row of the release before (`fold`, `unnamed`).
+- `use_page.cpp`: the card about the use on the servers on the Network page: `GET /api/admin/network/usage` and the critical `POST /api/admin/network/usage/decide`.
 - `billing.cpp`: everything else. Helpers sit in an anonymous namespace. Public functions are at the end: `configure`, `enabled`, `refresh_limits`, `give_plan`, `give_balance`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
 
 Callers from outside: `main.cpp` (`configure`, `add_routes`, a `std::jthread` with `run`), `site/users.cpp` and `site/plan_requests.cpp` (`give_plan`, `cancel_plan`), `jams/gifts.cpp` (`give_plan`, `give_balance`), `games/routes.cpp` (`subscribed`, `refresh_limits`).
@@ -53,6 +57,20 @@ Callers from outside: `main.cpp` (`configure`, `add_routes`, a `std::jthread` wi
 ```
 
 The subscription is not created by the checkout route. The webhook places a new one by its Paddle customer, and only when its custom data carries the `proof` of `checkout` (an HMAC over the account and the customer) and its price is sold now or was until a day ago. One that fails this gives nobody a plan, and the admin gets an alert. A subscription that is known already stays with its account.
+
+### Paying with a link of a mail
+
+```
+ mail of Paddle          panel (/pay)                payment_link.cpp                 Paddle
+   | /pay?_ptxn=txn_... --> |                              |                             |
+   |                        | GET /api/billing/link?id= -->| form of the id, limits      |
+   |                        |                              |--GET /transactions/<id>---->| (30 s kept)
+   |                        |                              | customer -> billing_customers -> email
+   |                        |<- {environment, clientToken, state, account, yours}        |
+   |                        | says whose payment it is, Paddle.js opens the transaction->|
+```
+
+Nobody signs in here. The default payment link at Paddle is `https://<site>/pay`, and Paddle puts `?_ptxn=<transaction>` behind it in its mails. The webhook does the rest, like for any payment.
 
 ### Plans and prices from the admin side
 
@@ -108,7 +126,12 @@ On the last day before a cancel the last charge is made, and from then on nothin
      a server that joined again under its name: its numbers begin at nothing, they come on top (joined says of which membership a row is)
      a server that went back to a build that signs nothing, and came again: one row in the place of the other
      a server that told nothing since the start: "waiting" in the rules, its part is left out of the limits
+     without ScyllaDB a server that never told anything: the same, until its first whole round. What it told until then is seen and has no price
 ```
+
+Every server stands under its own name in `overage_use` and `billing_servers`, the main too, with the moment its membership began. So another main can go on with the same rows. Up to 1.25 the main stood there under an empty name, and a release that is put back still reads only that one. Therefore each row of the main has a second one under the empty name: the same `seen`, nothing in `counted`. A release from before goes on there without charging anything again, and what it counts comes to the real name at the next start or the next use (`name_rows`, `rows_kept`). A main that gets another name takes its rows along (`rename`), in the transaction that names it, and nobody measures under the old name meanwhile (`same_name`).
+
+In a network without ScyllaDB a new member is left out of the limits for a round before it counts (`start_counting`), so every server knows from the rules that its first numbers are free before it hears them. Use the admin threw away is taken as seen without a price (`write_off`) until the server takes it back, and so is what is let through from while the use there had none (`had_price`): from before the server counted, or before the payments of now ran. With a ScyllaDB that was set later a month that still waits is left out of the bill and of the limits until the admin decided.
 
 Use only has a price while payments run. What an account used while they were off is on top of its credit (`free` in the rules) and in no debt, whether it pays from its balance or with a card. The other way around, what has a price and is in no row the servers read anymore (a server that joined again, or left before it signed anything) comes off `free`, by what it adds to the price of what they do read (`Rest::with_gone` and `Rest::seen`), so the limits hold where the bill says.
 
@@ -162,7 +185,7 @@ The rules are written before `announce`, so the homes hear the plan and its rule
 | Charges and weekly schedule | `overage_charges`, `overage_weeks`, `overage_notices` | statuses: waiting, charged, failed, unsure, uncollectible |
 | What a month used above the plan under a limit lowered later | `overage_floors` | one row per account and month, only grows |
 | Use of each account, month and server, and how much of it has a price in each environment | `overage_use` | numbers, not dollars; priced with the plan and the regions of the moment. `joined` counts only while `joined_for` equals `seen_at`: a main on an older build writes `seen_at` alone |
-| When payments ran, in which environment, and until when each server told everything | `billing_spans`, `billing_servers` | written by `counted::follow` and `measure_all` |
+| When payments ran, in which environment, and until when each server told everything | `billing_spans`, `billing_servers` | written by `counted::follow` and `measure_all`. `counts_from` is since when the use on a server counts, empty before its first whole round; ScyllaDB networks don't read it |
 | Balance | `balance_topups`, `balance_entries` | entry kinds `topup`, `use`, `refund`, `gift`; unique `source`. A gift is spent after the top-ups, is no revenue and no part of what is held |
 | Money seen at Paddle | `billing_transactions`, `billing_adjustments` | revenue page, refunds |
 | Gifts, plan history, spend samples | `plan_gifts`, `plan_history`, `spend_samples` | samples hourly, kept 40 days |
@@ -213,6 +236,7 @@ The plans themselves are in `plans`, see [auth](../auth/ARCHITECTURE.md). The ta
 - **Not trusted**: every webhook body. `signed_by_paddle` checks an HMAC-SHA256 over `ts:rawbody` with a constant-time compare and a 300 s time window, both ways. Events of the other environment answer `{ignored}`. After 5 refusals in a row billing asks Paddle and may alert the admin.
 - **Not trusted**: browser input. Each route checks sign-in, payments on, JSON, ranges (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stops floors), terms accepted, and ownership of the game.
 - **Not trusted**: what the browser gives Paddle. The custom data and the price of a checkout are written by the browser, so a new subscription is placed only with the proof of `checkout`, compared in constant time, and only on a price that is sold.
+- **Not trusted**: whoever opens a payment link. The page says whose account it is for, by the customer this server made and with the first letter of the email only; ids are looked at before Paddle is asked, 10 a minute for one address and 30 for all strangers, then one for each line. An account with a subscription has looks of its own, so nobody keeps it from its payment.
 - **Rate limits** per account and hour: 10 top-ups (`kTopupsPerHour`), 20 checkouts and 20 customer pages (`kCallsPerHour`), 3 tries again of refused charges (`kRetriesPerHour`). They count before Paddle is asked.
 - Paddle JSON fields are read with `text` and `amount_of`, which never throw on odd shapes. A code an admin types becomes a part of an address only when it is letters, digits and underscores (`prices::valid_code`).
 - The Paddle API key and webhook secret are never logged. Making, pricing, selling and deleting a plan and switching payments are critical actions of the admin side: password, app and mail, and every admin hears of them after. Without the second step a mail still goes out when payments or prices change.
@@ -230,10 +254,11 @@ The plans themselves are in `plans`, see [auth](../auth/ARCHITECTURE.md). The ta
 
 ## How it is tested
 
-- `backend/tests/billing_test.cpp`: unit tests of `money.cpp`: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, called from `main`. See [tests ARCHITECTURE](../../tests/ARCHITECTURE.md).
+- `backend/tests/billing_test.cpp`: unit tests of `money.cpp`: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, called from `main`; and of `steps.cpp` with the rows of a small network: the writing moves to another main and back (`moves`), from the rows of the release before (`moves_from_the_release_before`), with another moment of joining (`moves_with_another_moment`), a new name in the middle of a month (`names`), a server from an old copy (`old_copies`), going back to the release before (`rollbacks`), the first round (`first_days`). See [tests ARCHITECTURE](../../tests/ARCHITECTURE.md).
 - `backend/tests/prices_test.cpp`: unit tests of `prices.cpp`: the book, codes, who has one, when a subscription may begin, the list of the env file.
 - `backend/tests/e2e/plans.py`: the page Plans, codes, checkouts while a plan stops, the import, and the words with the gate on: `test_plan_page`, `test_plan_prices`, `test_plan_checkouts`, `test_plan_import`, `test_plan_gate`.
 - `backend/tests/e2e/billing.py`: end to end against a fake Paddle (`paddle_api_url`) with signed webhooks: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_gifted_balance`, `test_balance_after_subscription`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_overage_escapes`, `test_trials`, `test_payment_orders`, `test_payments_switched`, `test_paddle_hangs`, `test_payments_of_many`, `test_payments_on_servers`, `test_use_of_members`, `test_use_of_two_rows`, `test_use_counted_twice`, `test_prices`.
+- `backend/tests/e2e/shares.py`: the bill over servers without ScyllaDB.
 - `backend/tests/e2e/website.py` and `alerts.py` also touch the billing routes.
 
 ## How to add or change

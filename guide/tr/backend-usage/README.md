@@ -8,7 +8,7 @@ Ansekai bir oyun backend'idir. Geliştiriciler oyunlarını buraya koyar, oyuncu
 
 1. **Meter.** Her oyunun ne kullandığını bellekte sayar, birkaç saniyede bir PostgreSQL'e yazar.
 2. **Harcama kuralları ve limitler.** Ayın kullanımını main sunucunun gönderdiği harcama kurallarıyla karşılaştırır. Limiti aşan oyun "blocked" olur. Loop ve room'ları durdurulabilir.
-3. **Sunucular arası bulut kayıt limiti.** Sunucular ScyllaDB üzerinden bir hesabın kaç bayt tuttuğunu birbirine söyler. Böylece her biri planda ne kadar yer kaldığını bilir.
+3. **Sunucular arası bulut kayıt limiti.** Sunucular ScyllaDB ya da main üzerinden bir hesabın kaç bayt tuttuğunu birbirine söyler. Böylece her biri planda ne kadar yer kaldığını bilir.
 4. **CPU hesabı.** Thread'in gerçek CPU süresini oyun başına ölçer, CPU yüzdesi verir.
 
 Panel için iki HTTP route'u da var: `GET /api/game/usage` bir oyunun kullanımını, faturasını ve ay sonu tahminini, `GET /api/costs` hesabın her oyununun gün gün ve hizmet hizmet ne tuttuğunu verir.
@@ -29,8 +29,10 @@ Sözlük: "main" merkez sunucudur (fatura, mail). "node" ek sunucudur. "home" oy
 | `include/ansekai/usage/usage.hpp` | fiyatlar, `Traffic`, `Meter`, `MonthSpend`, `fits_plan`, `AccountBytes`, `share`, `add_routes` | [usage.hpp](part-1.md#ansekaibackendincludeansekaiusageusagehpp--meter-fiyatlar-bulut-kayıt-limitleri-ve-routeun-başlık-dosyası) |
 | `src/usage/cpu.cpp` | oyun başına bir saniyelik CPU pencereleri | [cpu.cpp](part-1.md#ansekaibackendsrcusagecpucpp--cpu-süresi-sayacının-gerçeklemesi) |
 | `src/usage/spend.cpp` | kural parser'ı, `check_limits`, blocked/stopped kümeleri, aşım maili | [spend.cpp](part-1.md#ansekaibackendsrcusagespendcpp--kural-parserı-durum-ve-limit-denetleyicisi) |
-| `src/usage/accounts.cpp` | kayıt ve aylık toplamların ScyllaDB ile paylaşımı, `share` thread'i | [accounts.cpp](part-1.md#ansekaibackendsrcusageaccountscpp--sunucular-arası-bulut-kayıt-paylaşımı) |
-| `src/usage/shared.cpp`, `include/ansekai/usage/shared.hpp` | ScyllaDB'de sunucular arası imzalı satırlar: `tell`, `heard`, `from_before` | [shared.cpp](part-1.md#ansekaibackendsrcusagesharedcpp-ve-sharedhpp--sunucular-arası-imzalı-satırlar) |
+| `src/usage/accounts.cpp` | kayıt ve aylık toplamların sunucular arasında paylaşımı, planını aşanlar, `share` thread'i | [accounts.cpp](part-1.md#ansekaibackendsrcusageaccountscpp--sunucular-arası-bulut-kayıt-paylaşımı) |
+| `src/usage/shared.cpp`, `include/ansekai/usage/shared.hpp` | sunucular arası imzalı satırlar: `tell`, `heard`, `from_before` | [shared.cpp](part-1.md#ansekaibackendsrcusagesharedcpp-ve-sharedhpp--sunucular-arası-imzalı-satırlar) |
+| `src/usage/member_store.cpp`, `include/ansekai/usage/member_store.hpp` | ScyllaDB'si olmayan bir ağda aynı satırlar main üzerinden, `POST /api/network/usage`, admini bekleyenler | [member_store.cpp](part-1.md#ansekaibackendsrcusagemember_storecpp-ve-member_storehpp--main-üzerinden-satırlar) |
+| `src/usage/brake.cpp`, `include/ansekai/usage/brake.hpp` | bir sunucunun ne kadar kullanım bildirebileceği | [brake.cpp](part-1.md#ansekaibackendsrcusagebrakecpp-ve-brakehpp--bir-sunucunun-ne-kadar-kullanım-bildirebileceği) |
 | `src/usage/costs.cpp`, `include/ansekai/usage/costs.hpp` | Costs sayfası: günler, hizmetler, `paid_runs`, `GET /api/costs` | [costs.cpp](part-1.md#ansekaibackendsrcusagecostscpp-ve-costshpp--costs-sayfası) |
 | `src/usage/usage.cpp` | `Meter`, fatura hesabı, `month_spend`, `fits_plan`, usage route'u | [usage.cpp](part-1.md#ansekaibackendsrcusageusagecpp--meter-fatura-hesabı-ve-usage-routeu) |
 
@@ -39,7 +41,7 @@ Bölümün diğer kısımları: [nasıl çalışır](part-1.md#baştan-sona-nas�
 ## Ana kavramlar
 
 - **Meter:** oyun başına bellekte sayaçlar, PostgreSQL'e flush edilir.
-- **Month spend:** yerel satırlar + henüz yazılmamış sayaçlar + diğer node'ların imzalı toplamları (ScyllaDB), dolarla fiyatlanmış.
+- **Month spend:** yerel satırlar + henüz yazılmamış sayaçlar + diğer node'ların imzalı toplamları, dolarla fiyatlanmış.
 - **Credit / hesap limiti / oyun limiti / hard limit:** plan credit'i öder. Üstü aşımdır, hesap ve oyun başına sınırlanır. Hard limit çalışan loop ve room'ları da durdurur.
 - **Blocked / stopped kümesi:** limiti aşan oyunlar ve loop/room'ları durdurulan oyunlar.
 - **Yumuşak bulut kayıt limiti:** sunucular birbirinin sayısını birkaç saniyede bir görür, bu yüzden limit biraz aşılabilir.

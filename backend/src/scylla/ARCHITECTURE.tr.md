@@ -88,7 +88,7 @@ Bütün durum `scylla.cpp` içinde bellektedir (anonim namespace): `current` (cl
 - CQL'e yapıştırılan istisnalar: `scylla_keyspace` ve `scylla_replication` (`.env`'den, güvenilir) ve `.cql` dosyaları (kaynak ağacından). Hata olursa ifade metninin ilk 60 karakteri loglanır, bu yüzden CQL'e gizli bilgi konmaz.
 - `Uuid` değeri `cass_uuid_from_string` ile denetlenir; bozuk metinde `query` hiçbir şey göndermeden nullopt döner.
 - Girişi olan bir küme, Ağ sayfasındaki ya da `.env` içindeki kullanıcı ve şifreyi alır. `ANSEKAI_SCYLLA_CA` TLS'yi açar ve kümenin sertifikası onunla imzalanmış olmalıdır: bu küme için yapılmış bir CA kullanın. Kullanıcının keyspace'i ve tablolarını yapma hakkı olmalıdır. Şifre asla loglanmaz ve panele geri gönderilmez.
-- Sunucuların kullanım hakkında söyledikleri satır satır imzalıdır (`usage/shared.cpp`); bu yüzden ScyllaDB'ye yazabilmek bir sunucu adına konuşmaya yetmez.
+- Sunucuların kullanım hakkında söyledikleri satır satır imzalıdır (`usage/shared.cpp`); bu yüzden ScyllaDB'ye yazabilmek bir sunucu adına konuşmaya yetmez. ScyllaDB'si olmayan bir ağda aynı satırlar main üzerinden gider (`usage/member_store.cpp`), o zaman buraya hiçbir şey sorulmaz.
 
 ## Performans sınırları
 

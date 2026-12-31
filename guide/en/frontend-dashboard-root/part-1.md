@@ -60,10 +60,10 @@ A client component. It needs `usePathname()` to know which link is current, so i
 A client component with the most logic in this part. It receives data from `page.tsx` and does not fetch the list itself.
 
 #### `GamesPanelProps` (type)
-Fields: `games: Game[]` (the account's games), `gameLimit: number | null` (null means no limit), `regions: Region[]`, `defaultRegion: string`. `Game` and `Region` come from `@/lib/auth`. A `Game` has `id`, `name`, optional `locked`, `createdAt`, `region`, `down`, `pending`. A `Region` has `name`, `servers`, `healthy` (servers that answer), and `probe` (address of a healthy server to time a ping to; empty string means the site itself; null means none answers).
+Fields: `games: Game[]` (the account's games), `gameLimit: number | null` (null means no limit), `regions: Region[]`, `defaultRegion: string`, `closed: boolean` (no server takes new games now), `words` (what it says about closed regions and new games, from `dictionaries` in the language of the site). `Game` and `Region` come from `@/lib/auth`. A `Game` has `id`, `name`, optional `locked`, `createdAt`, `region`, `down`, `pending`. A `Region` is one with a server that takes new games, it has `name`, `servers` (those servers), `healthy` (servers that answer), and `probe` (address of a healthy server to time a ping to; empty string means the site itself; null means none answers).
 
 #### `errorMessages` (constant)
-Maps error codes sent by `/api/games` to text for the user: `invalid_name` (name must be 1 to 60 characters), `name_taken`, `game_limit`, `unknown_region`, `region_down`, `node_down`. Text is English only (this panel part is not translated, unlike the layout).
+Maps error codes sent by `/api/games` to text for the user: `invalid_name` (name must be 1 to 60 characters), `name_taken`, `game_limit`, `unknown_region`, `region_down`, `node_down`. Text is English only (this panel part is not translated, unlike the layout). `region_closed` and `new_games_closed` come from `words` instead, so they follow the language of the site.
 
 #### `defaultError` (constant)
 "Something went wrong. Try again." Used when the error code is not in `errorMessages` or the body is not JSON.
@@ -86,7 +86,7 @@ Returns `"down"` (none healthy), `"partial"` (some healthy) or `"healthy"`. It g
 #### `closeOnBackdrop(event)`
 Click handler on the `<dialog>`. A native dialog's backdrop counts as a click on the dialog element itself. The function checks that the click target is the dialog and that the click coordinates are outside the dialog's box (`getBoundingClientRect`), and only then calls `close()`. This stops clicks inside the form from closing it.
 
-#### `GamesPanel({ games, gameLimit, places, plan, regions, defaultRegion })`
+#### `GamesPanel({ games, gameLimit, places, plan, regions, defaultRegion, closed })`
 The component. `places` are the game jams of the account that hold no game yet: while there is one, the window for a new game asks which jam the game is for ([frontend-jams](../frontend-jams/part-1.md#which-jam-a-game-is-for)), and the plan counts as full without them. `plan` is the name of the plan. State and refs:
 - `router` from `useRouter()`, used for `refresh()`.
 - `modal` ref to the `<dialog>`.
@@ -95,10 +95,10 @@ The component. `places` are the game jams of the account that hold no game yet: 
 
 Inner function `open()`: clears name, error and pings; chooses the region: the default region if it exists and has healthy servers, else the first region with healthy servers, else the default anyway; calls `showModal()`; then for each region with a non-null `probe` it starts `timePing(probe)` (from `@/lib/ping`) without waiting, and stores each result in `pings` as it arrives. Each region card therefore shows its number as soon as that region answers.
 
-Inner function `submit(event)`: stops the normal form submit; sets `pending`; clears `error`; `fetch("/api/games", POST, JSON { name, region? })`. The `region` key is sent only when there is at least one region. On `response.ok` it closes the dialog and runs `router.refresh()`. Otherwise it reads `{ error }` from the body (a failed JSON parse gives null) and shows the mapped message. A thrown fetch (network down) shows "Can't reach the server. Check your connection." Finally `pending` goes false. `pending` goes back to false at the end on every path (success, error answer, thrown fetch).
+Inner function `submit(event)`: stops the normal form submit; sets `pending`; clears `error`; `fetch("/api/games", POST, JSON { name, region? })`. The `region` key is sent only when there is at least one region. On `response.ok` it closes the dialog and runs `router.refresh()`. Otherwise it reads `{ error }` from the body (a failed JSON parse gives null) and shows the mapped message; when the region or every server was closed since the page was drawn it also refreshes, so the next pick is among those that are left. A thrown fetch (network down) shows "Can't reach the server. Check your connection." Finally `pending` goes false. `pending` goes back to false at the end on every path (success, error answer, thrown fetch).
 
 Render:
-- Header with `<h2>Games</h2>`. If `full`, a link "Upgrade to add more" to `/dashboard/plans`, else a "Create game" button calling `open`.
+- Header with `<h2>Games</h2>`. If `full`, a link "Upgrade to add more" to `/dashboard/plans`, else a "Create game" button calling `open`. While `closed` there is no button, and a line says that new games are closed and the ones there go on.
 - The `<dialog>` with `aria-labelledby="create-title"` and `onClick={closeOnBackdrop}`. It contains a form: title with an "x" close button; a Name input (`maxLength={60}`, required, autofocus); and if there are regions, a "Region" fieldset explaining that the game stays on a server of the chosen region for good. Each region is a `<button role="radio">` in a `role="radiogroup"`, with `aria-checked`, disabled when `healthy === 0`, and `data-health`. A region shows its name, a ping badge (only if `probe !== null`), and the servers text. The ping badge shows "··· ms" while waiting, "no answer" when the ping is null, else "N ms"; its `data-speed` comes from `speedOf(ping)` ("fast" under 80 ms, "ok" under 180, else "slow"). Then an error paragraph (`role="alert"`) and Cancel/Create buttons; Create is disabled while pending and reads "Creating...".
 - Empty state when there are no games: the engineer picture `/characters/engineer.webp` with "No games yet".
 - Otherwise a `<ul>` list. Each item links to `/dashboard/games/{id}`, shows a colored badge with the first letter of the name (uppercased), the name, "Created {date}", and extra lines: `locked` gives "Stopped: over the game limit of your plan."; `pending` gives "Opening on a server of {region}..." ; `down` and not `pending` gives "This node has a problem, we are working on it." A region chip shows `game.region` if set.
@@ -147,7 +147,7 @@ Styles for everything above (page, header, nav, games list, dialog, plan card). 
 
 | Name | Value | Meaning |
 |---|---|---|
-| `errorMessages` | 6 codes | API error code to user text in `games-panel.tsx` |
+| `errorMessages` | 8 codes | API error code to user text in `games-panel.tsx` |
 | `defaultError` | "Something went wrong. Try again." | fallback error text |
 | `tones` | 6 pastel colors | badge backgrounds |
 | name `maxLength` | 60 | matches the `invalid_name` text (1 to 60) |
@@ -163,7 +163,7 @@ Styles for everything above (page, header, nav, games list, dialog, plan card). 
 - `plans` prop of `DashboardNav` is true by default. The layout passes false only for plan "unlimited". If `getCurrentUser()` returns null, `user?.plan !== "unlimited"` is true, so plan links show.
 - Each of `Chrome`, `HeldNotice`, `PlanNotice` and `Overview` calls `getCurrentUser()` separately, so a request can hit `/api/auth/me` several times.
 - `GamesPanel` copies nothing from the server after create; it relies on `router.refresh()`. A game with `pending` stays visible until a later refresh (there is no polling in this file).
-- Error text in `games-panel.tsx` and `page.tsx` is hard-coded English, while the layout and nav are translated through `dictionaries`. Adding a language does not translate these.
+- Error text in `games-panel.tsx` and `page.tsx` is hard-coded English, while the layout and nav are translated through `dictionaries`. Adding a language does not translate these. Only what `words` holds, the texts about closed regions and new games, is in `dictionaries`.
 - `closeOnBackdrop` needs both checks (target is the dialog, click outside the rect). Removing the rect check makes every click in the form padding close it.
 - The `region` is sent only if `regions.length > 0`. A game stays on that region's server for good.
 - The `hold` notice hides the plan notice. A suspended user gets only the first.

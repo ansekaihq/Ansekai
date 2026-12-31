@@ -55,8 +55,11 @@ Billing neyi çağırıyor: Paddle (libcurl), veritabanı (`db::Database`, `db::
 | `backend/src/billing/billing.cpp` | bütün ödeme motoru: rotalar, webhook, plan mantığı, tahsilatlar, bakiye, kurallar, admin kontrolleri, arka plan döngüsü | [bölüm 2](part-2.md#ansekaibackendsrcbillingbillingcpp--paddle-planları-top-uplar-aşım-tahsilatları-webhook-admin-ödeme-kontrolleri-ve-billing-threadi) |
 | `backend/src/billing/money.cpp` | saf aritmetik: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome`, `counts_since` | [bölüm 3](part-3.md#backendsrcbillingmoneycpp--billing-hesapları-veritabanı-yok) |
 | `backend/src/billing/counted.cpp` | hangi kullanımın fiyatı var: `follow`, `measure_all`, `measure_one`, `priced`, `rest` | [bölüm 2](part-2.md) |
+| `backend/include/ansekai/billing/steps.hpp`, `backend/src/billing/steps.cpp` | `counted.cpp`nin kuralları, veritabanı olmadan: `step_of`, `count`, `fold`, `renamed` | [bölüm 2](part-2.md) |
+| `backend/include/ansekai/billing/use_page.hpp`, `backend/src/billing/use_page.cpp` | Network sayfasında sunuculardaki kullanım ve adminin onun hakkında verdiği karar | [bölüm 2](part-2.md) |
 | `backend/src/billing/paddle.cpp` | Paddle için libcurl istemcisi ve webhook imza kontrolü | [bölüm 3](part-3.md#backendsrcbillingpaddlecpp--paddle-http-istemcisi-ve-webhook-imza-kontrolü) |
 | `backend/include/ansekai/billing/prices.hpp`, `backend/src/billing/prices.cpp` | planların ne karşılığında satıldığı: Paddle kodları, satılan ve eski, ve env dosyasından alınması | [bölüm 3](part-3.md#backendsrcbillingpricescpp--planların-ne-karşılığında-satıldığı) |
+| `backend/include/ansekai/billing/payment_link.hpp`, `backend/src/billing/payment_link.cpp` | Paddle'ın bir ödeme bağlantısının sayfası ne bilebilir | [bölüm 3](part-3.md#backendsrcbillingpayment_linkcpp--bir-ödeme-bağlantısının-sayfası-ne-bilebilir) |
 | `backend/include/ansekai/billing/plan_routes.hpp`, `backend/src/billing/plan_routes.cpp` | admin tarafının Planlar sayfası ve kritik işlerinin sözleri | [bölüm 3](part-3.md#backendsrcbillingplan_routescpp--admin-tarafının-planlar-sayfası) |
 | `backend/src/billing/ARCHITECTURE.tr.md` | parçalar nasıl birleşir, akışlar, durum, thread'ler, hatalar, testler, tarifler | [ARCHITECTURE.tr.md](../../../backend/src/billing/ARCHITECTURE.tr.md) |
 

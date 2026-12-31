@@ -211,6 +211,16 @@ Bir Paddle fiyatı, bu sunucunun okuduğu haliyle; içindeki hiçbir şey except
 #### `learn(database, environment, read)`
 Paddle'ın fiyatlar için söylediğini, yeniyse yanlarına yazar. O sırada ayarların satırı tutulur.
 
+### `backend/src/billing/payment_link.cpp` — bir ödeme bağlantısının sayfası ne bilebilir
+
+Header `backend/include/ansekai/billing/payment_link.hpp`. Herkes bir bağlantı yazabilir ya da birine gönderebilir; bu yüzden cevap yalnızca sayfanın ihtiyaç duyduğunu söyler ve Paddle'a olabildiğince az sorar.
+
+#### `look(request, environment, client_token)`
+Adımlar bu sırayla: `txn_` ve 26 küçük harf ya da rakam olmayan bir id 404 `link_not_found`'dur ve Paddle'a hiç ulaşmaz. Az önce birinin baktığı bir işlem `known` içinden gelir (`kKnownFor`). `may_ask`, giriş yapmış ve aboneliği olan birini kendi başına sayar, onu hiçbir yabancı bitiremez. Ötekiler önce adresleriyle, sonra hepsi birlikte sayılır; o bitince her hattın (`limits::line_of`) hâlâ bir hakkı vardır, toplamda bir o kadar daha (429 `too_many_links`). `kAsking` yerden biri, yoksa 503 `paddle_busy`; bunlar `paddle::Place`'in yerleri değildir, böylece yabancılar satın alan birini asla bekletmez. Sonra `GET /transactions/<id>`: 404 ve 400 `link_not_found`'dur ve onlar da saklanır; 200 olmayan başka her şey, anahtar hakkında bir şey söyleyebilecek Paddle sözleri olmadan 502 `paddle_error`'dur. Cevap `{environment, clientToken, state, account, yours}`; `state` `open`, `paid` ya da `canceled` olur.
+
+#### `read(transaction, environment)`, `whose(one, customer, environment)`
+Hesap, işlemin müşterisinden (`billing_customers`) gelir, `o•••@example.com` olarak. Custom data hiçbir şeyi kanıtlamaz: onu bir tarayıcı yazar. Bir tarayıcının (`origin` `web` ise) bu sunucunun bilmediği bir müşteri için yaptığı işlem bu sitenin bağlantısı değildir.
+
 ### `backend/src/billing/plan_routes.cpp` — admin tarafının Planlar sayfası
 
 | Method | Path | Ne yapar |
@@ -249,6 +259,8 @@ Postaların İngilizce ve Türkçe sözleri: bir kaydın neyi değiştirdiği, h
 |---|---|---|
 | `kTimeoutSeconds` | 20 | Bir Paddle API çağrısının toplam zaman aşımı |
 | `kPlaces` | 3 | Aynı anda Paddle'ı bekleyen istekler |
+| `kOfOne` / `kOfAll` / `kOfLate` | 10 / 30 / 30 | Bir dakikada Paddle'a sorulan ödeme bağlantıları: bir adres ya da aboneliği olan bir hesap için, bütün yabancılar birlikte, ve onlar bitince her hat için bir tane |
+| `kAsking` / `kKnownFor` | 2 / 30 sn | Aynı anda Paddle'ı bekleyen ödeme bağlantıları ve bir cevabın ne kadar saklandığı |
 | `kSignatureTolerance` | 300 sn | Bir webhook imzası için kabul edilen en büyük saat farkı (her iki yönde) |
 | Sandbox temel URL'si | `https://sandbox-api.paddle.com` | `ANSEKAI_PADDLE_API_URL` ayarlanmadıkça kullanılır |
 | Production temel URL'si | `https://api.paddle.com` | `ANSEKAI_PADDLE_API_URL` ayarlanmadıkça kullanılır |

@@ -100,8 +100,8 @@ GET /api/admin/hero -> savedScenes(hero): saved ones + the ones of the site that
 ### 4. Paying
 
 ```
-checkout-form.tsx / balance-view.tsx
-   loadPaddle(env, token)  -> <script> from cdn.paddle.com (once)  -> Paddle.Initialize({eventCallback})
+checkout-form.tsx / balance-view.tsx / pay-form.tsx (a payment link of a mail)
+   loadPaddle(env, token)  -> ?_ptxn= leaves the address first -> <script> from cdn.paddle.com (once)  -> Paddle.Initialize({eventCallback})
    onPaddleEvent(listener) -> hears checkout.loaded / checkout.updated (totals)
    Paddle.Checkout.open(...)   the card goes to Paddle, never to this site
 ```
@@ -148,7 +148,7 @@ None. Server files run inside Next's request handling and keep no shared mutable
 | `getRegions`, `getOAuthRequest` | Non-OK gives an empty value or `null`; a network error throws. |
 | `publicOffers` fails | `null`; every sold plan shows with its own price. |
 | A server from before the plans | `site.plans` and `user.planInfo` are missing: no cards, no offers for search engines, `ownPlan` has the id for a name. No page breaks. |
-| Paddle script fails | `loadPaddle` rejects and resets `loading` so a retry works. If the script loads but `window.Paddle` is missing, `loading` is not reset. |
+| Paddle script fails | `loadPaddle` rejects and resets `loading` so a retry works. The same when the script loads without `window.Paddle`. |
 | Nothing saved for the scenes, or only names this version doesn't have | The scenes of the site, at least the first one. |
 | A page without a world | `worldOf` throws, the build stops. |
 | Ping fails | `timePing` and `measure` give `null`. |
@@ -172,6 +172,7 @@ What it checks:
 - `hero.ts` puts values of the admin into a `<style>` and a `<script>`: only UUIDs, a color of `#` and six hex letters and a number from 0 to 100 get there, and `heroPick` escapes `<`. The server checks the same before it saves.
 - `markdown.ts` escapes raw HTML and uses `safeSrc` and `safeHref` allow-lists.
 - `fetchSite` accepts only `"en"` or `"tr"` as language.
+- Paddle.js opens the transaction `?_ptxn=` names on every page that loads it. `loadPaddle` takes it out of the address before the script runs, only `/pay` opens one on purpose, after it said whose it is.
 - Paddle.js loads only from `https://cdn.paddle.com/paddle/v2/paddle.js`; the card never reaches Ansekai.
 - `countryCodes` leaves out Cuba, Iran, North Korea and Syria.
 - `server-only` imports stop `auth.ts` and `site.ts` from entering a client bundle.

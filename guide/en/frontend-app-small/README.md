@@ -37,6 +37,7 @@ Who calls them: browsers, crawlers and the backend `/oauth/authorize` redirect (
 | `connect/page.tsx` | Server page: checks request, login, expiry | [part-1](part-1.md#ansekaifrontendsrcappconnectpagetsx--the-connect-server-page) |
 | `jam/[slug]/page.tsx` | The page of a game jam | [frontend-jams](../frontend-jams/part-1.md#the-page-of-a-jam) |
 | `engines`, `compare`, `guides`: `[slug]/page.tsx` | The three routes of the engine pages, comparisons and guides | [part-1](part-1.md#ansekaifrontendsrcappenginescompareguidesslugpagetsx-engine-pages-comparisons-and-guides) |
+| `pay/page.tsx`, `pay/pay-form.tsx` | The page of a payment link of Paddle, for whoever got it by mail | [part-1](part-1.md#ansekaifrontendsrcapppay--the-page-of-a-payment-link) |
 | `llms.txt/route.ts` | Text for language models: plans, prices, links | [part-1](part-1.md#ansekaifrontendsrcappllmstxtroutets--text-for-language-models) |
 | `privacy/page.tsx` | Privacy page | [part-1](part-1.md#ansekaifrontendsrcappprivacypagetsx--the-privacy-page) |
 | `refunds/page.tsx` | Refund policy page | [part-1](part-1.md#ansekaifrontendsrcapprefundspagetsx--the-refund-policy-page) |

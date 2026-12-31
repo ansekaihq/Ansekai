@@ -26,7 +26,7 @@ python3 backend/tests/e2e backend/build/ansekai rooms      # one suite or one te
 E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai # beside another run, with ports and databases of its own
 cd frontend && npx next typegen && npx tsc --noEmit -p . && npx eslint . && npm test
 ```
-Sanitizer builds (`ANSEKAI_FUZZ`, ThreadSanitizer, AddressSanitizer) and the fuzzers run in CI through `.github/scripts/backend-ci.sh e2e|tsan|asan|fuzz`. Usage and logs live in ScyllaDB, the e2e header in `backend/tests/e2e/__main__.py` says how to start the container.
+Sanitizer builds (`ANSEKAI_FUZZ`, ThreadSanitizer, AddressSanitizer) and the fuzzers run in CI through `.github/scripts/backend-ci.sh e2e|tsan|asan|fuzz`. Some tests need a ScyllaDB, the e2e header in `backend/tests/e2e/__main__.py` says how to start the container. `E2E_NO_SCYLLA=1` runs the others without one.
 
 ## Kod stili
 

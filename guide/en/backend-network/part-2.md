@@ -78,6 +78,9 @@ Remembers where the release of this program is and reads its number the first ti
 #### `release_of(std::string_view software)` — in `protocol.cpp`
 The number behind `kReleaseMark` (`" · release "`) in what a server says of its build, -1 for one built from source or not heard of yet. Used by `rollouts.cpp` and `releases.cpp`.
 
+#### `is_older(software, than)` — in `protocol.cpp`
+Whether a build is of an older version than another one, by the numbers in front of the first space of both. One that says nothing, or something that is no version, isn't. The alerts about use that isn't counted and a node whose main went back use it.
+
 #### anonymous `release_folder`, `release_state`, `software_text`, `read_at`
 The folder of the release, the state folder of `release.sh`, the text `software()` returns and when it was read, all under `mutex`.
 
@@ -113,6 +116,8 @@ At the top, the file defines private constants and an anonymous namespace of hel
 - `kTimeoutSeconds` = 10: the curl timeout of `post_json`.
 - `kLookupTimeout` = 3 seconds: the time `write_members` gives the name server for all members together.
 - `kKeepAddress` = 10 minutes: an address a name no longer points to stays open this long, some names give their addresses in turns.
+- `kKeepAnswered` = 24 hours: how long an address a member answered from stays when its name leads somewhere else.
+- `kMaxAnswered` = 4, `kMaxAddresses` = 8: addresses of one member that are remembered, and those of its name in the file. `ansekai-firewall` ignores a file that is too long, so nobody may fill it.
 
 #### `struct Key { id, secret }` (private)
 A parsed network key. Returned by `parse_key`.
@@ -197,19 +202,19 @@ Admits a new node that shows a join code. Steps:
 6. Format check `shares_format` else 426.
 7. Region: empty means `Default`, else `clean_region`; invalid gives 400 `invalid_region`.
 8. A name in `network_removed` gives 409 `name_removed`.
-9. `memberKey` must be 64 hex letters, else 400 `invalid_member_key`: every member signs with a key of its own.
+9. `memberKey` must be 64 hex letters, else 400 `invalid_member_key`: every member signs with a key of its own. `takesGames`, whether new games open on the server, is a yes or no (else 400 `invalid_request`); a server from before that question takes them.
 10. A name that is in `network_members` already gives 409 `name_taken`. The name of a member is its own; a server that comes back fresh is let in after the admin forgot the old one.
 11. It signs a certificate (`certify` with the main's `ticket_private`) and makes a new random member secret.
 12. In one transaction: the code is used up (an UPDATE on `network_invites` by its hash that finds only one that is unused, not over and for this name, else 403 `wrong_join_code`), and the member is inserted (409 `name_taken` when another one was faster). Two servers with one code wait for each other here, and a join that fails leaves the code good. The member secret is stored locked (`site::secrets::seal`), `signs_keys` is true from the start.
 13. `gossip::admit(...)` tells gossip about the member now, and the admin gets the notice "A server joined the network" with its name and region.
-14. The answer: network id, gossip key, ticket public key, the certificate, the member secret, the network secret, the login of ScyllaDB, the protocol range and the member list.
+14. The answer: network id, gossip key, ticket public key, the certificate, the member secret, the network secret, the login of ScyllaDB, `takesGames` as it was kept, the protocol range and the member list.
 The answer is secret material; it goes only to a server that showed a code, over HTTPS (see `allowed_address`).
 
 #### `transports_json()` (private)
 For http, tcp and quic, returns `{calls, fellBack, averageUs}` from `peers::counts`. Used by `admin_network`.
 
 #### `admin_network(request)` (private route handler, `GET /api/admin/network`)
-Admin only (`site::admin_of`, else 404 `not_found`, to hide the page). Builds the network page data: every member with status, lastSeen, software, protocol range, peer port, update info (deadline and rooms), and `signs` (whether its certificate has a member key). The status comes from gossip health; this server marks itself `alive` and fills in its own software, protocol range and update state. A member gossip has not heard of is `"unknown"`. It removes `gossipPort` and `certificate` from each entry before sending. The top level has the network id, `invites` (the join codes that are still good: the first 16 letters of the hash as `id`, the name they are for and when they end; a code itself is only shown once), this server's name and region, the `format` being sent, the `newestFormat`, the current `transport` setting and the `transports` counters.
+Admin only (`site::admin_of`, else 404 `not_found`, to hide the page). Builds the network page data: every member with status, lastSeen, software, protocol range, peer port, update info (deadline and rooms), `signs` (whether its certificate has a member key), `takesGames` and `games`, how many live there. The status comes from gossip health; this server marks itself `alive` and fills in its own software, protocol range and update state. A member gossip has not heard of is `"unknown"`. It removes `gossipPort` and `certificate` from each entry before sending. The top level has the network id, `invites` (the join codes that are still good: the first 16 letters of the hash as `id`, the name they are for and when they end; a code itself is only shown once), this server's name and region, the `format` being sent, the `newestFormat`, the current `transport` setting and the `transports` counters.
 
 #### `admin_invite(request)` (private route handler, `POST /api/admin/network/invite`)
 Admin only, on the main (409 `not_the_main`). Body `{name}`, empty for any server. A name must be valid (400 `invalid_name`), not taken out (409 `name_removed`) and not taken (409 `name_taken`). Codes that ended more than 7 days ago are deleted, and with `kMaxInvites` codes open it answers 409 `too_many_codes`. Makes a random secret, keeps only its SHA-256 in `network_invites` with the name and the end in an hour, and answers 201 `{code, name, expiresAt}`. The code can't be read again.
@@ -238,8 +243,11 @@ Admin only. Body `{user, password}`, each at most `kMaxLogin` letters; a passwor
 #### `admin_transport(request)` (private route handler, `POST /api/admin/network/transport`)
 Admin only. Body `{"transport": "http|tcp|quic"}` must be JSON and a valid name, else 400 `invalid_transport`. Writes `peer_transport` to `site_settings` and reloads the settings (which calls `peers::set_transport`). Nodes learn it the next time they run `refresh_key`. Note: it does not check that this server is the main (unclear: a node's admin could set it, but the next `refresh_key` would overwrite it with the main's value).
 
+#### `admin_games(request)` (private route handler, `POST /api/admin/network/games`)
+Admin only, on the main (409 `not_the_main`), critical. Body `{name, takes}`: a server of the network (404 `member_not_found`) and a yes or no. Writes `network_members.takes_games`, which only `homes::place` reads. The update waits for a game that is written to this server at that moment (`homes::hold`), after the answer none comes. Gossip never touches the column.
+
 #### `admin_setup(request)` (private route handler, `POST /api/admin/setup`)
-Admin only. Changes what the setup page asked, except the admin account: `language` (`en` or `tr`), `public` (bool), `landing` (bool), `region` and `name`. All checks come before any write (400 `invalid_request`, `invalid_region`, `invalid_name`). Inside one transaction: if the name changed and there is any other member in `network_members`, it returns 409 `name_locked` (a name can only be changed while alone); otherwise it renames the row and moves games that had this home (or `''`) to the new name. Then it updates `site_settings`, the member's region, and the region of the games homed here. After commit and `site::load`, it calls `certify_members` because a new name or region needs a new certificate. Returns `{}`.
+Admin only. Changes what the setup page asked, except the admin account: `language` (`en` or `tr`), `public` (bool), `landing` (bool), `region` and `name`. All checks come before any write (400 `invalid_request`, `invalid_region`, `invalid_name`). Inside one transaction: if the name changed and there is any other member in `network_members`, it returns 409 `name_locked` (a name can only be changed while alone); otherwise `billing::counted::rename` takes the use of the open months to the new name, so none of it looks new, and it renames the row and moves games that had this home (or `''`) to the new name. Then it updates `site_settings`, the member's region, and the region of the games homed here. After commit and `site::load`, it calls `certify_members` because a new name or region needs a new certificate. Returns `{}`.
 
 #### `keys_text(network, name, time)` (private)
 What a member signs with its own key when it asks the main for the keys: `"network-keys\n<network>\n<name>\n<time>"`. Used by `key_for_member` and `refresh_key`.
@@ -292,11 +300,17 @@ If the name contains `://` it is used as is, else `https://` is put in front. Us
 #### `configure(config)` — public
 Remembers `config.members_path`. Called from `main.cpp` at start.
 
+#### `plain_ip(ip)`, `trim_answered(answered, now)`, `answered_text(answered, gossip_key)`, `answered_from(text, gossip_key, now)` — public
+Where a member answered a ping, signed, as `network_members.addresses` keeps it: `{"key": <16 letters of the hash of the gossip key>, "at": {<ip>: <seconds>}}`. `trim_answered` drops what is older than a day or from the future and keeps the newest four. `answered_from` gives nothing when the mark is of another key: the key changes with every server that is taken out, so nothing that one could have made up counts afterwards. What isn't an IP is left out, these become lines of a file for root.
+
+#### `answering_elsewhere(answered, found)` — public
+The addresses that stay open although the name leads somewhere else now, like while a page stands in front of the main. None while the last answer came from where the name leads (gossip writes down only the place the member is at): any other address is one it left, or one somebody passes its packets through.
+
 #### `open_addresses(seen, found, listed, now)` — public
-The addresses of one member that stay in the file. `found` is what the name server gave: nothing when it didn't answer, an empty list when the name has no address. Addresses that were found are written into `seen` with the time; the ones not seen for `kKeepAddress` go. Without an answer everything in `seen` stays: a member doesn't leave because a name server is down. When nothing was ever seen and there is no answer either (this process just started), all addresses of the file from before (`listed`) stay, one of them may be this member's. Tested in `tests/members_test.cpp`.
+The addresses of one member that stay in the file. `found` is what the name server gave: nothing when it didn't answer, an empty list when the name has no address. Addresses that were found are written into `seen` with the time; the ones not seen for `kKeepAddress` go, and all but the newest `kMaxAddresses`. Without an answer everything in `seen` stays: a member doesn't leave because a name server is down. When nothing was ever seen and there is no answer either (this process just started), all addresses of the file from before (`listed`) stay, one of them may be this member's. Tested in `tests/members_test.cpp`.
 
 #### `write_members(database)` — public
-Writes a file with one IP address per line (after one first comment line that starts with `#` and says who writes the file and who reads it), the addresses of every OTHER member, for the root-run `ansekai-firewall` to open gossip and member ports to. Does nothing if no path is set or no network exists. All names are asked at once with `sockets::lookup` and share `kLookupTimeout`; `open_addresses` decides which addresses of a member stay. If the new text equals the file, it does nothing (the file time stays). Otherwise it writes `<path>.part` and `rename`s it over the file, so root never reads half of a file. Called every minute by the maintenance loop in `homes.cpp`. A write failure is ignored silently.
+Writes a file with one IP address per line (after one first comment line that starts with `#` and says who writes the file and who reads it), the addresses of every OTHER member, for the root-run `ansekai-firewall` to open gossip and member ports to. Does nothing if no path is set or no network exists. All names are asked at once with `sockets::lookup` and share `kLookupTimeout`; `open_addresses` and `answering_elsewhere` decide which addresses of a member stay. The file from before only helps out for a member nothing else is known of. If the new text equals the file, it does nothing (the file time stays). Otherwise it writes `<path>.part` and `rename`s it over the file, so root never reads half of a file. Called every minute by the maintenance loop in `homes.cpp`. A write failure is ignored silently.
 
 #### `clean_region(text)` — public
 Trims, then accepts only 1..40 characters made of ASCII letters/digits, space, `-_.()`, and any byte above 127 (UTF-8 letters like `ü`). Returns `""` if invalid. Note: it does not check that the UTF-8 is well formed.
@@ -332,17 +346,17 @@ Run at startup after settings load. It reads the forgotten keys first (`load_for
 - If setup is not done and `.env` has a join code (`config.network_key`): reads the code and checks the name (prints a hint and returns on failure: "it waits for its setup"), checks `allowed_address` for the name and the main, joins with `join_main` and, on success, `store_join` and prints `joined network <id> as <name>`. A server that cannot join still starts; the setup page can try again.
 Caller: `main.cpp`.
 
-#### `create(database, config, region)` — public
-Makes a main's network. Must run inside the setup transaction. Picks the name (`own_name`), cleans the region (empty gives `config.region`, then `Default`), makes two Ed25519 pairs (ticket pair, own member pair) and updates `site_settings` `WHERE network_id = ''`: random id, secret, gossip key, region and keys. Signs its own certificate with role `main`, stores it, inserts/updates its row in `network_members` and moves games with an empty home to this server and region. Callers: `start` (old mains) and `site.cpp` (setup of a new main).
+#### `create(database, config, region, takes_games)` — public
+Makes a main's network. Must run inside the setup transaction. Picks the name (`own_name`), cleans the region (empty gives `config.region`, then `Default`), makes two Ed25519 pairs (ticket pair, own member pair) and updates `site_settings` `WHERE network_id = ''`: random id, secret, gossip key, region and keys. Signs its own certificate with role `main`, stores it, inserts/updates its row in `network_members` and moves games with an empty home to this server and region. `takes_games` is the answer of the setup. Callers: `start` (old mains) and `site.cpp` (setup of a new main).
 
 #### `setup_node(body, config)` — public
-The setup page's "join a network" path. Validates the `code` (400 `invalid_code`), the name (`invalid_name`), that the name and the main are secure (`insecure_name`) and the region (`invalid_region`); makes a member pair; calls `join_main` (returns its error response as is); `store_join` with the request's `language`; if nothing was updated (setup already done) returns 404. On success returns 201 with network id, name and members. Caller: `site.cpp`.
+The setup page's "join a network" path. Validates the `code` (400 `invalid_code`), the name (`invalid_name`), that the name and the main are secure (`insecure_name`) and the region (`invalid_region`); makes a member pair; calls `join_main` (returns its error response as is); `store_join` with the request's `language`; if nothing was updated (setup already done) returns 404. On success returns 201 with network id, name, members and `takesGames`: true although the setup said no means that the main is from before that question and opens new games here all the same, the page says so. Caller: `site.cpp`.
 
 #### `is_network_key(text)` — public
 True if the text parses as a key, this server has a network id, and the key matches this network's id and secret in constant time. Used by `releases.cpp` to guard release downloads, the only thing the network key opens.
 
 #### `add_routes(router, config)` — public
-Registers the seventeen routes (all `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `GET /api/network/databases`, `POST /api/network/lift`, `POST /api/admin/network/lift`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/invite`, `POST /api/admin/network/uninvite`, `POST /api/admin/network/renew`, `GET /api/admin/network/databases`, `POST /api/admin/network/scylla`, `POST /api/admin/network/transport`, `POST /api/admin/setup`. The `join` lambda captures `config` by reference, so the config must outlive the router. Caller: `main.cpp`.
+Registers the eighteen routes (all `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `GET /api/network/databases`, `POST /api/network/lift`, `POST /api/admin/network/lift`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/invite`, `POST /api/admin/network/uninvite`, `POST /api/admin/network/renew`, `GET /api/admin/network/databases`, `POST /api/admin/network/scylla`, `POST /api/admin/network/transport`, `POST /api/admin/network/games`, `POST /api/admin/setup`. The `join` lambda captures `config` by reference, so the config must outlive the router. Caller: `main.cpp`.
 
 ### `backend/include/ansekai/network/peers.hpp` — the public face of peers.cpp
 
@@ -516,6 +530,8 @@ Runs a Tsunagi event loop (1024 entries, 1024 buffers of 16 KiB) on the calling 
 | `kMaxStrangers` | 256 | connections without hello |
 | `kMaxOfMember` / `kMaxUnread` | 16 / 64 MiB | connections of one member / answers it may leave unread |
 | `kLookupTimeout` / `kKeepAddress` | 3 s / 10 min | name server time of `write_members` / how long an old address stays open |
+| `kKeepAnswered` | 24 h | an address it answered from stays open |
+| `kMaxAnswered` / `kMaxAddresses` | 4 / 8 | of one member, remembered / of its name in the file |
 | default call timeout of `peers::call` | 15 s | when the caller gives none |
 | Config fields used | `members_path`, `node_name`, `public_url`, `region`, `network_key`, `gossip_port`, `insecure_network`, `release_state_path`, `peer_port`, `gossip_address`, `tls_certificate`, `tls_key` | see the config module |
 | Settings columns used | `setup_done`, `role`, `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`, `ticket_private`, `ticket_public`, `certificate`, `member_secret`, `member_private`, `member_public`, `peer_transport`, `scylla_user`, `scylla_password`, `language`, `public`, `landing` | in `site_settings` | (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` and `scylla_password` are written with `site::secrets::seal` in `network.cpp` and opened by `site::load`; the `secret` of `network_members` is sealed the same way on the main; see the site guide.)

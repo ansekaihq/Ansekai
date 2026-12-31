@@ -8,7 +8,7 @@ Fonksiyon fonksiyon ayrıntı: [bölüm 1](../../../guide/tr/backend-billing/par
 
 ```
  header'lar (backend/include/ansekai/billing/)
-   billing.hpp   money.hpp   paddle.hpp   prices.hpp   plan_routes.hpp
+   billing.hpp   money.hpp   paddle.hpp   prices.hpp   plan_routes.hpp   payment_link.hpp
  kaynaklar (bu klasör)
    billing.cpp  ------------> money.cpp     saf hesaplar, veritabanı yok, saat yok
         |  \---------------> paddle.cpp     libcurl istemcisi + webhook imza kontrolü
@@ -17,6 +17,7 @@ Fonksiyon fonksiyon ayrıntı: [bölüm 1](../../../guide/tr/backend-billing/par
         +--> prices.cpp      planların ne karşılığında satıldığı, site_settings.prices içinde
         |         ^
         |   plan_routes.cpp  admin tarafının Planlar sayfası: auth::plan_store + prices + paddle, site::critical için sözler
+        +--> payment_link.cpp  bir ödeme bağlantısının sayfası ne bilebilir: açan kişi kim olursa olsun, Paddle'ın tek bir işlemi
         +--> db (Database, Transaction, thread_connection)
         +--> auth (planlar, request_user), usage (month_spend, standing_of)
         +--> games::enforce_game_limit, loops::apply_plan, game_mail::try_again, network::homes::push_user
@@ -26,8 +27,11 @@ Fonksiyon fonksiyon ayrıntı: [bölüm 1](../../../guide/tr/backend-billing/par
 - `paddle.cpp`: üç global (`sandbox`, `production`, `fallback`), `has_keys`, `call`, `call_in`, `problem`, `Place`, `signed_by_paddle`.
 - `prices.cpp`: her ortam için bir fiyat defteri, satılan ve eski (`runs`, `sells`, `sold`, `still_sold`, `owner_of`, `replace`), env dosyasından alınması (`take_over`) ve Paddle'ın onlar için söylediği (`learn`).
 - `plan_routes.cpp`: `/api/admin/plans` altındaki rotalar ve kritik olanların sözleri.
+- `payment_link.cpp`: `look`, `GET /api/billing/link` rotasının cevabı.
 - `money.cpp`: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `counts_since`, `charge_outcome`.
 - `counted.cpp`: hangi kullanımın fiyatı var (`follow`, `measure_all`, `measure_one`, `priced`, `rest`). `usage::measure` okur; `billing_spans`, `overage_use` ve `billing_servers` yazar.
+- `steps.cpp`: bunun kuralları, veritabanı ve saat olmadan: bir sunucunun söylediği sayılarda ne yeni (`step_of`, `count`), hangi üyeliğe ait, bir sunucunun başka adı (`renamed`) ve önceki sürümün satırı (`fold`, `unnamed`).
+- `use_page.cpp`: Network sayfasındaki sunuculardaki kullanım kartı: `GET /api/admin/network/usage` ve kritik `POST /api/admin/network/usage/decide`.
 - `billing.cpp`: geri kalan her şey. Yardımcılar anonim namespace içindedir. Herkese açık fonksiyonlar sondadır: `configure`, `enabled`, `refresh_limits`, `give_plan`, `give_balance`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
 
 Dışarıdan çağıranlar: `main.cpp` (`configure`, `add_routes`, `run` çalıştıran bir `std::jthread`), `site/users.cpp` ve `site/plan_requests.cpp` (`give_plan`, `cancel_plan`), `jams/gifts.cpp` (`give_plan`, `give_balance`), `games/routes.cpp` (`subscribed`, `refresh_limits`).
@@ -53,6 +57,20 @@ Dışarıdan çağıranlar: `main.cpp` (`configure`, `add_routes`, `run` çalı�
 ```
 
 Abonelik checkout rotasında oluşturulmaz. Webhook yeni bir aboneliği Paddle müşterisine göre yerleştirir; bunun için custom data'sı `checkout`'un verdiği `proof`'u (hesap ve müşteri üzerinde bir HMAC) taşımalı ve fiyatı şu anda satılıyor ya da en fazla bir gün önceye kadar satılmış olmalıdır. Bunu geçemeyen kimseye plan vermez ve admin uyarı alır. Zaten bilinen bir abonelik hesabında kalır.
+
+### Bir maildeki bağlantıyla ödeme
+
+```
+ Paddle'ın maili         panel (/pay)                payment_link.cpp                 Paddle
+   | /pay?_ptxn=txn_... --> |                              |                             |
+   |                        | GET /api/billing/link?id= -->| id'nin biçimi, limitler     |
+   |                        |                              |--GET /transactions/<id>---->| (30 sn saklanır)
+   |                        |                              | müşteri -> billing_customers -> e-posta
+   |                        |<- {environment, clientToken, state, account, yours}        |
+   |                        | ödemenin kimin olduğunu söyler, Paddle.js işlemi açar ---->|
+```
+
+Burada kimse giriş yapmaz. Paddle'daki varsayılan ödeme bağlantısı `https://<site>/pay` adresidir; Paddle maillerinde arkasına `?_ptxn=<işlem>` koyar. Gerisini, her ödemede olduğu gibi webhook yapar.
 
 ### Admin tarafından planlar ve fiyatlar
 
@@ -108,7 +126,12 @@ Bir plan, `stopped_at` boşken **satıştadır**. Satıştaysa ve bir aralık i�
      aynı adla yeniden katılan sunucu: sayıları sıfırdan başlar, üstüne eklenir (joined bir satırın hangi üyeliğe ait olduğunu söyler)
      hiçbir şey imzalamayan bir sürüme dönüp yeniden gelen sunucu: bir satır ötekinin yerine geçer
      başlangıçtan beri bir şey söylememiş sunucu: kurallarda "waiting", payı limitlerin dışında
+     ScyllaDB yoksa hiç bir şey söylememiş sunucu: aynısı, ilk tam turuna kadar. O zamana kadar söylediği görülür ve fiyatı yoktur
 ```
+
+Her sunucu `overage_use` ve `billing_servers` içinde kendi adıyla durur, main de; üyeliğinin başladığı anla birlikte. Böylece başka bir main aynı satırlarla devam edebilir. 1.25'e kadar main orada boş bir adla duruyordu ve geri konan bir sürüm hâlâ yalnız onu okur. Bu yüzden main'in her satırının boş adla ikinci bir satırı vardır: aynı `seen`, `counted` içinde hiçbir şey. Önceki bir sürüm orada hiçbir şeyi yeniden ücretlendirmeden devam eder, saydığı da sonraki başlatmada ya da sonraki kullanımda gerçek ada gelir (`name_rows`, `rows_kept`). Başka ad alan bir main satırlarını yanında götürür (`rename`), onu adlandıran transaction'da; bu sırada kimse eski adla ölçmez (`same_name`).
+
+ScyllaDB'si olmayan bir ağda yeni bir üye, sayılmadan önce bir tur limitlerin dışında tutulur (`start_counting`); böylece her sunucu, ilk sayılarının ücretsiz olduğunu onları duymadan önce kurallardan bilir. Adminin attığı kullanım, sunucu onu geri alana kadar fiyatsız görülmüş sayılır (`write_off`); oradaki kullanımın fiyatı yokken gelip geçirilen de öyle (`had_price`): sunucu sayılmadan önceki ya da şimdiki ödemeler başlamadan önceki. Sonradan ayarlanan bir ScyllaDB ile hâlâ bekleyen bir ay, admin karar verene kadar faturanın ve limitlerin dışında kalır.
 
 Kullanımın yalnızca ödemeler çalışırken bir fiyatı vardır. Hesabın onlar kapalıyken kullandığı, kredisinin üstüne eklenir (kurallardaki `free`) ve hiçbir borçta yer almaz; bakiyeden de ödese kartla da ödese. Tersine, fiyatı olan ama sunucuların okuduğu hiçbir satırda artık bulunmayan kullanım (yeniden katılan ya da bir şey imzalamadan ayrılan bir sunucu), okuduklarının fiyatına eklediği kadar (`Rest::with_gone` ve `Rest::seen`) `free` değerinden düşer; böylece limitler faturanın söylediği yerde tutar.
 
@@ -162,7 +185,7 @@ Kurallar `announce`'tan önce yazılır, böylece home'lar planı ve kuralların
 | Tahsilatlar ve haftalık takvim | `overage_charges`, `overage_weeks`, `overage_notices` | durumlar: waiting, charged, failed, unsure, uncollectible |
 | Bir ayın, sonradan düşürülen bir limit altında planın üstünde kullandığı | `overage_floors` | hesap ve ay başına bir satır, yalnızca büyür |
 | Her hesap, ay ve sunucunun kullanımı ve bunun ne kadarının hangi ortamda fiyatı olduğu | `overage_use` | dolar değil sayı; o anki plan ve bölgelerle fiyatlanır. `joined` yalnızca `joined_for`, `seen_at` ile aynıyken geçerlidir: eski sürümdeki bir main yalnızca `seen_at` yazar |
-| Ödemelerin ne zaman, hangi ortamda çalıştığı ve her sunucunun her şeyi ne zamana kadar söylediği | `billing_spans`, `billing_servers` | `counted::follow` ve `measure_all` yazar |
+| Ödemelerin ne zaman, hangi ortamda çalıştığı ve her sunucunun her şeyi ne zamana kadar söylediği | `billing_spans`, `billing_servers` | `counted::follow` ve `measure_all` yazar. `counts_from`, bir sunucudaki kullanımın ne zamandan beri sayıldığıdır, ilk tam turundan önce boştur; ScyllaDB'li ağlar onu okumaz |
 | Bakiye | `balance_topups`, `balance_entries` | kayıt türleri `topup`, `use`, `refund`, `gift`; benzersiz `source`. Hediye top-up'lardan sonra harcanır, gelir değildir ve tutulan paraya girmez |
 | Paddle'da görülen para | `billing_transactions`, `billing_adjustments` | gelir sayfası, iadeler |
 | Gift'ler, plan geçmişi, harcama örnekleri | `plan_gifts`, `plan_history`, `spend_samples` | örnekler saatlik, 40 gün saklanır |
@@ -213,6 +236,7 @@ Planların kendisi `plans` tablosundadır, bkz. [auth](../auth/ARCHITECTURE.tr.m
 - **Güvenilmeyen**: her webhook gövdesi. `signed_by_paddle`, `ts:rawbody` üzerinde HMAC-SHA256 kontrol eder, sabit zamanlı karşılaştırma ve iki yönde 300 sn zaman penceresi ile. Diğer ortamın olayları `{ignored}` yanıtı alır. Üst üste 5 reddten sonra billing Paddle'a sorar ve admin'e alarm verebilir.
 - **Güvenilmeyen**: tarayıcıdan gelen girdi. Her rota oturum açmayı, ödemelerin açık olmasını, JSON'u, aralıkları (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stop tabanları), şartların kabulünü ve oyunun sahibini kontrol eder.
 - **Güvenilmeyen**: tarayıcının Paddle'a verdiği. Bir checkout'un custom data'sını ve fiyatını tarayıcı yazar; bu yüzden yeni bir abonelik yalnızca `checkout`'un sabit zamanda karşılaştırılan proof'u ile ve yalnızca satılan bir fiyatla yerleştirilir.
+- **Güvenilmeyen**: bir ödeme bağlantısını açan herkes. Sayfa, ödemenin hangi hesap için olduğunu bu sunucunun oluşturduğu müşteriden bilir ve e-postanın yalnızca ilk harfiyle söyler; id'lere Paddle'a sorulmadan önce bakılır, bir adres için dakikada 10, bütün yabancılar için 30, sonra her hat için bir tane. Aboneliği olan bir hesabın kendi hakkı vardır, böylece kimse onu ödemesinden alıkoyamaz.
 - **Hız sınırları**, hesap başına saatte: 10 top-up (`kTopupsPerHour`), 20 checkout ve 20 müşteri sayfası (`kCallsPerHour`), reddedilen tahsilatlar için 3 yeniden deneme (`kRetriesPerHour`). Paddle'a sorulmadan önce sayarlar.
 - Paddle JSON alanları `text` ve `amount_of` ile okunur, bunlar tuhaf biçimlerde hata fırlatmaz. Bir adminin yazdığı kod, ancak harf, rakam ve alt çizgiden oluşuyorsa (`prices::valid_code`) bir adresin parçası olur.
 - Paddle API anahtarı ve webhook gizli anahtarı asla loglanmaz. Bir plan yapmak, fiyatlamak, satmak ve silmek ve ödemeleri değiştirmek admin tarafının kritik işleridir: parola, uygulama ve mail, sonrasında da her admin bunu duyar. İkinci adım yokken de ödemeler ya da fiyatlar değişince bir mail gider.
@@ -230,10 +254,11 @@ Planların kendisi `plans` tablosundadır, bkz. [auth](../auth/ARCHITECTURE.tr.m
 
 ## Nasıl test edilir
 
-- `backend/tests/billing_test.cpp`: `money.cpp`'nin birim testleri: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, hepsi `main`'den çağrılır. Bkz. [tests ARCHITECTURE](../../tests/ARCHITECTURE.tr.md).
+- `backend/tests/billing_test.cpp`: `money.cpp`'nin birim testleri: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, hepsi `main`'den çağrılır; ve küçük bir ağın satırlarıyla `steps.cpp`'nin testleri: yazma başka bir main'e geçer ve geri döner (`moves`), önceki sürümün satırlarından başlayarak (`moves_from_the_release_before`), başka bir katılma anıyla (`moves_with_another_moment`), ayın ortasında yeni bir ad (`names`), eski bir kopyadan dönen bir sunucu (`old_copies`), önceki sürüme dönüş (`rollbacks`), ilk tur (`first_days`). Bkz. [tests ARCHITECTURE](../../tests/ARCHITECTURE.tr.md).
 - `backend/tests/prices_test.cpp`: `prices.cpp`'nin birim testleri: defter, kodlar, bir kodun kimin olduğu, bir aboneliğin ne zaman başlayabileceği, env dosyasındaki liste.
 - `backend/tests/e2e/plans.py`: Planlar sayfası, kodlar, bir plan dururken checkout'lar, içe alma ve kapı açıkken sözler: `test_plan_page`, `test_plan_prices`, `test_plan_checkouts`, `test_plan_import`, `test_plan_gate`.
 - `backend/tests/e2e/billing.py`: sahte bir Paddle (`paddle_api_url`) ve imzalı webhook'larla uçtan uca: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_gifted_balance`, `test_balance_after_subscription`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_overage_escapes`, `test_trials`, `test_payment_orders`, `test_payments_switched`, `test_paddle_hangs`, `test_payments_of_many`, `test_payments_on_servers`, `test_use_of_members`, `test_use_of_two_rows`, `test_use_counted_twice`, `test_prices`.
+- `backend/tests/e2e/shares.py`: ScyllaDB olmadan sunucular üzerinden fatura.
 - `backend/tests/e2e/website.py` ve `alerts.py` de billing rotalarına dokunur.
 
 ## Nasıl eklenir ya da değiştirilir

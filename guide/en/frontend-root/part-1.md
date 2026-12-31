@@ -122,7 +122,7 @@ Next 16 calls this file `proxy` (formerly "middleware"). It runs before pages re
 `"/_/missing"`: a path no page owns. Rewriting to it gives the normal 404 page with a 404 status, so a hidden thing looks the same as a typo.
 
 #### `pages` (constant, Set)
-First path segments that have their own real page: empty (home), `dashboard`, `login`, `connect`, `jam`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Any other single first segment is assumed to be the hidden admin path.
+First path segments that have their own real page: empty (home), `dashboard`, `login`, `connect`, `jam`, `setup`, `pay`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Any other single first segment is assumed to be the hidden admin path.
 
 #### `adminPages` (constant, Set)
 Second segments below the admin home: `setup`, `landing`, `docs`, `network`, `users`, `plans`, `pre-registrations`, `plan-requests`, `mail`, `jams`, `incidents`, `operations`, `observe`, `stats`.

@@ -19,19 +19,19 @@ proxy.ts --allows--> page.tsx --renders--> setup-form.tsx --fetch--> backend sit
 
 Main:
 ```
-welcome > language > role(+region, code) > admin > access > [verify] > done
-                                      |        |         |
-                         checkAdmin() |        | finish()| verify()
-                         (local only) |        v         v
-                                      |  POST /api/setup  POST /api/account/email/code
-                                      |   -> user.adminPath, code.ticket
-                                      |  resend(): POST /api/account/email {email,password}
+welcome > language > role(+code) > games(+region) > admin > access > [verify] > done
+                                                 |        |         |
+                                    checkAdmin() |        | finish()| verify()
+                                    (local only) |        v         v
+                                                 |  POST /api/setup  POST /api/account/email/code
+                                                 |   -> user.adminPath, code.ticket
+                                                 |  resend(): POST /api/account/email {email,password}
 ```
 Node:
 ```
-welcome > language > role(+region, code) > node > done
-                                       | join(): POST /api/setup {token, role:"node", code, name, language, region}
-                                       v  -> members (shown on done)
+welcome > language > role(+code) > games(+region) > node > done
+                                                  | join(): POST /api/setup {token, role:"node", code, name, language, region, takesGames}
+                                                  v  -> members (shown on done)
 ```
 If `finish` gets no `code.ticket`, the wizard skips `verify` and goes to `done`.
 
@@ -46,7 +46,7 @@ None. It runs in the browser event loop. `pending` blocks double submits (button
 ## Failure and recovery
 
 - Network error or non-JSON body: `body` becomes `null`, the user sees `words.failed`, and can submit again.
-- Known error codes (`invalid_username`, `username_taken`, `invalid_password`, `invalid_email`) return the user to `admin`; `invalid_region` and `wrong_setup_token` return to `role`. Other codes show `words.errors[code]` or `words.failed`.
+- Known error codes (`invalid_username`, `username_taken`, `invalid_password`, `invalid_email`) return the user to `admin`; `invalid_region` returns to `games` and `wrong_setup_token` to `role`. Other codes show `words.errors[code]` or `words.failed`.
 - Reload in the middle: state is lost, the wizard restarts. If setup already finished, `proxy.ts` redirects away.
 - Clipboard failure on the final screen is not handled (`copied` just stays false).
 
@@ -68,7 +68,7 @@ No frontend unit tests for this folder. The backend side is covered by `backend/
 ## How to add / change
 
 1. **New step on main**: add it to `flows.main`, add a `step === "..."` block, wire `go(...)` and back buttons, add texts in `dictionaries[*].setup`, add the field to state and to the `finish` body, update the backend `setup` in `site.cpp`. Keep `welcome` first and `done` last (`questions` is length minus 2).
-2. **New error code**: add `errors` text in every language; add it to the `setStep("admin")` or `setStep("role")` branch in `finish` if it belongs to an earlier step.
+2. **New error code**: add `errors` text in every language; add it to the `setStep("admin")`, `"games"` or `"role"` branch in `finish` if it belongs to an earlier step.
 3. **New language**: add to `languages` and `dictionaries` in `@/lib/i18n`.
 4. **New toggle on `access`**: `useState`, a `SwitchRow`, and the value in the `finish` body.
 5. **Change node join**: edit the `join` body and the `members` type; the backend must return `members`.

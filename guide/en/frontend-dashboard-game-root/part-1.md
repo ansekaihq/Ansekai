@@ -365,7 +365,7 @@ Formatters: `$0.00` for 0, "< $0.01" for tiny values; "< 0.1%" for tiny, one dec
 Fetches `/api/game/usage?id=` at once and every 2 seconds with an `AbortController`; abort errors are ignored; failures set `failed`. Until the first answer it renders nothing (or an error text). Then:
 - "Now" stats: CPU now with a bar (the bar is the loop budget percent, capped at 100), Memory now (loops plus cache), Tick rate now.
 - Bill card (hidden on an `unlimited` plan): current plan, spent so far, estimate by month end, parts (Realtime traffic, Plugins, Loops, File downloads, Mails) and an explanation of the prices. It states "Billing isn't connected yet".
-- Cloud saves card: a stacked meter of Player Data, Realtime Database, Content, Files, Cache on disk and Other games (the rest of the account), with "Left". Warning at 80 percent and "Full, new saves are refused" at 100. On an unlimited plan the scale is the used amount and it says "No limit".
+- Cloud saves card: a stacked meter of Player Data, Realtime Database, Content, Files, Cache on disk and Other games (the rest of the account), with "Left". Warning at 80 percent and "Full, new saves are refused" at 100. Above it a sentence says by how much all games on all servers together are over the plan, that nothing is deleted, and that nothing that takes more room is saved. On an unlimited plan the scale is the used amount and it says "No limit".
 Edge cases: `accountLimit` zero would make `full` infinity; `plan` is the name to show, without one the id in `storage.plan` stands there. Used by `page.tsx`.
 
 ### `value-editor.tsx` — modal to create, edit or delete one JSON value
