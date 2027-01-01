@@ -118,7 +118,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto rows = database.query("SELECT email, display_name, password_hash, google_id, status FROM pre_registrations WHERE id = $1", {text_field(body, "id")});
+        auto rows = database.query("SELECT email, display_name, password_hash, google_id, status, COALESCE(came_from, '') FROM pre_registrations WHERE id = $1", {text_field(body, "id")});
 
         if (rows.empty())
         {
@@ -151,7 +151,7 @@ namespace
         {
             ansekai::auth::User user;
 
-            if (ansekai::auth::google_user(database, *row[3], *row[0], *row[1], user) == ansekai::auth::GoogleLogin::EmailTaken)
+            if (ansekai::auth::google_user(database, *row[3], *row[0], *row[1], user, *row[5]) == ansekai::auth::GoogleLogin::EmailTaken)
             {
                 return error_response(409, "email_taken");
             }
@@ -160,7 +160,7 @@ namespace
         {
             try
             {
-                database.query("INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3)", {*row[0], *row[1], *row[2]});
+                database.query("INSERT INTO users (email, display_name, password_hash, came_from) VALUES ($1, $2, $3, NULLIF($4, ''))", {*row[0], *row[1], *row[2], *row[5]});
             }
             catch (const DatabaseError &error)
             {
@@ -187,7 +187,7 @@ namespace
 /**
  * Leave a request instead of making an account
  */
-Response ansekai::site::pre_register(Database &database, const std::string &email, const std::string &display_name, const std::string &password_hash)
+Response ansekai::site::pre_register(Database &database, const std::string &email, const std::string &display_name, const std::string &password_hash, const std::string &came_from)
 {
     if (!database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty())
     {
@@ -201,10 +201,11 @@ Response ansekai::site::pre_register(Database &database, const std::string &emai
         return error_response(403, "pre_registration_rejected");
     }
 
-    // Asking again while it waits only takes the newer name and password, an account that was deleted after approval may ask again
-    database.query("INSERT INTO pre_registrations (email, display_name, password_hash) VALUES ($1, $2, $3) "
-                   "ON CONFLICT (email) DO UPDATE SET display_name = $2, password_hash = $3, status = 'pending', created_at = now(), decided_at = NULL",
-                   {email, display_name, password_hash});
+    // Asking again while it waits only takes the newer name and password, an account that was deleted after approval may ask again. The first link counts
+    database.query("INSERT INTO pre_registrations (email, display_name, password_hash, came_from) VALUES ($1, $2, $3, NULLIF($4, '')) "
+                   "ON CONFLICT (email) DO UPDATE SET display_name = $2, password_hash = $3, status = 'pending', created_at = now(), decided_at = NULL, "
+                   "came_from = COALESCE(pre_registrations.came_from, EXCLUDED.came_from)",
+                   {email, display_name, password_hash, ansekai::auth::clean_label(came_from)});
     ansekai::mail::send(database, email, ansekai::mail::templates::kPreRegistered, {{"name", display_name}});
 
     return waiting(email);
@@ -213,7 +214,7 @@ Response ansekai::site::pre_register(Database &database, const std::string &emai
 /**
  * Leave a request for someone who came with Google
  */
-std::string ansekai::site::pre_register_google(Database &database, const std::string &google_id, const std::string &email, const std::string &display_name)
+std::string ansekai::site::pre_register_google(Database &database, const std::string &google_id, const std::string &email, const std::string &display_name, const std::string &came_from)
 {
     auto rows = database.query("SELECT status FROM pre_registrations WHERE email = $1 OR google_id = $2", {email, google_id});
 
@@ -222,9 +223,10 @@ std::string ansekai::site::pre_register_google(Database &database, const std::st
         return "rejected";
     }
 
-    database.query("INSERT INTO pre_registrations (email, display_name, google_id) VALUES ($1, $2, $3) "
-                   "ON CONFLICT (email) DO UPDATE SET display_name = $2, google_id = $3, status = 'pending', decided_at = NULL",
-                   {email, display_name, google_id});
+    database.query("INSERT INTO pre_registrations (email, display_name, google_id, came_from) VALUES ($1, $2, $3, NULLIF($4, '')) "
+                   "ON CONFLICT (email) DO UPDATE SET display_name = $2, google_id = $3, status = 'pending', decided_at = NULL, "
+                   "came_from = COALESCE(pre_registrations.came_from, EXCLUDED.came_from)",
+                   {email, display_name, google_id, ansekai::auth::clean_label(came_from)});
     ansekai::mail::send(database, email, ansekai::mail::templates::kPreRegistered, {{"name", display_name}});
 
     return "pending";

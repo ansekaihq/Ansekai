@@ -123,11 +123,11 @@ std::string ansekai::auth::send_code(Database &database, const char *purpose, co
     std::string token = random_token(kTicketSize);
     std::string code = new_code();
 
-    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, user_id, display_name, password_hash, code_hash, mailed, access_epoch, expires_at) "
-                               "VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, NULLIF($6, ''), $7, $8, $9, now() + interval '{} minutes')",
+    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, user_id, display_name, password_hash, code_hash, mailed, access_epoch, came_from, expires_at) "
+                               "VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, NULLIF($6, ''), $7, $8, $9, NULLIF($10, ''), now() + interval '{} minutes')",
                                kLifeMinutes),
                    {sha256_hex(token), purpose, ticket.email, ticket.user_id, ticket.display_name, ticket.password_hash, mailed ? code_hash(purpose, ticket.email, code) : "",
-                    mailed ? "true" : "false", std::to_string(ticket.access_epoch)});
+                    mailed ? "true" : "false", std::to_string(ticket.access_epoch), ticket.came_from});
 
     if (!mailed)
     {
@@ -207,7 +207,7 @@ CodeResult ansekai::auth::check_code(Database &database, const char *purpose, co
 
     // Taking the row is what uses the ticket, two requests with it can't both get it. The code itself opens nothing after that either
     auto taken = database.query("DELETE FROM email_codes WHERE ticket_hash = $1 "
-                                "RETURNING email, COALESCE(user_id::text, ''), COALESCE(display_name, ''), COALESCE(password_hash, ''), access_epoch",
+                                "RETURNING email, COALESCE(user_id::text, ''), COALESCE(display_name, ''), COALESCE(password_hash, ''), access_epoch, COALESCE(came_from, '')",
                                 {ticket_hash});
 
     database.query("UPDATE email_codes SET code_hash = '' WHERE email = $1 AND purpose = $2 AND code_hash = $3", {email, purpose, typed});
@@ -219,7 +219,7 @@ CodeResult ansekai::auth::check_code(Database &database, const char *purpose, co
 
     const auto &row = taken.front();
 
-    return {.check = CodeCheck::Done, .ticket = {*row[0], *row[1], *row[2], *row[3], std::stoi(*row[4])}};
+    return {.check = CodeCheck::Done, .ticket = {*row[0], *row[1], *row[2], *row[3], std::stoi(*row[4]), *row[5]}};
 }
 
 /**

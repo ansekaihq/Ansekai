@@ -26,6 +26,7 @@ namespace ansekai::auth
         std::string display_name;
         std::string password_hash;
         int access_epoch = 0; // Of the account when the code was asked for, a code from before its access ended opens nothing
+        std::string came_from = {}; // The label of the link that brought a sign up here
     };
 
     enum class CodeCheck

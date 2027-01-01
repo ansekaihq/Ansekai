@@ -18,6 +18,7 @@ using User = ansekai::auth::User;
  * Constants
  */
 constexpr std::size_t kMaxEmailSize = 254;
+constexpr std::size_t kMaxLabelSize = 32;
 constexpr std::size_t kTokenSize = 32;
 constexpr const char *kSessionLifetime = "30 days";
 constexpr int kReadyMinutes = 10; // Right after a sign in with everything the admin side asks for the code by mail alone
@@ -57,6 +58,16 @@ std::string ansekai::auth::normalize_email(std::string_view email)
 }
 
 /**
+ * The label of a link
+ */
+std::string ansekai::auth::clean_label(std::string_view label)
+{
+    bool good = label.size() <= kMaxLabelSize && std::ranges::all_of(label, [](char letter) { return (letter >= 'a' && letter <= 'z') || (letter >= '0' && letter <= '9') || letter == '-'; });
+
+    return good ? std::string(label) : "";
+}
+
+/**
  * An email without its name
  */
 std::string ansekai::auth::masked_email(const std::string &email)
@@ -85,13 +96,13 @@ std::optional<User> ansekai::auth::create_user(Database &database, const std::st
  * Create an account with a password that is already hashed
  */
 std::optional<User> ansekai::auth::create_user_hashed(Database &database, const std::string &email, const std::string &display_name,
-                                                      const std::string &password_hash)
+                                                      const std::string &password_hash, const std::string &came_from)
 {
     try
     {
-        auto rows = database.query("INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) "
+        auto rows = database.query("INSERT INTO users (email, display_name, password_hash, came_from) VALUES ($1, $2, $3, NULLIF($4, '')) "
                                    "RETURNING " ANSEKAI_USER(""),
-                                   {email, display_name, password_hash});
+                                   {email, display_name, password_hash, clean_label(came_from)});
 
         return user_from(rows.front());
     }
@@ -184,7 +195,7 @@ std::optional<User> ansekai::auth::create_admin(Database &database, const std::s
  * Find or create the account of a Google user
  */
 ansekai::auth::GoogleLogin ansekai::auth::google_user(Database &database, const std::string &google_id,
-                                                      const std::string &email, const std::string &display_name, User &user)
+                                                      const std::string &email, const std::string &display_name, User &user, const std::string &came_from)
 {
     auto rows = database.query("SELECT " ANSEKAI_USER("u.") " FROM identities i "
                                "JOIN users u ON u.id = i.user_id "
@@ -202,9 +213,9 @@ ansekai::auth::GoogleLogin ansekai::auth::google_user(Database &database, const 
         // A sign up for a game jam has one open already, this is a part of it then
         ansekai::db::Transaction transaction(database);
 
-        rows = database.query("INSERT INTO users (email, display_name) VALUES ($1, $2) "
+        rows = database.query("INSERT INTO users (email, display_name, came_from) VALUES ($1, $2, NULLIF($3, '')) "
                               "RETURNING " ANSEKAI_USER(""),
-                              {email, display_name});
+                              {email, display_name, clean_label(came_from)});
 
         user = user_from(rows.front());
 

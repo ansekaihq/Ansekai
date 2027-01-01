@@ -28,6 +28,7 @@ using json = nlohmann::json;
  */
 constexpr int kUsersPerPage = 50;
 constexpr int kMaxHoldDays = 3650;
+constexpr int kLabelsShown = 20;
 constexpr std::size_t kMaxReason = 300;
 
 #define ANSEKAI_ISO(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
@@ -40,7 +41,7 @@ constexpr std::size_t kMaxReason = 300;
     "(SELECT count(*) FROM games g WHERE g.owner_id = u.id AND g.deleted_at IS NULL), "                                                \
     "(SELECT count(*) FROM games g WHERE g.owner_id = u.id AND g.deleted_at IS NOT NULL), "                                            \
     "COALESCE((SELECT x.plan || ' ' || " ANSEKAI_ISO("x.ends_at") " FROM plan_gifts x WHERE x.user_id = u.id AND x.starts_at <= now() AND x.ends_at > now() "     \
-    "ORDER BY x.ends_at DESC LIMIT 1), '')"
+    "ORDER BY x.ends_at DESC LIMIT 1), ''), COALESCE(u.came_from, '')"
 
 namespace
 {
@@ -58,7 +59,8 @@ namespace
                 {"statusReason", *row[7] == "active" ? "" : *row[9]},
                 {"games", std::stoll(*row[10])},
                 {"deletedGames", std::stoll(*row[11])},
-                {"gift", row[12]->empty() ? json(nullptr) : json{{"plan", row[12]->substr(0, row[12]->find(' '))}, {"endsAt", row[12]->substr(row[12]->find(' ') + 1)}}}};
+                {"gift", row[12]->empty() ? json(nullptr) : json{{"plan", row[12]->substr(0, row[12]->find(' '))}, {"endsAt", row[12]->substr(row[12]->find(' ') + 1)}}},
+                {"from", *row[13]}};
     }
 
     // Every account with its games, newest first, a word looks in emails, names and usernames
@@ -72,7 +74,7 @@ namespace
         std::string search = request.query_value("search");
         int page = std::max(0, std::atoi(request.query_value("page").c_str()));
         auto &database = ansekai::db::thread_connection();
-        std::string where = "WHERE $1 = '' OR u.email ILIKE '%' || $1 || '%' OR u.display_name ILIKE '%' || $1 || '%' OR u.username ILIKE '%' || $1 || '%'";
+        std::string where = "WHERE $1 = '' OR u.email ILIKE '%' || $1 || '%' OR u.display_name ILIKE '%' || $1 || '%' OR u.username ILIKE '%' || $1 || '%' OR u.came_from = $1";
         json users = json::array();
 
         for (const auto &row : database.query("SELECT " ANSEKAI_USER_ROW " FROM users u " + where + " ORDER BY u.created_at DESC LIMIT $2 OFFSET $3",
@@ -90,9 +92,18 @@ namespace
                                            "(SELECT count(*) FROM games g WHERE g.deleted_at IS NULL) FROM users u")
                                 .front();
 
+        // Where the accounts came from, the links with the most first. Anybody can put a name of his own into a link, so only so many are listed
+        json came = json::array();
+
+        for (const auto &row : database.query("SELECT came_from, count(*) FROM users WHERE came_from IS NOT NULL GROUP BY came_from ORDER BY count(*) DESC, came_from LIMIT $1", {std::to_string(kLabelsShown)}))
+        {
+            came.push_back({{"from", *row[0]}, {"accounts", std::stoll(*row[1])}});
+        }
+
         return {.body = json{{"users", users},
                              {"total", std::stoll(*total.front()[0])},
                              {"perPage", kUsersPerPage},
+                             {"cameFrom", came},
                              {"stats", {{"accounts", std::stoll(*counts[0])}, {"held", std::stoll(*counts[1])}, {"newThisWeek", std::stoll(*counts[2])}, {"games", std::stoll(*counts[3])}}}}
                         .dump()};
     }

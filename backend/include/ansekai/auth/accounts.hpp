@@ -31,6 +31,10 @@ namespace ansekai::auth
     // Make the text lower case and check that it looks like an email, empty means that it doesn't
     std::string normalize_email(std::string_view email);
 
+    // The short name in the link somebody came with, like `news` of /?from=news. Anybody can type one, so only 1 to 32 letters a to z, digits and minus are
+    // one, whatever else it was is empty and nobody hears of it
+    std::string clean_label(std::string_view label);
+
     // An email as somebody may see it who doesn't have to know it: o•••@example.com, empty when it isn't one
     std::string masked_email(const std::string &email);
 
@@ -40,7 +44,7 @@ namespace ansekai::auth
 
     // The same with a password hashed before, a sign up keeps only the hash while its code is on the way
     std::optional<User> create_user_hashed(db::Database &database, const std::string &email, const std::string &display_name,
-                                           const std::string &password_hash);
+                                           const std::string &password_hash, const std::string &came_from = "");
 
     // Find an account by its id, empty when there is none
     std::optional<User> find_user(db::Database &database, const std::string &user_id);
@@ -54,9 +58,9 @@ namespace ansekai::auth
     // Create the admin, empty means that the name is taken
     std::optional<User> create_admin(db::Database &database, const std::string &username, const std::string &password);
 
-    // Find or create the account of a Google user
+    // Find or create the account of a Google user, the label stays only with one that is made now
     GoogleLogin google_user(db::Database &database, const std::string &google_id, const std::string &email,
-                            const std::string &display_name, User &user);
+                            const std::string &display_name, User &user, const std::string &came_from = "");
 
     // Open a session and get its token, only the cookie of the browser has this token. Empty when the access of the account ended after this user was read,
     // like a new password that came while the old one was checked. Proven means that its password and its second step came a moment ago

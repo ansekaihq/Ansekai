@@ -85,10 +85,10 @@ namespace ansekai::site
     void add_routes(http::Router &router, const core::Config &config);
 
     // With pre-registration on, a sign up whose email was checked leaves a request for the admin, the answer tells it so
-    http::Response pre_register(db::Database &database, const std::string &email, const std::string &display_name, const std::string &password_hash);
+    http::Response pre_register(db::Database &database, const std::string &email, const std::string &display_name, const std::string &password_hash, const std::string &came_from);
 
     // The same for someone who came with Google, the result is the state of its request: pending or rejected
-    std::string pre_register_google(db::Database &database, const std::string &google_id, const std::string &email, const std::string &display_name);
+    std::string pre_register_google(db::Database &database, const std::string &google_id, const std::string &email, const std::string &display_name, const std::string &came_from);
 
     // The admin turned this email away, not even a game jam lets it in
     bool turned_away(db::Database &database, const std::string &email, const std::string &google_id = "");

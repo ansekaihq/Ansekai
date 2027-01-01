@@ -15,6 +15,7 @@
 #include "ansekai/limits/limits.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/site/legal.hpp"
+#include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <nlohmann/json.hpp>
@@ -48,6 +49,7 @@ constexpr const char *kSessionCookie = "ansekai_session";
 constexpr const char *kStateCookie = "ansekai_oauth_state";
 constexpr const char *kJamCookie = "ansekai_jam";
 constexpr const char *kDeviceCookie = "ansekai_device";
+constexpr const char *kLabelKey = "the label of a link";
 constexpr int kSessionSeconds = 30 * 24 * 60 * 60;
 constexpr int kDeviceDays = 180;
 constexpr int kDevicesKept = 10; // Browsers of one account, an older one waits with strangers again
@@ -253,7 +255,7 @@ namespace
         std::string hash = ansekai::auth::hash_password(password);
 
         // Nothing is made until the code shows that the email is the one of who signs up
-        auto ticket = taken ? ansekai::auth::send_taken(database, codes::kSignUp, email) : ansekai::auth::send_code(database, codes::kSignUp, {email, "", name, hash});
+        auto ticket = taken ? ansekai::auth::send_taken(database, codes::kSignUp, email) : ansekai::auth::send_code(database, codes::kSignUp, {email, "", name, hash, 0, ansekai::auth::clean_label(text_field(body, "from"))});
 
         return code_sent(ticket, email);
     }
@@ -300,7 +302,7 @@ namespace
 
             if (from_jam || !by_hand)
             {
-                user = ansekai::auth::create_user_hashed(database, waiting.email, waiting.display_name, waiting.password_hash);
+                user = ansekai::auth::create_user_hashed(database, waiting.email, waiting.display_name, waiting.password_hash, waiting.came_from);
 
                 if (!user)
                 {
@@ -320,7 +322,7 @@ namespace
         if (!user)
         {
             ansekai::site::record_acceptance(database, "", waiting.email, "sign_up", "pre-registration", request.peer);
-            return ansekai::site::pre_register(database, waiting.email, waiting.display_name, waiting.password_hash);
+            return ansekai::site::pre_register(database, waiting.email, waiting.display_name, waiting.password_hash, waiting.came_from);
         }
 
         ansekai::site::record_acceptance(database, user->id, user->email, "sign_up", from_jam ? "jam" : "", request.peer);
@@ -989,7 +991,11 @@ namespace
 
         std::string state = ansekai::auth::random_token(kStateSize);
 
-        Response response = redirect_response(ansekai::auth::google_login_url(config, state));
+        // The label of the link goes the way over Google behind the state, locked: no cookie keeps it and Google reads nothing out of it
+        std::string label = ansekai::auth::clean_label(request.query_value("from"));
+        std::string key = label.empty() ? "" : ansekai::site::secrets::derived(kLabelKey);
+
+        Response response = redirect_response(ansekai::auth::google_login_url(config, key.empty() ? state : state + "." + ansekai::auth::encrypt_text(key, label)));
         response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, state, kStateSeconds));
 
         // One from an earlier try goes, else a sign in without a jam would end on its page
@@ -1017,6 +1023,13 @@ namespace
         }
 
         std::string state = request.query_value("state");
+        std::string came_from;
+
+        if (std::size_t dot = state.find('.'); dot != std::string::npos)
+        {
+            came_from = ansekai::auth::decrypt_text(ansekai::site::secrets::derived(kLabelKey), state.substr(dot + 1)).value_or("");
+            state.resize(dot);
+        }
 
         // Only the browser that started the login has this cookie
         if (state.empty() || state != request.cookie(kStateCookie))
@@ -1058,7 +1071,7 @@ namespace
 
             if (!waits)
             {
-                if (ansekai::auth::google_user(database, profile->id, email, name, user) == ansekai::auth::GoogleLogin::EmailTaken)
+                if (ansekai::auth::google_user(database, profile->id, email, name, user, came_from) == ansekai::auth::GoogleLogin::EmailTaken)
                 {
                     return failed("email_taken");
                 }
@@ -1074,7 +1087,7 @@ namespace
 
         if (waits)
         {
-            return failed(ansekai::site::pre_register_google(database, profile->id, email, name) == "rejected" ? "pre_registration_rejected" : "pre_registration_pending");
+            return failed(ansekai::site::pre_register_google(database, profile->id, email, name, came_from) == "rejected" ? "pre_registration_rejected" : "pre_registration_pending");
         }
 
         // The button of Google says that going on accepts the terms, a first sign in is the sign up
