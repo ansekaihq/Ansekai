@@ -665,8 +665,8 @@ std::optional<Response> ansekai::site::gate(const Request &request)
     // The links in mails: whoever got one opens it, also while the site itself is closed
     bool choices = request.path == "/api/mail/choices" || request.path == "/api/mail/tester";
 
-    // /metrics asks for a token or for this machine itself, on every role
-    if (request.path == "/metrics")
+    // /metrics asks for a token or for this machine itself, on every role. The files of the store ask for the token of ansekai-backup
+    if (request.path == "/metrics" || request.path == "/objects" || request.path == "/objects/bytes")
     {
         return std::nullopt;
     }

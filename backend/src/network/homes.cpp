@@ -18,6 +18,8 @@
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
+#include "ansekai/office/papers.hpp"
+#include "ansekai/office/round.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/players/stopped.hpp"
 #include "ansekai/site/site.hpp"
@@ -165,6 +167,22 @@ namespace
     std::string node_hash(const std::string &name)
     {
         return ansekai::auth::sha256_hex(name).substr(0, kNodeHashSize);
+    }
+
+    // A main that came back out of a copy signs with the key of its paper, for every member that knows the paper: whoever has an older copy of the main has the
+    // key of the tickets, and no order of his counts there
+    std::string signing_key(const std::string &home, const ansekai::site::Settings &settings)
+    {
+        std::string key = ansekai::office::papers::signing_key(home);
+
+        return key.empty() ? settings.ticket_private : key;
+    }
+
+    std::string order_key(const ansekai::site::Settings &settings)
+    {
+        std::string key = ansekai::office::papers::order_key();
+
+        return key.empty() ? settings.ticket_public : key;
     }
 
     std::vector<std::string_view> split(std::string_view text, char separator)
@@ -884,7 +902,7 @@ std::string ansekai::network::homes::ticket(const std::string &user_id, const st
 
     text += person || before ? "" : std::string(".") + kProgram;
 
-    return text + "." + ansekai::auth::sign(settings->ticket_private, text);
+    return text + "." + ansekai::auth::sign(signing_key(home, *settings), text);
 }
 
 /**
@@ -903,7 +921,7 @@ std::string ansekai::network::homes::member_ticket(std::string_view purpose, con
     std::string text = std::string(kMemberTicketPrefix) + "." + std::string(purpose) + "." + user_id + "." + game_id + "." + node_hash(home) + "." +
                        std::to_string(now_seconds() + life.count());
 
-    return text + "." + ansekai::auth::sign(settings->ticket_private, text);
+    return text + "." + ansekai::auth::sign(signing_key(home, *settings), text);
 }
 
 /**
@@ -926,7 +944,7 @@ std::optional<Ticket> ansekai::network::homes::read_member_ticket(const Request 
 
     if (!who(parts[2]) || !who(parts[3]) || parts[4] != node_hash(settings->node_name) ||
         std::from_chars(parts[5].data(), parts[5].data() + parts[5].size(), until).ec != std::errc{} || until < now_seconds() ||
-        !ansekai::auth::verify_signature(settings->ticket_public, signed_part, parts[6]))
+        !ansekai::auth::verify_signature(order_key(*settings), signed_part, parts[6]))
     {
         return std::nullopt;
     }
@@ -964,7 +982,7 @@ std::optional<Ticket> ansekai::network::homes::read_ticket(const Request &reques
 
     if (!who(parts[1]) || !who(parts[2]) || parts[3] != node_hash(settings->node_name) ||
         std::from_chars(parts[4].data(), parts[4].data() + parts[4].size(), until).ec != std::errc{} || until < now_seconds() ||
-        !ansekai::auth::verify_signature(settings->ticket_public, signed_part, parts.back()))
+        !ansekai::auth::verify_signature(order_key(*settings), signed_part, parts.back()))
     {
         return std::nullopt;
     }
@@ -1324,6 +1342,12 @@ std::optional<Response> ansekai::network::homes::open_remote(Database &database,
         remote_keys.emplace(*row[3], home);
     }
 
+    // The account goes along with the game, and that server may know something of it this one lost with its last hours
+    if (!ansekai::office::round::may_tell(database, *row[5], home))
+    {
+        return node_down(home);
+    }
+
     json owner = user_json(database, *row[5]);
     json body = {{"game", {{"id", *row[0]}, {"name", *row[1]}, {"createdAt", *row[2]}, {"apiKey", *row[3]}, {"region", *row[4]}}},
                  {"owner", owner}};
@@ -1410,7 +1434,7 @@ bool ansekai::network::homes::deliver_account(Database &database, const std::str
 {
     auto revision = database.query("SELECT account_revision FROM users WHERE id = $1", {user_id});
 
-    if (revision.empty())
+    if (revision.empty() || !ansekai::office::round::may_tell(database, user_id, home))
     {
         return false;
     }

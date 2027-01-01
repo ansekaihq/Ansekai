@@ -48,9 +48,15 @@ namespace ansekai::core
         std::string releases_path;     // The packages of releases this server has, members take them from here
         std::string release_state_path; // What release.sh installed here: its manifest and the sequences it saw
         std::string copies_path;       // The locked copies of this server that ansekai-backup leaves for the members that keep them
+        std::string copy_token_path;   // While ansekai-backup runs its token stands here, with it root reads the files of the store for a locked copy
+        std::string root_path;         // Root says here that this machine isn't the server now: the folder restoring while it is brought back, moved once it left
+        int life_check_seconds;        // How often this server asks its own name whether it lives on another machine by now, the tests make it a second
         bool admin_second_step;         // An admin without a second step sets one up before anything else of the admin side opens, the tests of the panel turn it off
         std::string secret_key_path;    // The key that locks the secrets of site_settings, 64 hex letters, made at the first start when the folder lets it
         std::string release_keys_path;  // The list of release keys, signed with the root key
+        std::string root_key_path;      // The public half of the root key of the owner, it signs the paper of a main that came back out of a copy too
+        std::string office_path;        // What the main did with money is counted here too, so it notices an older database under it
+        int office_check_seconds;       // How often a main asks the others whether it still is one, a minute, the tests make it a second
         std::string update_path;        // release.sh asks for an update here and this server tells how many rooms are left
         int update_empty_seconds;       // An empty room of a server that updates closes after this, ten minutes, the tests make it shorter
         std::string os_updates_path;    // ansekai-os-check counts the security updates of the system that wait here

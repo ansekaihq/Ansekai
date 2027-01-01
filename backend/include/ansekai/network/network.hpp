@@ -86,6 +86,9 @@ namespace ansekai::network
     // On the main: sign every member whose certificate is missing or old, like after its region got a new name
     void certify_members(db::Database &database);
 
+    // On the main: give one node the keys of the network and the names that are out, like after the main came back with new ones
+    void push_keys_to(db::Database &database, const std::string &name);
+
     // On a node: ask the main for the key of gossip and the names it took out, the secret of this node proves who asks
     void refresh_key(db::Database &database);
 

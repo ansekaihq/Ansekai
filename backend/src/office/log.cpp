@@ -113,7 +113,8 @@ namespace
             if (look)
             {
                 compare(database, stop);
-                tell_of_missed(database);
+                missed_ = tell_of_missed(database) || missed_;
+                tell_of_lost();
             }
         }
 
@@ -164,6 +165,8 @@ namespace
                 return false;
             }
 
+            int64_t lost = keeper::lost(database); // Before the time is lengthened, it says since when
+
             if (!keeper::lengthen(database, look_every_) && keeper::begin(database, look_every_))
             {
                 alerts::tell("The log of changes of " + ansekai::site::settings()->node_name + " is on again", "What changes from now on can be taken back with ansekai --undo");
@@ -171,8 +174,9 @@ namespace
 
             on_ = true;
 
-            if (keeper::lost(database) > 0)
+            if (lost > 0)
             {
+                lost_ += lost;
                 compare_before_ = "'" + *database.query("SELECT clock_timestamp()").front()[0] + "'::timestamptz";
 
                 if (++lost_looks_ >= kLostLooks)
@@ -212,9 +216,30 @@ namespace
             }
         }
 
-        void tell_of_missed(Database &database)
+        // A table that is compared says itself what differs. Use that only goes into the log when it goes leaves nothing to compare, and nobody would hear of it
+        void tell_of_lost()
         {
-            for (const auto &[table, rows] : keeper::missed(database))
+            if (lost_ == 0 || !compare_before_.empty())
+            {
+                return;
+            }
+
+            if (!missed_)
+            {
+                alerts::tell("The log of changes of " + ansekai::site::settings()->node_name + " lost " + (lost_ == 1 ? "a line" : std::to_string(lost_) + " lines"),
+                             "They couldn't be written, the log of PostgreSQL says why. No table that is compared differs, so something of overage_use, billing_servers or billing_spans went, or the change "
+                             "itself didn't go through. ansekai --undo says for which time lines are missing");
+            }
+
+            lost_ = 0;
+            missed_ = false;
+        }
+
+        bool tell_of_missed(Database &database)
+        {
+            auto missed = keeper::missed(database);
+
+            for (const auto &[table, rows] : missed)
             {
                 std::cerr << "the log of changes missed something in " << table << ", " << rows << " rows differ" << std::endl;
                 alerts::tell(std::format("The log of changes missed something in the table {}", table),
@@ -222,6 +247,8 @@ namespace
                                          "The log goes on from what is there now, what was changed that way can't be taken back with ansekai --undo",
                                          rows, ansekai::site::settings()->node_name));
             }
+
+            return !missed.empty();
         }
 
         // The admins hear it once, also over a restart. A small disk that never had room for the log is no news twice
@@ -230,6 +257,7 @@ namespace
             on_ = false;
             rest_ = kLooksOff << std::min(offs_++, kMostDoubled);
             lost_looks_ = 0;
+            lost_ = 0;
             clear_ = clear;
             std::cerr << "the log of changes is off: " << why << std::endl;
 
@@ -296,6 +324,8 @@ namespace
         int offs_ = 0;            // How often it turned itself off, each time it waits twice as long
         int slow_ = 0;
         int lost_looks_ = 0;
+        int64_t lost_ = 0;        // Lines nobody heard of yet
+        bool missed_ = false;     // A table said since then what it lacks
         int waiting_looks_ = 0;   // Looks one after the other in which a table got no triggers
         bool short_ = false;      // The admins heard that the lines don't reach back far
     };

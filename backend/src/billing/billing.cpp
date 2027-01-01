@@ -3,6 +3,7 @@
 #include "ansekai/auth/plan_store.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/billing/catch_up.hpp"
 #include "ansekai/billing/counted.hpp"
 #include "ansekai/billing/money.hpp"
 #include "ansekai/billing/paddle.hpp"
@@ -19,6 +20,7 @@
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/homes.hpp"
+#include "ansekai/office/papers.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/legal.hpp"
 #include "ansekai/site/notify.hpp"
@@ -61,6 +63,7 @@ using ansekai::http::Response;
 using ansekai::http::RouteMode;
 using ansekai::http::Router;
 using json = nlohmann::json;
+namespace catch_up = ansekai::billing::catch_up;
 namespace counted = ansekai::billing::counted;
 namespace paddle = ansekai::billing::paddle;
 namespace prices = ansekai::billing::prices;
@@ -84,8 +87,6 @@ constexpr std::chrono::minutes kOffersAgain(1);  // After Paddle didn't answer
 constexpr std::chrono::seconds kOffersWait(2);   // The first who ask wait this long for a Paddle that is quick
 constexpr int kOffersWaiting = 2;                // And no more than these, everybody else goes on without prices
 constexpr std::chrono::seconds kRunEvery(5);
-constexpr std::array<std::string_view, 12> kMonthNames = {"January", "February", "March", "April", "May", "June",
-                                                          "July", "August", "September", "October", "November", "December"};
 
 // Subscriptions in these states keep their plan, a payment that failed gets the days Paddle gives it to try again
 #define ANSEKAI_RUNNING "('active', 'trialing', 'past_due')"
@@ -476,10 +477,14 @@ namespace
         if (known.empty())
         {
             const json carried = subscription.contains("custom_data") && subscription["custom_data"].is_object() ? subscription["custom_data"] : json::object();
-            const char *problem = user_id.empty()                                                                             ? "its customer belongs to no account"
-                                  : !ansekai::auth::same_text(text(carried, "proof"), checkout_proof(user_id, customer)) ? "it came from no checkout of this server"
-                                  : !prices::still_sold(book, *price, prices::now_seconds())                             ? "its price isn't sold anymore"
-                                                                                                                         : nullptr;
+            std::string asked = text(carried, "user_id");
+            // Who bought it may have a new account, when this main came back out of a copy that didn't know the old one. Its customer is the one of the new account then
+            bool ours = ansekai::billing::from_checkout(user_id, customer, text(carried, "proof")) ||
+                        (ansekai::billing::from_checkout(asked, customer, text(carried, "proof")) && database.query("SELECT 1 FROM users WHERE id = $1", {ansekai::db::id(asked)}).empty());
+            const char *problem = user_id.empty()                                            ? "its customer belongs to no account"
+                                  : !ours                                                    ? "it came from no checkout of this server"
+                                  : !prices::still_sold(book, *price, prices::now_seconds()) ? "its price isn't sold anymore"
+                                                                                             : nullptr;
 
             if (problem != nullptr)
             {
@@ -661,6 +666,12 @@ namespace
     void end_second_trial(Database &database, const json &subscription)
     {
         std::string id = text(subscription, "id");
+
+        // It takes money like a charge does. The hourly look comes back to it
+        if (catch_up::held() || !ansekai::office::papers::may_charge(database))
+        {
+            return;
+        }
 
         // One that began while the admin had the trial of the plan turned off ends the same way. Who had it before keeps it to its last day
         auto kept = database.query("SELECT s.trial_refused OR EXISTS (" ANSEKAI_BEGAN_BEFORE ") FROM billing_subscriptions s WHERE s.id = $1 AND s.status = 'trialing' AND s.cancel_at IS NULL", {id});
@@ -1528,6 +1539,12 @@ namespace
         auto &[user, price] = std::get<Choice>(choice);
         auto &database = ansekai::db::thread_connection();
 
+        // One this server lost with its last hours may run already, Paddle tells of it in a moment
+        if (catch_up::buying_rests())
+        {
+            return paddle::busy();
+        }
+
         if (running_subscription(database, user.id))
         {
             return error_response(409, "already_subscribed");
@@ -1588,6 +1605,12 @@ namespace
         if (!subscription || subscription->status != "active")
         {
             return error_response(409, "not_subscribed");
+        }
+
+        // It may be paid already, nobody knows until everything is compared
+        if (catch_up::held())
+        {
+            return paddle::busy();
         }
 
         paddle::Place place;
@@ -1813,6 +1836,17 @@ namespace
         std::string id = text(transaction, "id");
         const json totals = transaction.value("details", json::object()).value("totals", json::object());
         int64_t paid_cents = text(totals, "currency_code") == "USD" ? amount_of(totals, "subtotal") - amount_of(totals, "discount") : 0;
+        const json carried = transaction.contains("custom_data") && transaction["custom_data"].is_object() ? transaction["custom_data"] : json::object();
+
+        // One this server asked for and lost since, with the database it came back with. Only the key of this server makes a transaction over the API: one that a
+        // browser made says "web", whatever it carries. Who asked may have a new account by now, the customer is the one of that account then
+        if (paid_cents > 0 && text(transaction, "origin") == "api" && text(carried, "kind") == "balance" && text(transaction, "subscription_id").empty())
+        {
+            database.query("INSERT INTO balance_topups (user_id, environment, transaction_id, cents) SELECT user_id, environment, $1, $2 FROM billing_customers "
+                           "WHERE customer_id = $3 AND environment = $4 AND (user_id = $5 OR NOT EXISTS (SELECT 1 FROM users WHERE id = $5)) ON CONFLICT (transaction_id) DO NOTHING",
+                           {id, std::to_string(paid_cents), text(transaction, "customer_id"), account().environment, ansekai::db::id(text(carried, "user_id"))});
+        }
+
         auto paid = database.query("UPDATE balance_topups SET status = 'paid', paid_at = now(), currency = $2, tax_cents = $3, fee_cents = $4, earnings_cents = $5, "
                                    "cents = LEAST(cents, $6) WHERE transaction_id = $1 AND status = 'pending' AND $6 > 0 RETURNING id, user_id, environment, cents",
                                    {id, text(totals, "currency_code"), std::to_string(amount_of(totals, "tax")), std::to_string(amount_of(totals, "fee")),
@@ -1880,14 +1914,28 @@ namespace
             return;
         }
 
-        const json details = transaction.value("details", json::object());
-        int64_t subtotal = amount_of(details.value("totals", json::object()), "subtotal");
+        auto paid = catch_up::paid_of(transaction);
 
-        // A charge whose answer never came is the one this transaction is, it is charged
-        database.query("UPDATE overage_charges SET transaction_id = $1, status = 'charged', detail = '', updated_at = now() WHERE id = (SELECT id FROM overage_charges "
-                       "WHERE subscription_id = $2 AND transaction_id = '' AND status IN ('charged', 'unsure') AND cents = $3 ORDER BY status = 'unsure', id LIMIT 1) "
-                       "AND NOT EXISTS (SELECT 1 FROM overage_charges WHERE transaction_id = $1)",
-                       {text(transaction, "id"), text(transaction, "subscription_id"), std::to_string(subtotal)});
+        // A charge whose answer never came is the one this transaction is, it is charged. Since 1.27.0 a charge says its number itself
+        if (!paid || !paid->charge)
+        {
+            const json details = transaction.value("details", json::object());
+
+            database.query("UPDATE overage_charges SET transaction_id = $1, status = 'charged', detail = '', updated_at = now() WHERE id = (SELECT id FROM overage_charges "
+                           "WHERE subscription_id = $2 AND transaction_id = '' AND status IN ('charged', 'unsure') AND cents = $3 ORDER BY status = 'unsure', id LIMIT 1) "
+                           "AND NOT EXISTS (SELECT 1 FROM overage_charges WHERE transaction_id = $1)",
+                           {text(transaction, "id"), text(transaction, "subscription_id"), std::to_string(amount_of(details.value("totals", json::object()), "subtotal"))});
+        }
+
+        // One this server never sent: the main before it did, maybe in its last moment. It was paid, so nobody pays it here again
+        auto owner = database.query("SELECT user_id FROM billing_subscriptions s WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM overage_charges WHERE transaction_id = $2)",
+                                    {text(transaction, "subscription_id"), text(transaction, "id")});
+
+        if (!owner.empty() && paid)
+        {
+            static_cast<void>(catch_up::write_down(database, *owner.front()[0], *paid));
+        }
+
         refund_of(database, text(transaction, "id"));
     }
 
@@ -1964,6 +2012,13 @@ namespace
         refused_webhooks = 0;
         ansekai::site::alerts::clear("paddle webhook");
 
+        // This main came back out of a copy and lost who bought something since. An event of one of them would count as taken and belong to nobody: Paddle sends it
+        // again, and the look at its list brings the account back first
+        if (catch_up::buying_rests())
+        {
+            return paddle::busy();
+        }
+
         json event = ansekai::core::parse_json(request.body);
         std::string id = text(event, "event_id");
         std::string type = text(event, "event_type");
@@ -1974,7 +2029,17 @@ namespace
             return error_response(400, "invalid_event");
         }
 
-        auto &database = ansekai::db::thread_connection();
+        ansekai::billing::take_event(ansekai::db::thread_connection(), event);
+
+        return {.body = "{}"};
+    }
+
+    // Take one event with its changes in one transaction. One that is late was told to its account by the server before this one
+    void keep_event(Database &database, const json &event, bool late)
+    {
+        std::string id = text(event, "event_id");
+        std::string type = text(event, "event_type");
+        std::string occurred = text(event, "occurred_at");
         std::vector<std::pair<std::string, std::string>> changed;
         std::optional<std::string> owner;
 
@@ -1991,6 +2056,11 @@ namespace
                     if (auto plan = settle_account(database, *owner))
                     {
                         changed.emplace_back(*owner, *plan);
+
+                        // It counts from when it happened as well, an event may come days later and in another month: what the plan included then was free. The row of now
+                        // stays the last one, the account may be newer than what it pays for when this main came back out of a copy
+                        database.query("INSERT INTO plan_history (user_id, plan, since) SELECT user_id, plan, $2::timestamptz FROM plan_history WHERE user_id = $1 AND since = now() AND since > $2::timestamptz",
+                                       {*owner, occurred});
                     }
                 }
             }
@@ -2003,9 +2073,15 @@ namespace
                 take_adjustment(database, event["data"]);
             }
 
+            if (fresh)
+            {
+                ansekai::office::papers::count_money(database);
+            }
+
             transaction.commit();
         }
 
+        ansekai::office::papers::keep_money();
         tell_left();
 
         // A subscription that starts, ends or falls behind changes what the account may spend above its plan
@@ -2020,7 +2096,7 @@ namespace
             look_at_trial(event["data"]);
         }
 
-        for (const auto &[user_id, cents] : paid_topups)
+        for (const auto &[user_id, cents] : late ? decltype(paid_topups)() : paid_topups)
         {
             ansekai::site::notify::tell(database, user_id, ansekai::site::notify::kTopup, std::format("${:.2f} was added to your balance", static_cast<double>(cents) / 100.0),
                                         std::format("Your balance is ${:.2f} now.", static_cast<double>(balance_of(database, user_id)) / 100.0));
@@ -2042,9 +2118,7 @@ namespace
             }
         }
 
-        announce(database, changed);
-
-        return {.body = "{}"};
+        announce(database, changed, !late);
     }
 
     // Has a subscription less than a day before its cancel, the last charge of it is made then
@@ -2370,6 +2444,12 @@ namespace
     // Gives what is still owed by month
     std::map<std::string, int64_t> pay_from_balance(Database &database, const std::string &user_id, const char *reason)
     {
+        // What a card paid since the copy isn't written down yet, the balance would pay it once more. An account whose limit another server knows lower waits for the admin
+        if (catch_up::held() || !database.query("SELECT 1 FROM office.apart WHERE user_id = $1", {user_id}).empty())
+        {
+            return {};
+        }
+
         Transaction transaction(database);
 
         database.query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE", {user_id});
@@ -2495,6 +2575,12 @@ namespace
                            {std::to_string(charge_id), status, detail, subscription_id, tried ? "1" : "0"});
         };
 
+        // It stays as it is until everything is compared, and until the other servers say that this one is the main
+        if (catch_up::held())
+        {
+            return false;
+        }
+
         if (!subscription)
         {
             mark("uncollectible", "no subscription runs", "", false);
@@ -2518,28 +2604,35 @@ namespace
         json items = json::array();
 
         const json months = json::parse(*rows.front()[1]);
+        int64_t office = ansekai::office::number(database);
 
         for (const auto &[month, cents] : months.items())
         {
-            int month_number = std::stoi(month.substr(5, 2));
-            std::string description = "Use above the " + ansekai::auth::plan_label(subscription->plan) + " plan in " + std::string(kMonthNames[month_number - 1]) + " " + month.substr(0, 4);
-
             items.push_back({{"quantity", 1},
-                             {"price", {{"description", description},
+                             {"price", {{"description", catch_up::words_of(ansekai::auth::plan_label(subscription->plan), month)},
+                                        {"custom_data", catch_up::mark_of(charge_id, office, month)},
                                         {"name", "Usage"},
                                         {"product_id", account().usage_product},
                                         {"tax_mode", "account_setting"},
                                         {"unit_price", {{"amount", std::to_string(cents.get<int64_t>())}, {"currency_code", "USD"}}}}}});
         }
 
+        if (!ansekai::office::papers::may_charge(database))
+        {
+            return false;
+        }
+
         // One sender takes it, the loop and a cancel may find it at the same time. Without an answer, or when this server dies meanwhile, it stays
         // unsure and Paddle is asked whether it happened
-        if (database.query("UPDATE overage_charges SET status = 'unsure', subscription_id = $2, sent_at = now(), updated_at = now() WHERE id = $1 AND status IN ('waiting', 'failed') RETURNING id",
-                           {std::to_string(charge_id), subscription->id})
+        if (database.query("UPDATE overage_charges SET status = 'unsure', subscription_id = $2, office = $3, sent_at = now(), updated_at = now() WHERE id = $1 AND status IN ('waiting', 'failed') RETURNING id",
+                           {std::to_string(charge_id), subscription->id, std::to_string(office)})
                 .empty())
         {
             return false;
         }
+
+        ansekai::office::papers::count_money(database);
+        ansekai::office::papers::keep_money();
 
         auto answer = paddle::call("POST", "/subscriptions/" + subscription->id + "/charge", {{"effective_from", "immediately"}, {"items", items}});
         auto outcome = ansekai::billing::money::charge_outcome(answer.status);
@@ -2733,11 +2826,11 @@ namespace
     {
         std::set<std::string> settled;
 
-        for (const auto &row : database.query("SELECT id, subscription_id, cents, to_char((sent_at - interval '1 minute') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS'), user_id "
+        for (const auto &row : database.query("SELECT id, subscription_id, cents, to_char((sent_at - interval '1 minute') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS'), user_id, office "
                                               "FROM overage_charges WHERE environment = $1 AND status = 'unsure' AND updated_at <= now() - interval '10 minutes'",
                                               {account().environment}))
         {
-            auto listed = paddle::call("GET", "/transactions?subscription_id=" + *row[1] + "&per_page=50");
+            auto listed = paddle::call("GET", "/transactions?subscription_id=" + *row[1] + "&per_page=30"); // As many as Paddle gives at once
 
             if (listed.status != 200 || !listed.body.is_array())
             {
@@ -2746,16 +2839,16 @@ namespace
 
             std::string found;
 
+            catch_up::Kept charge{std::stoll(*row[0]), *row[1], "", "unsure", std::stoll(*row[2]), std::stoll(*row[5])};
+
             for (const auto &transaction : listed.body)
             {
-                const json details = transaction.value("details", json::object());
-                std::string id = text(transaction, "id");
+                auto paid = catch_up::paid_of(transaction);
 
-                if (text(transaction, "origin") == "subscription_charge" && text(transaction, "created_at").substr(0, 19) >= *row[3] &&
-                    amount_of(details.value("totals", json::object()), "subtotal") == std::stoll(*row[2]) &&
-                    database.query("SELECT 1 FROM overage_charges WHERE transaction_id = $1", {id}).empty())
+                if (paid && paid->created_at.substr(0, 19) >= *row[3] && catch_up::same_charge({charge}, *paid) &&
+                    database.query("SELECT 1 FROM overage_charges WHERE transaction_id = $1", {paid->transaction}).empty())
                 {
-                    found = id;
+                    found = paid->transaction;
                     break;
                 }
             }
@@ -2771,7 +2864,7 @@ namespace
                 refund_of(database, found);
                 transaction.commit();
             }
-            else
+            else if (std::stoll(*row[5]) == ansekai::office::number(database))
             {
                 database.query("UPDATE overage_charges SET status = 'failed', detail = 'Paddle never answered and has no transaction of it, it goes again', "
                                "updated_at = now() - interval '1 hour' * attempts WHERE id = $1 AND status = 'unsure'",
@@ -2789,6 +2882,11 @@ namespace
 
     void charge_usage(Database &database)
     {
+        if (catch_up::held() || !ansekai::office::papers::may_charge(database))
+        {
+            return;
+        }
+
         // Every charge would wait its 20 seconds, the next round goes on where this one stopped. So does one after payments were turned off meanwhile
         auto stop = [] { return paddle::silent() || !ansekai::billing::enabled(); };
 
@@ -2966,6 +3064,32 @@ namespace
         }
     }
 
+    // On the day this main comes back out of a copy it has to ask Paddle what happened since. A key that may not is found out before that day and not on it
+    void check_events()
+    {
+        static auto next = std::chrono::steady_clock::now();
+
+        if (std::chrono::steady_clock::now() < next)
+        {
+            return;
+        }
+
+        auto answer = paddle::call("GET", "/events?per_page=1");
+
+        if (answer.status == 403)
+        {
+            ansekai::site::alerts::raise("paddle events", "The API key of Paddle can't read events", "After a restore this server asks Paddle what was paid since the copy, and charges nobody until it knows. "
+                                         "Give the key the permission to read events, in Paddle under Developer Tools > Authentication");
+        }
+        else if (answer.status == 200)
+        {
+            ansekai::site::alerts::clear("paddle events");
+        }
+
+        // One that may not is asked again with every round: who gave it the permission hears soon that it is enough
+        next = std::chrono::steady_clock::now() + (answer.status == 200 ? std::chrono::hours(24) : std::chrono::hours(0));
+    }
+
     // Gifts that ran out: the account goes to what it pays for, with no payments on that is the free plan
     void end_gifts(Database &database)
     {
@@ -3042,6 +3166,7 @@ namespace
             check_overdue(database);
             end_second_trials(database);
             replay_failed(database);
+            check_events();
         }
     }
 } // namespace
@@ -3384,6 +3509,24 @@ void ansekai::billing::configure(const core::Config &config)
 bool ansekai::billing::enabled()
 {
     return ansekai::site::settings()->payments_enabled && prices::runs(account().environment);
+}
+
+/**
+ * Take what Paddle tells
+ */
+void ansekai::billing::take_event(Database &database, const json &event, bool late)
+{
+    keep_event(database, event, late);
+}
+
+bool ansekai::billing::from_checkout(const std::string &user_id, const std::string &customer, const std::string &proof)
+{
+    return !user_id.empty() && ansekai::auth::same_text(proof, checkout_proof(user_id, customer));
+}
+
+void ansekai::billing::count_refunds(Database &database, const std::string &transaction_id)
+{
+    refund_of(database, transaction_id);
 }
 
 // One paid on Live and then moved to Solo keeps the credit of Live for the month

@@ -14,6 +14,7 @@
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/network/sockets.hpp"
 #include "ansekai/network/updating.hpp"
+#include "ansekai/office/papers.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/secrets.hpp"
@@ -176,6 +177,9 @@ namespace
     }
 
     void push_keys(Database &database);
+    void new_keys(Database &database);
+    void forget_key(Database &database, const std::string &name);
+    void after_out(Database &database, const std::string &name, bool free);
 
     // The build of this server and the formats it reads, both sides of a join check that they share one
     json protocol_json()
@@ -530,8 +534,9 @@ namespace
             return error_response(400, "invalid_member_key");
         }
 
-        // The name of a member is its own, a server that comes back fresh under it is let in after the admin forgot the old one
-        if (!database.query("SELECT 1 FROM network_members WHERE name = $1", {name}).empty())
+        // The name of a member is its own, a server that comes back fresh under it is let in after the admin forgot the old one. One without a secret was never let in here:
+        // it joined after the copy this main came back out of, and gossip brought its name
+        if (!database.query("SELECT 1 FROM network_members WHERE name = $1 AND (role = 'main' OR secret <> '')", {name}).empty())
         {
             return error_response(409, "name_taken");
         }
@@ -552,14 +557,19 @@ namespace
                 return error_response(403, "wrong_join_code");
             }
 
-            if (database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret, member_key, signs_keys, takes_games) "
-                               "VALUES ($1, 'node', $2::int, $3, $4, $5, $6, true, $7) ON CONFLICT (name) DO NOTHING RETURNING name",
-                               {name, std::to_string(gossip_port), region, certificate, ansekai::site::secrets::seal(secret), member_key, takes_games ? "true" : "false"})
-                    .empty())
+            // One that joins again takes no new games when the admin closed it for them before
+            auto rows = database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret, member_key, signs_keys, takes_games) "
+                                       "VALUES ($1, 'node', $2::int, $3, $4, $5, $6, true, $7) ON CONFLICT (name) DO UPDATE SET gossip_port = EXCLUDED.gossip_port, region = EXCLUDED.region, "
+                                       "certificate = EXCLUDED.certificate, secret = EXCLUDED.secret, member_key = EXCLUDED.member_key, signs_keys = true, "
+                                       "takes_games = network_members.takes_games AND EXCLUDED.takes_games WHERE network_members.role = 'node' AND network_members.secret = '' RETURNING takes_games",
+                                       {name, std::to_string(gossip_port), region, certificate, ansekai::site::secrets::seal(secret), member_key, takes_games ? "true" : "false"});
+
+            if (rows.empty())
             {
                 return error_response(409, "name_taken");
             }
 
+            takes_games = *rows.front()[0] == "t";
             transaction.commit();
         }
 
@@ -699,7 +709,11 @@ namespace
             return error_response(409, "name_removed");
         }
 
-        if (!name.empty() && !database.query("SELECT 1 FROM network_members WHERE name = $1", {name}).empty())
+        // A server somebody was in comes back out of a copy: whoever has its keys is this server for everybody else. It joins again with the code, its games stay its own,
+        // and what has the old keys is out from now on
+        bool again = body.contains("again") && body["again"] == json(true);
+
+        if (!name.empty() && !database.query("SELECT 1 FROM network_members WHERE name = $1 AND (role = 'main' OR (secret <> '' AND NOT $2))", {name, again ? "t" : "f"}).empty())
         {
             return error_response(409, "name_taken");
         }
@@ -709,6 +723,17 @@ namespace
         if (std::stoi(*database.query("SELECT count(*) FROM network_invites WHERE used_at IS NULL AND expires_at > now()").front()[0]) >= kMaxInvites)
         {
             return error_response(409, "too_many_codes");
+        }
+
+        if (again && !database.query("SELECT 1 FROM network_members WHERE name = $1 AND secret <> ''", {name}).empty())
+        {
+            Transaction transaction(database);
+
+            forget_key(database, name);
+            database.query("UPDATE network_members SET secret = '', member_key = '', signs_keys = false WHERE name = $1", {name});
+            new_keys(database);
+            transaction.commit();
+            after_out(database, name, true);
         }
 
         Invite invite{settings->network_id, ansekai::auth::random_token(kInviteBytes), settings->ticket_public, settings->node_name};
@@ -1097,6 +1122,12 @@ namespace
         return "network-keys\n" + network + "\n" + name + "\n" + std::to_string(time);
     }
 
+    // What the main signs with the key of its paper in the answer
+    std::string answer_text(const std::string &name, int64_t time, const std::string &gossip_key, const std::string &network_secret)
+    {
+        return "network-keys\n" + name + "\n" + std::to_string(time) + "\n" + gossip_key + "\n" + network_secret;
+    }
+
     std::string proof_of(const std::string &secret, const std::string &network, const std::string &name, int64_t time)
     {
         std::string text = network + "\n" + name + "\n" + std::to_string(time);
@@ -1297,6 +1328,17 @@ namespace
             return error_response(403, "wrong_proof");
         }
 
+        // A node that knows a newer main shows its paper here as well: this one ends with it, and its keys help nobody anymore
+        if (body.contains("office"))
+        {
+            ansekai::office::papers::hear(body["office"]);
+
+            if (ansekai::office::papers::is_closed())
+            {
+                return error_response(503, "office");
+            }
+        }
+
         // The secret went through other hands when a member joined through a seed, the key it signs with never left it: a member that signed this question
         // once always has to. One on a build from before that doesn't sign it yet
         bool signs = !rows.front()[3]->empty() && ansekai::auth::verify_signature(*rows.front()[3], keys_text(settings->network_id, name, time), text_field(body, "signature"));
@@ -1334,6 +1376,7 @@ namespace
 
         return {.body = json{{"gossipKey", settings->gossip_key},
                              {"networkSecret", settings->network_secret},
+                             {"office", ansekai::office::papers::proof_of(answer_text(name, time, settings->gossip_key, settings->network_secret))},
                              {"removed", removed_names(database)},
                              {"forgotten", forgotten_keys(database)},
                              {"scylla", scylla_json(*settings)},
@@ -1342,22 +1385,44 @@ namespace
                             .dump()};
     }
 
-    // Every node gets the keys now, a node that doesn't answer asks for them itself within a minute
-    void push_keys(Database &database)
+    json keys_json(Database &database)
     {
         auto settings = ansekai::site::settings();
-        json push = {{"gossipKey", settings->gossip_key}, {"networkSecret", settings->network_secret}, {"removed", removed_names(database)}, {"forgotten", forgotten_keys(database)},
-                     {"scylla", scylla_json(*settings)}};
 
-        for (const auto &row : database.query("SELECT name FROM network_members WHERE role = 'node'"))
+        return {{"gossipKey", settings->gossip_key}, {"networkSecret", settings->network_secret}, {"removed", removed_names(database)}, {"forgotten", forgotten_keys(database)},
+                {"scylla", scylla_json(*settings)}};
+    }
+
+    void new_keys(Database &database)
+    {
+        database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::site::secrets::seal(ansekai::auth::random_token(kGossipKeyBytes)), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes))});
+    }
+
+    // What a member signs with opens nothing any more. The keys every member shares come after its row changed, like everywhere else: who waits for that row mustn't
+    // hold the settings of the server
+    void forget_key(Database &database, const std::string &name)
+    {
+        database.query("INSERT INTO network_forgotten (member_key, name) SELECT member_key, name FROM network_members WHERE name = $1 AND member_key <> '' ON CONFLICT DO NOTHING", {name});
+    }
+
+    // Once a member is out in the database this server and the others let go of it. Is its name free for another one
+    void after_out(Database &database, const std::string &name, bool free)
+    {
+        load_forgotten(database);
+        ansekai::site::load(database);
+        ansekai::network::homes::load_members(database);
+        free ? ansekai::network::gossip::drop(name) : ansekai::network::gossip::forget(name);
+        ansekai::network::peers::drop(name);
+        ansekai::office::papers::forget(database, name);
+        push_keys(database);
+    }
+
+    // Every node this main let in gets the keys now, a node that doesn't answer asks for them itself within a minute. A name only gossip knows gets none
+    void push_keys(Database &database)
+    {
+        for (const auto &row : database.query("SELECT name FROM network_members WHERE role = 'node' AND secret <> ''"))
         {
-            auto answer = ansekai::network::homes::call_member(*row[0], "POST", "/api/network/rekey", push.dump(), "application/json",
-                                                               ansekai::network::homes::ticket("-", "-", *row[0], std::chrono::seconds(60)));
-
-            if (!answer || answer->status != 200)
-            {
-                std::cerr << *row[0] << " didn't take the new keys now, it asks for them by itself" << std::endl;
-            }
+            ansekai::network::push_keys_to(database, *row[0]);
         }
     }
 
@@ -1443,7 +1508,7 @@ namespace
 
             if (forget)
             {
-                database.query("INSERT INTO network_forgotten (member_key, name) SELECT member_key, name FROM network_members WHERE name = $1 AND member_key <> '' ON CONFLICT DO NOTHING", {name});
+                forget_key(database, name);
                 database.query("DELETE FROM network_members WHERE name = $1", {name});
             }
             else
@@ -1451,25 +1516,11 @@ namespace
                 take_out(database, name);
             }
 
-            database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::site::secrets::seal(ansekai::auth::random_token(kGossipKeyBytes)), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes))});
+            new_keys(database);
             transaction.commit();
         }
 
-        load_forgotten(database);
-        ansekai::site::load(database);
-        ansekai::network::homes::load_members(database);
-
-        if (forget)
-        {
-            ansekai::network::gossip::drop(name);
-        }
-        else
-        {
-            ansekai::network::gossip::forget(name);
-        }
-
-        ansekai::network::peers::drop(name);
-        push_keys(database);
+        after_out(database, name, forget);
 
         auto games = database.query("SELECT count(*) FROM games WHERE home = $1", {name});
 
@@ -1491,7 +1542,7 @@ namespace
             return error_response(409, "not_the_main");
         }
 
-        database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::site::secrets::seal(ansekai::auth::random_token(kGossipKeyBytes)), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes))});
+        new_keys(database);
         ansekai::site::load(database);
         push_keys(database);
 
@@ -1967,6 +2018,19 @@ void ansekai::network::certify_members(Database &database)
 }
 
 /**
+ * Give one node the keys
+ */
+void ansekai::network::push_keys_to(Database &database, const std::string &name)
+{
+    auto answer = homes::call_member(name, "POST", "/api/network/rekey", keys_json(database).dump(), "application/json", homes::ticket("-", "-", name, std::chrono::seconds(60)));
+
+    if (!answer || answer->status != 200)
+    {
+        std::cerr << name << " didn't take the new keys now, it asks for them by itself" << std::endl;
+    }
+}
+
+/**
  * Ask the main for the key of gossip
  */
 void ansekai::network::refresh_key(Database &database)
@@ -1990,6 +2054,7 @@ void ansekai::network::refresh_key(Database &database)
                  {"time", time},
                  {"proof", proof_of(settings->member_secret, settings->network_id, settings->node_name, time)},
                  {"memberKey", settings->member_public},
+                 {"office", ansekai::office::papers::shown()},
                  {"signature", settings->member_private.empty() ? "" : ansekai::auth::sign(settings->member_private, keys_text(settings->network_id, settings->node_name, time))}};
     auto [status, text] = post_json(url_of(*main.front()[0]) + "/api/network/key", body.dump());
     json answer = ansekai::core::parse_json(text);
@@ -2001,6 +2066,12 @@ void ansekai::network::refresh_key(Database &database)
     }
 
     if (status != 200 || !answer.is_object() || text_field(answer, "gossipKey").size() != kGossipKeyBytes * 2 || !answer.contains("removed") || !answer["removed"].is_array())
+    {
+        return;
+    }
+
+    // The name of the main may lead to its old machine for a while, whose keys are of before
+    if (!ansekai::office::papers::proven(answer.contains("office") ? answer["office"] : json(), answer_text(settings->node_name, time, text_field(answer, "gossipKey"), text_field(answer, "networkSecret"))))
     {
         return;
     }

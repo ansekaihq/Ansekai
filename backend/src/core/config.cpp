@@ -94,9 +94,15 @@ ansekai::core::Config ansekai::core::load_config()
     config.releases_path = env_or("ANSEKAI_RELEASES_PATH", "/opt/ansekai/releases");
     config.release_state_path = env_or("ANSEKAI_RELEASE_STATE", "/var/lib/ansekai-release");
     config.copies_path = env_or("ANSEKAI_COPIES_PATH", "/var/backups/ansekai-out");
+    config.copy_token_path = env_or("ANSEKAI_COPY_TOKEN", "/run/ansekai-copy.token");
+    config.root_path = env_or("ANSEKAI_ROOT_PATH", "/etc/ansekai");
+    config.life_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_LIFE_CHECK", "60")));
     config.admin_second_step = env_or("ANSEKAI_ADMIN_SECOND_STEP", "true") != "false";
     config.secret_key_path = env_or("ANSEKAI_SECRET_KEY_FILE", "/etc/ansekai/secret.key");
     config.release_keys_path = env_or("ANSEKAI_RELEASE_KEYS", "/etc/ansekai/release-keys.json");
+    config.root_key_path = env_or("ANSEKAI_ROOT_KEY", "/etc/ansekai/root.pub");
+    config.office_path = env_or("ANSEKAI_OFFICE_FILE", "/var/lib/ansekai/office.json");
+    config.office_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_OFFICE_CHECK", "60")));
     config.update_path = env_or("ANSEKAI_UPDATE_PATH", "/var/lib/ansekai/update");
     config.update_empty_seconds = std::max(1, std::stoi(env_or("ANSEKAI_UPDATE_EMPTY", "600")));
     config.os_updates_path = env_or("ANSEKAI_OS_UPDATES", "/var/lib/ansekai/os-updates.json");

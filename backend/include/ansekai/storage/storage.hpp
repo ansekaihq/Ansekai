@@ -22,6 +22,7 @@ namespace kura
 namespace ansekai::storage
 {
     inline constexpr std::string_view kBucket = "files"; // Every game shares it, a key starts with the id of its game
+    inline constexpr std::string_view kSiteBucket = "site"; // The files of the landing, apart from the ones of games: no plan and no sweep of theirs counts these
     inline constexpr std::size_t kMaxNameSize = 255;
     inline constexpr std::size_t kMaxFolderSize = 512;
     inline constexpr std::size_t kMaxFolderPart = 100;
@@ -96,7 +97,7 @@ namespace ansekai::storage
         TooManyFiles  // The player has as many files as the game allows, or the game as many as its plan
     };
 
-    // Open the store of the files, it runs before the server starts and throws std::runtime_error on failure
+    // Open the store of the files, it runs before the server starts and throws std::runtime_error on failure, also while another program has it open
     void open(const std::string &path);
 
     // Get the store of the files

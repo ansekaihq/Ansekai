@@ -55,7 +55,7 @@ CREATE TABLE office.log_batches (
     lines BIGINT NOT NULL,
     bytes BIGINT NOT NULL,
     chain TEXT NOT NULL,
-    away_since TIMESTAMPTZ                             -- The log wasn't on from here to `at`, what changed then isn't in it
+    away_since TIMESTAMPTZ                             -- The log wasn't on from here to `at`, what changed then isn't in it. With lines it was on and couldn't write so many
 );
 
 -- What the tables must look like after all lines: for every row how often it is there and a sum over its columns, none of its values. Each night the

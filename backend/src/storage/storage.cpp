@@ -17,6 +17,10 @@
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <filesystem>
 #include <cctype>
@@ -122,6 +126,18 @@ namespace
  */
 void ansekai::storage::open(const std::string &path)
 {
+    // Two programs on one store write over each other, like a server and a program that brings the files of a copy back. The folder stays locked until this
+    // process is gone, however it ends
+    std::error_code error;
+    std::filesystem::create_directories(path, error);
+    int folder = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+    if (folder >= 0 && ::flock(folder, LOCK_EX | LOCK_NB) != 0)
+    {
+        ::close(folder);
+        throw std::runtime_error("the file store in " + path + " is open in another program, like in a server that still runs");
+    }
+
     tsunagi::Loop loop({.entries = 64});
 
     auto store = wait_for<std::shared_ptr<kura::Store>>(loop, [&path, &loop](kura::Callback<std::shared_ptr<kura::Store>> done)

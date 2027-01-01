@@ -148,6 +148,10 @@ Answer ansekai::billing::paddle::call_in(const std::string &environment, std::st
     if (parsed.is_object())
     {
         answer.body = answer.status / 100 == 2 ? parsed.value("data", json(nullptr)) : parsed.value("error", json(nullptr));
+
+        const json pages = parsed.contains("meta") && parsed["meta"].is_object() ? parsed["meta"].value("pagination", json(nullptr)) : json(nullptr);
+
+        answer.more = pages.is_object() && pages.value("has_more", json(false)) == json(true);
     }
 
     if (answer.status / 100 != 2)

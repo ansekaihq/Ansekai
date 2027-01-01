@@ -579,10 +579,28 @@ std::vector<const Table *> ansekai::office::keeper::not_compared(Database &datab
  */
 int64_t ansekai::office::keeper::lost(Database &database)
 {
-    auto rows = ask(database, "WITH s AS MATERIALIZED (SELECT last_value + is_called::int AS at FROM office.log_lost), before AS MATERIALIZED (SELECT lost FROM office.log_word) "
-                               "UPDATE office.log_word w SET lost = s.at FROM s, before WHERE w.lost <> s.at RETURNING w.lost - before.lost");
+    Step step(database);
 
-    return rows.empty() ? 0 : std::stoll(*rows.front()[0]);
+    if (*ask(database, kAlone).front()[0] != "t")
+    {
+        return 0;
+    }
+
+    auto rows = ask(database, "WITH s AS MATERIALIZED (SELECT last_value + is_called::int AS at FROM office.log_lost), before AS MATERIALIZED (SELECT lost, seen_at FROM office.log_word) "
+                               "UPDATE office.log_word w SET lost = s.at FROM s, before WHERE w.lost <> s.at RETURNING w.lost - before.lost, before.seen_at");
+
+    if (rows.empty())
+    {
+        return 0;
+    }
+
+    // The place stands in the log itself: whoever looks for something of that time reads that not all of it is there
+    ask(database, "INSERT INTO office.log_batches (batch, number, lines, bytes, chain, away_since) SELECT batch + 1, $1, $2, 0, encode(sha256(convert_to(chain || ' lost', 'UTF8')), 'hex'), $3 "
+                   "FROM office.log_batches ORDER BY batch DESC LIMIT 1",
+                   {std::to_string(ansekai::office::number(database)), rows.front()[0], rows.front()[1]});
+    step.transaction.commit(kAnswer);
+
+    return std::stoll(*rows.front()[0]);
 }
 
 /**

@@ -58,7 +58,7 @@ namespace ansekai::office::keeper
     // Tables that weren't compared since `since`, a moment as PostgreSQL reads it
     std::vector<const Table *> not_compared(db::Database &database, const std::string &since);
 
-    // Lines the triggers couldn't write since the last time this was asked
+    // Lines the triggers couldn't write since their time was lengthened last. The log keeps where it was
     int64_t lost(db::Database &database);
 
     struct Room

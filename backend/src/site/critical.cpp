@@ -8,6 +8,7 @@
 #include "ansekai/core/json.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/peers.hpp"
+#include "ansekai/office/round.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <algorithm>
@@ -252,7 +253,9 @@ namespace
         }
 
         // Known before anybody looks for a code of the app
-        if (is_member(asked.database, name))
+        bool member = is_member(asked.database, name);
+
+        if (member && !flag_field(asked.body, "again").value_or(false))
         {
             return refused(409, "name_taken");
         }
@@ -262,7 +265,14 @@ namespace
             return refused(409, "name_removed");
         }
 
-        return std::vector<std::string>{asked.say("Make a code that lets the server " + in_quotes(name) + " join the network", in_quotes(name) + " sunucusunu ağa alacak bir kod üret")};
+        std::vector<std::string> words = {asked.say("Make a code that lets the server " + in_quotes(name) + " join the network", in_quotes(name) + " sunucusunu ağa alacak bir kod üret")};
+
+        if (member)
+        {
+            words.push_back(asked.say("The keys it has now open nothing from then on, it is out until it joins with the code", "Şu anki anahtarları o andan sonra hiçbir şeyi açmaz, kodla katılana kadar ağın dışında"));
+        }
+
+        return words;
     }
 
     Words renew_keys(const Asked &asked)
@@ -448,6 +458,51 @@ namespace
         }
 
         return words;
+    }
+
+    // What a press after a main came back can do to money and to accounts. Looking everything up again does nothing by itself
+    bool decides_office(const json &body, const Settings &)
+    {
+        std::string action = text_field(body, "action");
+
+        return action == "charge" || action == "send" || action == "ours" || action == "theirs";
+    }
+
+    Words decide_office(const Asked &asked)
+    {
+        std::string action = text_field(asked.body, "action");
+        std::string id = text_field(asked.body, "id");
+        std::string server = text_field(asked.body, "server");
+
+        if (action == "charge")
+        {
+            return std::vector<std::string>{asked.say("Let charges go out again", "Ücretler yeniden alınmaya başlasın"),
+                                            asked.say("A payment that couldn't be compared may be taken once more", "Karşılaştırılamayan bir ödeme bir kez daha alınabilir")};
+        }
+
+        if (action == "send")
+        {
+            auto account = ansekai::office::round::account_of_charge(asked.database, id);
+
+            return account ? Words(std::vector<std::string>{asked.say("Charge " + *account + " again, charge " + id, *account + " hesabından " + id + " numaralı ücreti yeniden al"),
+                                                            asked.say("Only when the machine of before is off for good", "Yalnızca önceki makine kalıcı olarak kapalıysa")})
+                           : refused(404, "charge_not_found");
+        }
+
+        auto account = id.empty() ? std::nullopt : account_of(asked.database, id);
+
+        if (action == "ours" && id.empty() && is_member(asked.database, server))
+        {
+            return std::vector<std::string>{asked.say("Keep every account as it is on this server, whatever " + server + " says", server + " ne derse desin bütün hesaplar bu sunucudaki gibi kalsın")};
+        }
+
+        if (!account)
+        {
+            return refused(404, "account_not_found");
+        }
+
+        return std::vector<std::string>{action == "ours" ? asked.say("Keep the account " + *account + " as it is on this server", *account + " hesabı bu sunucudaki gibi kalsın")
+                                                         : asked.say("Take the hold and the limit of the account " + *account + " over from the other server", *account + " hesabının engelini ve limitini diğer sunucudan al")};
     }
 
     Words change_rollout(const Asked &asked)
@@ -1025,6 +1080,7 @@ namespace
         {"/api/admin/network/transport", Kind::Critical, change_transport},
         {"/api/admin/network/games", Kind::Critical, take_games},
         {"/api/admin/network/rollout", Kind::Critical, change_rollout},
+        {"/api/admin/network/office", Kind::Sometimes, decide_office, decides_office},
         {"/api/admin/network/uninvite", Kind::Plain},
         {"/api/admin/network/usage/decide", Kind::Critical},
         {"/api/admin/setup", Kind::Critical, change_setup},

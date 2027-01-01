@@ -20,7 +20,7 @@ using ansekai::office::Table;
 constexpr auto kTables = std::to_array<Table>({
     // The site, typed by the admin. The columns apart are this server's own or change by themselves
     {"site_settings", Belongs::Both, Kept::Rows, Back::Changes, "id",
-     "setup_done role node_name region certificate member_secret member_private member_public gossip_incarnation status_checked_at aws_costs_checked_at "
+     "setup_done role node_name region life certificate member_secret member_private member_public gossip_incarnation status_checked_at aws_costs_checked_at "
      "aws_costs_problem ready_mail_checked_at ready_mail_checked_for ready_mail_strangers_at ready_mail_counts_from",
      "ticket_private network_secret gossip_key scylla_password alerts admin_path", "network_id ticket_public payments_enabled paddle_environment unlimited"},
     {"plans", Belongs::Both, Kept::Rows, Back::Rows, "id"},

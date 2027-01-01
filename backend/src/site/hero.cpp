@@ -36,12 +36,12 @@ using ansekai::http::Request;
 using ansekai::http::Response;
 using ansekai::http::RouteMode;
 using ansekai::http::StreamContext;
+using ansekai::storage::kSiteBucket;
 using nlohmann::json;
 
 /**
  * Constants
  */
-constexpr std::string_view kSiteBucket = "site"; // Apart from the files of games, no plan and no sweep of theirs counts these
 constexpr std::size_t kMaxVideo = 16 * 1024 * 1024;
 constexpr std::size_t kMaxPicture = 2 * 1024 * 1024;
 constexpr std::size_t kMaxScenes = 20;

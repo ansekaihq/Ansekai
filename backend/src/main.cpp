@@ -29,6 +29,7 @@
 #include "ansekai/network/copies.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
+#include "ansekai/network/life.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/releases.hpp"
 #include "ansekai/network/rollouts.hpp"
@@ -37,6 +38,9 @@
 #include "ansekai/network/updating.hpp"
 #include "ansekai/oauth/oauth.hpp"
 #include "ansekai/office/log.hpp"
+#include "ansekai/office/papers.hpp"
+#include "ansekai/office/restore.hpp"
+#include "ansekai/office/round.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/players/stopped.hpp"
@@ -53,6 +57,7 @@
 #include "ansekai/site/notify.hpp"
 #include "ansekai/site/operations.hpp"
 #include "ansekai/site/site.hpp"
+#include "ansekai/storage/objects.hpp"
 #include "ansekai/storage/routes.hpp"
 #include "ansekai/storage/storage.hpp"
 #include "ansekai/usage/costs.hpp"
@@ -129,8 +134,14 @@ namespace
         std::cerr << "ansekai                       runs the server, its settings come from the environment\n"
                      "ansekai --migrate [folder]    brings the database to this build and ends, release.sh does it before a release takes over\n"
                      "ansekai --admin-code          prints a code for what waits on the admin side, for when its mail doesn't arrive\n"
-                     "ansekai --undo ...            takes back what went or changed in a table of the main, it shows all of it first and asks\n"
-                     "ansekai --forget <account>    makes the log of changes forget an account that was deleted for its owner\n";
+                     "ansekai --undo ...            takes back what went or changed in a table of the main, it shows what it would do first and asks\n"
+                     "ansekai --forget <account>    makes the log of changes forget an account that was deleted for its owner\n"
+                     "ansekai --office              says which main this network has, as JSON\n"
+                     "ansekai --gap                 on a main that was replaced: lists what was made there since the copy\n"
+                     "ansekai --gap <file> [1,4]    on the main of now: says what of that list is missing here, and takes over the lines that are named\n"
+                     "ansekai --after-restore       makes a database that came out of a copy ready for its first start, restore.sh does it with the server stopped\n"
+                     "ansekai --objects             gives only the files of the store to ansekai-backup, for the last copy of a server that was stopped to be moved\n"
+                     "ansekai --put-objects         takes the files of a copy from stdin into the store, restore.sh does it before the first start\n";
 
         return 2;
     }
@@ -159,27 +170,17 @@ namespace
         }
     }
 
-    // Work on the database of the installed server from a shell. Whoever runs this reads the settings of the server and could change the database as well
+    // Work of the installed program from a shell. systemd gives the server its settings, a shell has only the file they are in. Whoever runs this reads them, and
+    // could change the database and open the files as well
     template <typename Work>
     int from_shell(const char *failed, Work work)
     {
         try
         {
-            // systemd gives the server this file, a shell of root has only the file itself
             ansekai::core::load_env_file(kInstalledSettings);
             ansekai::core::load_env_file(ANSEKAI_SOURCE_DIR "/.env");
 
-            ansekai::core::Config config = ansekai::core::load_config();
-
-            if (config.database_url.empty())
-            {
-                std::cerr << "no DATABASE_URL, run it as root on the main server: it reads " << kInstalledSettings << std::endl;
-                return 1;
-            }
-
-            ansekai::db::configure(config.database_url, std::chrono::seconds(config.database_timeout_seconds));
-
-            return work(ansekai::db::thread_connection());
+            return work(ansekai::core::load_config());
         }
         catch (const std::exception &error)
         {
@@ -187,6 +188,25 @@ namespace
 
             return 1;
         }
+    }
+
+    // The same with the database of the server
+    template <typename Work>
+    int on_database(const char *failed, Work work)
+    {
+        return from_shell(failed, [&](const ansekai::core::Config &config)
+        {
+            if (config.database_url.empty())
+            {
+                std::cerr << "no DATABASE_URL, run it as root on the server: it reads " << kInstalledSettings << std::endl;
+                return 1;
+            }
+
+            ansekai::db::configure(config.database_url, std::chrono::seconds(config.database_timeout_seconds));
+            ansekai::site::secrets::configure(config.secret_key_path);
+
+            return work(ansekai::db::thread_connection());
+        });
     }
 
     // A code of the admin side without its mail
@@ -209,6 +229,41 @@ namespace
                   << (waiting->minutes == 1 ? " minute" : " minutes") << ", the code of the mail stopped working" << std::endl;
 
         return 0;
+    }
+
+    int office_state(ansekai::db::Database &database)
+    {
+        std::cout << ansekai::office::papers::said(database).dump() << std::endl;
+
+        return 0;
+    }
+
+    Response closed_response()
+    {
+        return {.status = 503, .body = R"({"error":"office","status":"closed"})"};
+    }
+
+    // Another machine is the main. This one only says so to whoever asks, until root makes something else of it: no job, no mail, no charge and no order. It
+    // answers all the same, a server that is silent would be started again and again
+    int serve_closed(const ansekai::core::Config &config, const std::string &why, sigset_t stop_signals)
+    {
+        ansekai::http::Server server({.address = config.address, .port = config.port, .socket_quiet = std::chrono::seconds(config.socket_quiet), .address_limit = config.address_limit,
+                                      .tls_certificate = "", .tls_key = "", .tls_address = "", .tls_port = 0});
+
+        server.router().set_gate([](const Request &) -> std::optional<Response> { return closed_response(); });
+
+        std::jthread([stop_signals]
+        {
+            int received = 0;
+
+            sigwait(&stop_signals, &received);
+            std::_Exit(EXIT_SUCCESS);
+        }).detach();
+
+        std::cout << "closed on http://" << config.address << ":" << config.port << ", " << why << std::endl;
+        server.run();
+
+        return EXIT_FAILURE;
     }
 
     // Whose code ran when the server died. The code of a game it died with twice in a day rests here, and an account whose games did it three times with
@@ -239,23 +294,46 @@ namespace
 int main(int argc, char **argv)
 {
     std::vector<std::string> words(argv + 1, argv + argc);
+    std::string option = words.empty() ? "" : words.front();
 
-    if (words.size() == 1 && words.front() == "--admin-code")
+    if (words.size() == 1 && option == "--admin-code")
     {
-        return from_shell("no code", admin_code);
+        return on_database("no code", admin_code);
     }
 
-    if (!words.empty() && (words.front() == "--undo" || words.front() == "--forget"))
+    if (option == "--undo" || option == "--forget")
     {
-        auto work = words.front() == "--undo" ? ansekai::office::log::undo : ansekai::office::log::forget;
+        auto work = option == "--undo" ? ansekai::office::log::undo : ansekai::office::log::forget;
 
-        return from_shell("it stopped, run it again and it goes on with what is left", [&](ansekai::db::Database &database) { return work(database, {words.begin() + 1, words.end()}); });
+        return on_database("it stopped, run it again and it goes on with what is left", [&](ansekai::db::Database &database) { return work(database, {words.begin() + 1, words.end()}); });
+    }
+
+    if (words.size() == 1 && option == "--office")
+    {
+        return on_database("the office can't be read", office_state);
+    }
+
+    if (words.size() == 1 && option == "--after-restore")
+    {
+        return from_shell("the settings can't be read", [](const ansekai::core::Config &config) { return ansekai::office::restore::after(config, ANSEKAI_SOURCE_DIR "/migrations"); });
+    }
+
+    if (words.size() <= 3 && option == "--gap")
+    {
+        words.resize(3);
+
+        return from_shell("the settings can't be read", [&](const ansekai::core::Config &config) { return ansekai::office::restore::gap(config, words[1], words[2]); });
+    }
+
+    if (words.size() == 1 && (option == "--objects" || option == "--put-objects"))
+    {
+        return from_shell("the files of the store", option == "--objects" ? ansekai::storage::objects::serve : ansekai::storage::objects::put);
     }
 
     // An option this build doesn't know must not start a server beside the one that runs
-    if (argc > 1)
+    if (!words.empty())
     {
-        return std::string_view(argv[1]) == "--migrate" && argc <= 3 ? migrate_only(argc == 3 ? argv[2] : ANSEKAI_SOURCE_DIR "/migrations") : usage();
+        return option == "--migrate" && words.size() <= 2 ? migrate_only(words.size() == 2 ? words[1] : ANSEKAI_SOURCE_DIR "/migrations") : usage();
     }
 
     // Every thread made from here on leaves SIGTERM and SIGINT to the one that waits for them
@@ -273,12 +351,19 @@ int main(int argc, char **argv)
         ansekai::core::Config config = ansekai::core::load_config();
         ansekai::http::set_frontend_secret(config.frontend_secret);
 
+        // Its database may be half a copy, or the one of a server that runs somewhere else
+        if (ansekai::network::life::set_aside(config))
+        {
+            return ansekai::network::life::kOver;
+        }
+
         // Without it nobody is this machine: the setup can't open and a site that isn't public shows to no one
         if (config.frontend_secret.empty())
         {
             std::cerr << "ANSEKAI_FRONTEND_SECRET is empty: Caddy and the panel can't name their visitors, so no request is of this machine. install.sh writes it" << std::endl;
         }
 
+        ansekai::office::papers::configure(config);
         ansekai::network::protocol::read_release(config.release_state_path);
         ansekai::network::updating::configure(config);
         ansekai::network::configure(config);
@@ -292,14 +377,32 @@ int main(int argc, char **argv)
         ansekai::db::configure(config.database_url, std::chrono::seconds(config.database_timeout_seconds));
         // PostgreSQL may restart with the server, like after an update of it, the start waits for it instead of failing at once
         ansekai::db::wait_for_database(std::chrono::seconds(config.database_wait_seconds));
+        ansekai::site::secrets::configure(config.secret_key_path);
+
+        // A machine that wakes up after another one took its place stops here, before it changes its database, opens a port or does one of its jobs
+        ansekai::office::papers::start(ansekai::db::thread_connection());
+
+        if (std::string why = ansekai::office::papers::closed(); !why.empty())
+        {
+            return serve_closed(config, why, stop_signals);
+        }
+
         ansekai::db::run_migrations(ansekai::db::thread_connection(), ANSEKAI_SOURCE_DIR "/migrations", kMigrationsWait);
         ansekai::auth::load_plans(ansekai::db::thread_connection()); // First of all, the settings and the payments look plans up while they are read
         ansekai::site::set_second_step_required(config.admin_second_step);
-        ansekai::site::secrets::configure(config.secret_key_path);
         ansekai::site::secrets::seal_stored(ansekai::db::thread_connection());
         ansekai::site::load(ansekai::db::thread_connection());
         ansekai::network::start(ansekai::db::thread_connection(), config);
+
+        // The server may live on another machine by now. Nothing was charged, sent or answered yet
+        if (ansekai::network::life::over(ansekai::db::thread_connection()))
+        {
+            std::cout.flush();
+            std::_Exit(ansekai::network::life::kOver);
+        }
+
         ansekai::network::homes::load(ansekai::db::thread_connection());
+        ansekai::office::round::begin(ansekai::db::thread_connection());
         ansekai::billing::configure(config);
         ansekai::usage::member_store::configure(config.usage_dollars_an_hour);
         ansekai::site::alerts::configure(config);
@@ -333,7 +436,11 @@ int main(int argc, char **argv)
         });
 
         // Before setup only this machine is answered, a private site keeps the panel on it too
-        server.router().set_gate(ansekai::site::gate);
+        // A main that just heard of a newer one does nothing anymore in its last moments
+        server.router().set_gate([](const Request &request) -> std::optional<Response>
+        {
+            return ansekai::office::papers::is_closed() ? closed_response() : ansekai::site::gate(request);
+        });
 
         ansekai::site::add_routes(server.router(), config);
         ansekai::site::add_user_routes(server.router());
@@ -348,8 +455,11 @@ int main(int argc, char **argv)
         ansekai::network::add_routes(server.router(), config);
         ansekai::network::releases::add_routes(server.router(), config);
         ansekai::network::copies::add_routes(server.router(), config);
+        ansekai::network::life::add_routes(server.router());
         ansekai::network::rollouts::add_routes(server.router());
         ansekai::network::homes::add_routes(server.router());
+        ansekai::office::papers::add_routes(server.router());
+        ansekai::office::round::add_routes(server.router());
 
         // The panel of the main reaches games on other servers through their homes
         server.router().set_forward([](const Request &request)
@@ -376,6 +486,7 @@ int main(int argc, char **argv)
         ansekai::data::add_routes(server.router());
         ansekai::realtime::add_routes(server.router());
         ansekai::storage::add_routes(server.router());
+        ansekai::storage::objects::add_routes(server.router(), config);
         ansekai::cache::add_routes(server.router());
         ansekai::content::add_routes(server.router());
         ansekai::game_mail::add_routes(server.router());
@@ -523,6 +634,9 @@ int main(int argc, char **argv)
             // The main takes every release it signs to its nodes
             background(std::jthread([&config](std::stop_token stop) { ansekai::network::rollouts::run(stop, config); }));
 
+            // Another machine may be the main by now, and one that came back out of a copy catches up with what it missed
+            background(std::jthread([](std::stop_token stop) { ansekai::office::round::run(stop); }));
+
             // Members of the network watch each other, a server that isn't in one yet waits inside
             background(std::jthread([&config]
             {
@@ -571,6 +685,9 @@ int main(int argc, char **argv)
 
             // The bot of the alerts links the Telegram of developers
             background(std::jthread([](std::stop_token stop) { ansekai::site::notify::run_telegram(stop); }));
+
+            // This server may be brought back on another machine while this one was only cut off
+            background(std::jthread([&config](std::stop_token stop) { ansekai::network::life::run(stop, std::chrono::seconds(config.life_check_seconds)); }));
 
             // Matching, and rooms that run on other servers than their games
             background(std::jthread([](std::stop_token stop) { ansekai::rooms::network::run(stop); }));

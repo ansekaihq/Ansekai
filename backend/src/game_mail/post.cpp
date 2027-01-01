@@ -12,6 +12,7 @@
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
+#include "ansekai/office/papers.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
@@ -935,11 +936,12 @@ namespace
 
         while (!stop.stop_requested())
         {
-            bool ok = true;
+            // What the queue gives one server the other one never hears: a main that isn't sure to be the main leaves it alone
+            bool ok = ansekai::office::papers::may_send();
 
             try
             {
-                for (const ses::Event &event : ses::events(ok, stop))
+                for (const ses::Event &event : ok ? ses::events(ok, stop) : std::vector<ses::Event>())
                 {
                     hear(ansekai::db::thread_connection(), event);
                     ses::done(event);

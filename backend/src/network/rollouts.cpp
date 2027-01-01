@@ -6,6 +6,7 @@
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/protocol.hpp"
+#include "ansekai/office/papers.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <nlohmann/json.hpp>
@@ -570,7 +571,8 @@ void ansekai::network::rollouts::run(std::stop_token stop, const core::Config &c
         {
             auto settings = ansekai::site::settings();
 
-            if (settings->setup_done && settings->role == "main" && !settings->network_id.empty())
+            // Not while nobody says that this is the main: a release is an order to every node
+            if (settings->setup_done && settings->role == "main" && !settings->network_id.empty() && ansekai::office::papers::may_send())
             {
                 step(ansekai::db::thread_connection(), config);
             }

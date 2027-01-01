@@ -4,6 +4,8 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/http/router.hpp"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
 #include <stop_token>
 #include <string>
@@ -18,6 +20,15 @@ namespace ansekai::billing
     // Payments are on when Paddle has a key, a webhook secret and a price that is sold or was, and the admin didn't turn them off. Whether something can be bought
     // is another question: whoever has a subscription is heard and can cancel also when nothing is sold any more
     bool enabled();
+
+    // Take an event of Paddle, each once. Late is one the server before this one was told: its account heard of it then
+    void take_event(db::Database &database, const nlohmann::json &event, bool late = false);
+
+    // Did a checkout of this server give this customer to this account
+    bool from_checkout(const std::string &user_id, const std::string &customer, const std::string &proof);
+
+    // What came back of a charge, from the adjustments that are here
+    void count_refunds(db::Database &database, const std::string &transaction_id);
 
     // A plan or a price that is sold changed, what Paddle said of the prices is read again
     void sale_changed();

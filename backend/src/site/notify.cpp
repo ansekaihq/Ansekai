@@ -4,6 +4,7 @@
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/mail/mail.hpp"
+#include "ansekai/office/papers.hpp"
 #include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
 
@@ -399,7 +400,7 @@ void ansekai::site::notify::run_telegram(std::stop_token stop)
         {
             auto settings = ansekai::site::settings();
             auto &database = ansekai::db::thread_connection();
-            std::string token = settings->setup_done && settings->role == "main" ? bot_token(database) : "";
+            std::string token = settings->setup_done && settings->role == "main" && ansekai::office::papers::may_send() ? bot_token(database) : ""; // Telegram gives each message to one server alone
 
             if (!token.empty())
             {

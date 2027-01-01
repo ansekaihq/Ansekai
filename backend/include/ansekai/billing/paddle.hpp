@@ -16,6 +16,7 @@ namespace ansekai::billing::paddle
     {
         long status = 0;     // 0 when Paddle couldn't be reached
         nlohmann::json body; // data on success, error on failure, as Paddle sent them
+        bool more = false;   // Of a list: another page comes after the last id of this one
     };
 
     void configure(const core::Config &config);

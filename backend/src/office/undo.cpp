@@ -1,6 +1,9 @@
 #include "ansekai/office/log.hpp"
 
+#include "ansekai/core/json.hpp"
 #include "ansekai/office/tables.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -8,6 +11,7 @@
 #include <format>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <ranges>
 
@@ -29,7 +33,7 @@ using ansekai::office::Table;
  */
 constexpr std::chrono::milliseconds kStatement(10 * 60 * 1000); // Somebody sits in front of it and waits
 constexpr std::chrono::milliseconds kAnswer(kStatement + std::chrono::seconds(20));
-constexpr std::size_t kShown = 50;      // Rows on the screen, the others are counted
+constexpr std::size_t kShown = 50;      // Rows on the screen of those that went together, the others are counted
 constexpr std::size_t kShownValue = 100; // Letters of a value
 constexpr int kStepsShown = 20;
 
@@ -63,6 +67,7 @@ namespace
         std::string to;   // JSON of the columns it gets, the whole row when it is gone
         std::string from; // JSON of what those columns are now, empty for a row that is gone
         std::string kept; // JSON of the hashes that come back with the row
+        std::string way;  // The transactions it changed in, for each column it gets. A mistake is the same for all of its rows
     };
 
     struct Plan
@@ -243,7 +248,7 @@ namespace
                 continue;
             }
 
-            plan.back.push_back({*row[0], *row[1], "", *row[2]});
+            plan.back.push_back({*row[0], *row[1], "", *row[2], *row[3]});
 
             if (!std::ranges::contains(plan.steps, *row[3]))
             {
@@ -264,14 +269,15 @@ namespace
         std::ranges::copy(ansekai::office::words_of(table.marked), std::back_inserter(fixed));
         values.emplace_back(array_of(fixed));
 
-        for (const Row &row : ask(database, "WITH l AS (" + lines + "), c AS (SELECT l.key, e.name, (array_agg(l.was -> e.name ORDER BY l.id))[1] AS was, (array_agg(l.now -> e.name ORDER BY l.id DESC))[1] AS now "
+        for (const Row &row : ask(database, "WITH l AS (" + lines + "), c AS (SELECT l.key, e.name, (array_agg(l.was -> e.name ORDER BY l.id))[1] AS was, (array_agg(l.now -> e.name ORDER BY l.id DESC))[1] AS now, "
+                                             "string_agg(DISTINCT l.step::text, ' ' ORDER BY l.step::text) AS steps "
                                              "FROM l CROSS JOIN LATERAL jsonb_object_keys(l.now) e(name) WHERE l.op = 'u' AND NOT EXISTS (SELECT FROM l o WHERE o.key = l.key AND o.op <> 'u') GROUP BY 1, 2), "
                                              "d AS (SELECT c.*, n.row, n.row ? c.name AS there, c.name = ANY($5::text[]) AS stays, (n.row -> c.name) IS DISTINCT FROM c.now AS since "
                                              "FROM c JOIN " + now + " n ON n.key = c.key WHERE c.was IS DISTINCT FROM c.now) "
                                              "SELECT key::text, jsonb_object_agg(name, was) FILTER (WHERE there AND NOT stays AND NOT since)::text, "
                                              "jsonb_object_agg(name, now) FILTER (WHERE there AND NOT stays AND NOT since)::text, "
                                              "string_agg(name, ', ' ORDER BY name) FILTER (WHERE there AND stays), string_agg(name, ', ' ORDER BY name) FILTER (WHERE there AND since AND NOT stays), "
-                                             "bool_or(row ->> 'deleted_at' IS NOT NULL) FROM d GROUP BY key ORDER BY key::text",
+                                             "bool_or(row ->> 'deleted_at' IS NOT NULL), string_agg(name || ' ' || steps, ', ' ORDER BY name) FILTER (WHERE there AND NOT stays AND NOT since) FROM d GROUP BY key ORDER BY key::text",
                                              values))
         {
             std::string key = shown_value(*row[0]);
@@ -292,7 +298,7 @@ namespace
             }
             else if (row[1])
             {
-                plan.changed.push_back({*row[0], *row[1], *row[2], ""});
+                plan.changed.push_back({*row[0], *row[1], *row[2], "", *row[6]});
             }
         }
 
@@ -310,6 +316,20 @@ namespace
         }
     }
 
+    // The columns a row gets, as one text
+    std::string columns_of(const Change &change)
+    {
+        std::string columns;
+        const nlohmann::json row = ansekai::core::parse_json(change.to);
+
+        for (const auto &[name, value] : row.items())
+        {
+            columns += (columns.empty() ? "" : ", ") + name;
+        }
+
+        return columns;
+    }
+
     void print(Database &database, const Table &table, const std::string &title, const std::vector<Change> &changes)
     {
         if (changes.empty())
@@ -319,15 +339,32 @@ namespace
 
         std::cout << title << ", " << changes.size() << (changes.size() == 1 ? " row" : " rows") << "\n";
 
-        for (const Change &change : changes | std::views::take(kShown))
+        // A mistake changes many rows in one go, and those are counted. Who bought a plan in that time, lowered a limit or was banned did it in a transaction of its own:
+        // that row is always here, it isn't taken back unseen
+        std::map<std::string, std::vector<const Change *>> ways;
+
+        for (const Change &change : changes)
         {
-            std::cout << "   " << shown_value(change.key) << "\n";
-            print_columns(database, table, change);
+            auto &together = ways[change.way];
+
+            together.push_back(&change);
+
+            if (together.size() <= kShown)
+            {
+                std::cout << "   " << shown_value(change.key) << "\n";
+                print_columns(database, table, change);
+            }
         }
 
-        if (changes.size() > kShown)
+        for (const auto &[way, together] : ways)
         {
-            std::cout << "   and " << changes.size() - kShown << " more\n";
+            if (together.size() > kShown)
+            {
+                const Change &one = *together.front();
+
+                std::cout << "   and " << together.size() - kShown << " more that " << (one.from.empty() ? "went" : "changed") << " together with " << shown_value(one.key)
+                          << (one.from.empty() ? "" : ": " + shown_value(columns_of(one))) << "\n";
+            }
         }
     }
 
@@ -388,8 +425,9 @@ namespace
     }
 
     // Change a row back, only when it still is what was on the screen
-    std::string change_back(Database &database, const Table &table, const std::vector<Column> &columns, const Change &change)
+    std::string change_back(Database &database, const Asked &asked, const std::vector<Column> &columns, const Change &change)
     {
+        const Table &table = *asked.table;
         std::string place = ansekai::office::quoted(table.name);
         std::string set;
         std::string where;
@@ -412,12 +450,23 @@ namespace
         try
         {
             Transaction transaction(database);
+
+            // The database wrote down every plan of that time as one the account had. Use counts against the best plan of its month, so it would be free until then
+            if (table.name == "users" && ansekai::core::parse_json(change.to).contains("plan"))
+            {
+                ask(database, "DELETE FROM plan_history WHERE user_id = ($1::jsonb ->> 'id')::uuid AND since BETWEEN $2::timestamptz AND COALESCE($3::timestamptz, 'infinity')",
+                    {change.key, asked.from, asked.until.empty() ? Value() : Value(asked.until)});
+            }
+
             auto done = ask(database, std::format("UPDATE public.{0} r SET {1} FROM jsonb_populate_record(NULL::public.{0}, $1::jsonb) k, jsonb_populate_record(NULL::public.{0}, $2::jsonb) v WHERE {2}"
                                                    "(SELECT bool_and((to_jsonb(x) -> e.key) IS NOT DISTINCT FROM e.value) FROM (SELECT {3}) x, jsonb_each($3::jsonb) e) RETURNING 1",
                                                    place, set, where, row_of(table, columns, "r")),
                                        {change.key, change.to, change.from});
 
-            transaction.commit(kAnswer);
+            if (!done.empty())
+            {
+                transaction.commit(kAnswer);
+            }
 
             return done.empty() ? "it changed since you looked" : "";
         }
@@ -462,18 +511,26 @@ namespace
     // Moments of the log that matter to somebody who looks for something in it
     void print_reach(Database &database, const Asked &asked)
     {
-        auto oldest = ask(database, "SELECT " ANSEKAI_MOMENT("min(at)") ", min(at) > $1::timestamptz FROM " ANSEKAI_LINES " l", {asked.from}).front();
+        auto oldest = ask(database, "SELECT " ANSEKAI_MOMENT("min(at)") ", min(at) > $1::timestamptz FROM (SELECT at FROM " ANSEKAI_LINES " l UNION ALL SELECT at FROM office.log_batches) o", {asked.from}).front();
 
         if (oldest[0] && oldest[1] == "t")
         {
             std::cout << "The log reaches back to " << *oldest[0] << " UTC, what happened before that isn't in it.\n";
         }
 
-        for (const Row &row : ask(database, "SELECT " ANSEKAI_MOMENT("away_since") ", " ANSEKAI_MOMENT("at") " FROM office.log_batches WHERE away_since IS NOT NULL AND at >= $1::timestamptz "
+        for (const Row &row : ask(database, "SELECT " ANSEKAI_MOMENT("away_since") ", " ANSEKAI_MOMENT("at") ", lines > 0 FROM office.log_batches WHERE away_since IS NOT NULL AND at >= $1::timestamptz "
                                              "AND away_since <= COALESCE($2::timestamptz, 'infinity') ORDER BY batch",
                                              {asked.from, asked.until.empty() ? Value() : Value(asked.until)}))
         {
-            std::cout << "The log wasn't on from " << *row[0] << " to " << *row[1] << " UTC, what happened then isn't in it.\n";
+            std::cout << (*row[2] == "t" ? "The log lost lines between " + *row[0] + " and " + *row[1] + " UTC, not everything that happened then is in it.\n"
+                                         : "The log wasn't on from " + *row[0] + " to " + *row[1] + " UTC, what happened then isn't in it.\n");
+        }
+
+        // It is off right now, and the place where it was away is only written down once it begins again
+        for (const Row &row : ask(database, "SELECT " ANSEKAI_MOMENT("seen_at") ", why FROM office.log_word WHERE until <= clock_timestamp() AND seen_at <= COALESCE($1::timestamptz, 'infinity')",
+                                             {asked.until.empty() ? Value() : Value(asked.until)}))
+        {
+            std::cout << "The log isn't on since " << *row[0] << " UTC, what happened after that isn't in it." << (row[1]->empty() ? "" : " " + shown_value(*row[1]) + ".") << "\n";
         }
     }
 
@@ -688,7 +745,7 @@ int ansekai::office::log::undo(Database &database, const std::vector<std::string
 
     for (const Change &change : plan.changed)
     {
-        keep(change, change_back(database, *asked.table, columns, change));
+        keep(change, change_back(database, asked, columns, change));
     }
 
     std::cout << "\nDone, " << done << (done == 1 ? " row is" : " rows are") << " as before.\n";
