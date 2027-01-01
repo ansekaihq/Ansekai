@@ -545,6 +545,7 @@ def walk_bodies(admin):
         "network/usage/decide": ({"server": name, "account": user, "kind": month, "dollars": 512.4, "through": True}, "$512.40", None),
         "network/games": ({"name": name, "takes": False}, name, None),
         "network/rollout": ({"action": "skip", "name": name}, "9.9.9", None),
+        "network/office": ({"action": "theirs", "id": user}, "dev@example.com", {"action": "again"}),
         "setup": ({"language": "en", "public": True, "landing": True, "region": "Mars", "name": "x"}, "Mars", None),
         "users/hold": ({"userId": user, "status": "banned", "reason": "Because"}, "dev@example.com", None),
         "users/gift": ({"userId": user, "plan": "live", "months": 3}, "dev@example.com", None),

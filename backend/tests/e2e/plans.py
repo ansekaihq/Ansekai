@@ -349,6 +349,8 @@ def test_plan_checkouts(admin, path):
 
             # What comes in until the month ends goes by what each one pays
             expected = lambda: json.loads(call("GET", "/api/admin/revenue", cookie=admin, extra=page.head)[2])["expected"]["renewalsCents"]
+            # On the first of a long month its thirty days end in the same one
+            main_sql("UPDATE billing_subscriptions SET period_ends_at = date_trunc('month', now()) + interval '1 month 2 days' WHERE id = 'sub_early'")
             already = expected()
             main_sql("UPDATE billing_subscriptions SET period_ends_at = date_trunc('month', now()) + interval '1 month' - interval '1 second' WHERE id = 'sub_early'")
             check(expected() == already + 900, f"the price of the subscription, not the one of now, got {expected()} after {already}")
@@ -735,6 +737,9 @@ def test_plans_older_node(admin, path):
 
     if not binary:
         print("skipped plans on a node of an older release: no E2E_OLDER_NODE")
+        return
+    if os.path.exists(f"{os.environ['E2E_OLDER_NODE_DIR']}/migrations/211_plans.sql"):
+        print("skipped plans on a node of an older release: the one of E2E_OLDER_NODE knows them")
         return
 
     head = {"X-Ansekai-Admin": path}

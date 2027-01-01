@@ -270,6 +270,11 @@ def test_watchdog():
 def test_telegram(admin, path):
     head = {"X-Ansekai-Admin": path}
     developer = new_account("telegram.developer@example.com")
+
+    # The bot rests while no other server says that this one is the main. The nodes of the tests before are off, so the admin takes them out like in a real network
+    for name in main_sql("SELECT name FROM network_members WHERE role = 'node'").split():
+        forget_member(admin, path, name)
+
     call("POST", "/api/admin/alerts", {"telegramToken": TOKEN, "telegramChat": "-100123"}, cookie=admin, extra=head)
 
     def account(path_, body=None):

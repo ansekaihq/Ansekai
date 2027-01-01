@@ -9,8 +9,8 @@ name: Backend
 on:
   push:
     branches: [main]
-    # The last three of deploy are read or run by the tests
-    paths: ["backend/**", "frontend/**", "deploy/install.sh", "deploy/release.sh", "deploy/README.md", "deploy/scripts/copies.py", ".github/workflows/backend.yml", ".github/scripts/backend-ci.sh", ".github/scripts/e2e-requirements.txt"]
+    # The last four of deploy are read or run by the tests
+    paths: ["backend/**", "frontend/**", "deploy/install.sh", "deploy/release.sh", "deploy/paper.sh", "deploy/scripts/backup.sh", "deploy/scripts/copies.py", ".github/workflows/backend.yml", ".github/scripts/backend-ci.sh", ".github/scripts/e2e-requirements.txt"]
   pull_request:
     paths: ["frontend/**", ".github/workflows/backend.yml"]
   schedule:
@@ -61,11 +61,16 @@ jobs:
           npx tsc --noEmit -p .
           npx eslint .
 
+  # The tests are too many for one job. Which ones a part plays stands in backend/tests/e2e/groups.py, tests by name need no parts
   e2e:
-    name: Server and end to end tests
+    name: Server and end to end tests${{ !inputs.tests && format(', part {0}', matrix.part) || '' }}
     if: github.event_name != 'pull_request' && github.event.schedule != '41 3 * * 0'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.tests && '["1/1"]' || '["1/3", "2/3", "3/3"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,7 +114,7 @@ jobs:
           path: Ansekai/SDKs/web
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      # The libraries, Node.js and ccache stay between runs, a run that changed little builds little
+      # The libraries, Node.js and ccache stay between runs, a run that changed little builds little. All parts build the same, the first one that is done keeps it
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci
@@ -125,8 +130,9 @@ jobs:
       - name: Build and test
         env:
           E2E_TESTS: ${{ inputs.tests }}
+          E2E_PART: ${{ matrix.part }}
         run: |
-          docker run --rm --network host --security-opt seccomp=unconfined -e E2E_TESTS -v "$GITHUB_WORKSPACE:/work" -v /var/run/docker.sock:/var/run/docker.sock \
+          docker run --rm --network host --security-opt seccomp=unconfined -e E2E_TESTS -e E2E_PART -v "$GITHUB_WORKSPACE:/work" -v /var/run/docker.sock:/var/run/docker.sock \
             "$DEBIAN_IMAGE" bash /work/Ansekai/.github/scripts/backend-ci.sh e2e
 
       - name: Logs of ScyllaDB
@@ -178,16 +184,17 @@ jobs:
           path: findings/
 
   sanitizers:
-    name: End to end tests under ${{ matrix.name }}
+    name: End to end tests under ${{ matrix.sanitizer.name }}, part ${{ matrix.part }}
     if: github.event.schedule == '41 3 * * 0' || (github.event_name == 'workflow_dispatch' && !inputs.tests)
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        include:
+        sanitizer:
           - { mode: tsan, name: ThreadSanitizer }
           - { mode: asan, name: AddressSanitizer and UndefinedBehaviorSanitizer }
+        part: ["1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -219,8 +226,8 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci
-          key: backend-${{ matrix.mode }}-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
-          restore-keys: backend-${{ matrix.mode }}-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-
+          key: backend-${{ matrix.sanitizer.mode }}-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
+          restore-keys: backend-${{ matrix.sanitizer.mode }}-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-
 
       # ThreadSanitizer can't map its shadow memory with the 32 random bits of the address space newer kernels use
       - name: Room for ThreadSanitizer
@@ -232,13 +239,15 @@ jobs:
           docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 "$SCYLLA_IMAGE" --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
 
       - name: Build and test
+        env:
+          E2E_PART: ${{ matrix.part }}
         run: |
-          docker run --rm --network host --security-opt seccomp=unconfined -v "$GITHUB_WORKSPACE:/work" -v /var/run/docker.sock:/var/run/docker.sock \
-            "$DEBIAN_IMAGE" bash /work/Ansekai/.github/scripts/backend-ci.sh ${{ matrix.mode }}
+          docker run --rm --network host --security-opt seccomp=unconfined -e E2E_PART -v "$GITHUB_WORKSPACE:/work" -v /var/run/docker.sock:/var/run/docker.sock \
+            "$DEBIAN_IMAGE" bash /work/Ansekai/.github/scripts/backend-ci.sh ${{ matrix.sanitizer.mode }}
 
       - name: Keep what was found
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.mode }}-findings
+          name: ${{ matrix.sanitizer.mode }}-findings-${{ strategy.job-index }}
           path: findings/

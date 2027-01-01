@@ -69,6 +69,10 @@ class Member:
                 member.requests.append(f"{self.command} {self.path}")
                 answer = member.answer_body(self.path, body) if member.answer_body else member.answer(self.path)
 
+                # It plays a release that knows nothing of the number of a main
+                if self.path == "/api/network/office/state":
+                    answer = (404, [("Content-Type", "application/json")], b'{"error":"not_found"}')
+
                 if answer is None:
                     return self.endless()
 
@@ -746,6 +750,11 @@ def test_forgotten_member(admin, path):
                 "invite": join_code(admin, path).split(":")[2], "name": member.name, "region": "Faraway", "gossipPort": member.port + 5}
         return call("POST", "/api/network/join", body)
 
+    def lives():
+        member.incarnation += 1
+        time.sleep(1.5)
+        return status() == "alive"
+
     try:
         wait_for(lambda: status() == "alive" and any(message["t"] == "ack" for _, message in member.packets), "the main hears the member")
 
@@ -770,14 +779,20 @@ def test_forgotten_member(admin, path):
 
             seen = status()
             time.sleep(0.2)
+            # Who waits for the row of a member holds nothing that everything else on the main needs
+            free = bool(forgotten) or main_sql("SELECT count(*) FROM (SELECT 1 FROM site_settings FOR UPDATE SKIP LOCKED) free") == "1"
             holder.stdin.close()
             holder.wait()
             forget.join()
+            check(free, "the settings are free meanwhile")
 
             if forgotten != [503]:
                 break
 
+            # The main may have seen it go all the same, and may be about to for a ping from its silence. A server that hears it is in doubt says with a higher
+            # number that it lives, as often as it hears it
             member.quiet = False
+            wait_for(lives, "the main hears the member again")
 
         check(forgotten == [200] and seen == "suspect", f"the main saw it go while the admin forgot it, got {forgotten} and {seen}")
         time.sleep(1)
@@ -1762,7 +1777,8 @@ def test_lost_answers(admin, path):
             return int(main_sql(f"SELECT COALESCE(sum(ticks), 0) FROM loop_usage WHERE game_id = '{game}'"))
 
         rate = int(main_sql(f"SELECT tick_rate FROM rooms WHERE id = '{room}'"))
-        main_sql(f"UPDATE rooms SET created_at = now() - interval '1 hour', beat_at = now() - interval '1 minute' WHERE id = '{room}'")
+        # Less than the half minute after which the main closes a room nobody tells about
+        main_sql(f"UPDATE rooms SET created_at = now() - interval '1 hour', beat_at = now() - interval '20 seconds' WHERE id = '{room}'")
         check(beat(5 * rate, 5 * rate) == 200, "a beat")
         check(beat(5 * rate, 5 * rate) == 200 and beat(6 * rate, 6 * rate) == 200, "the same use twice more, then with a little on top")
         wait_for(lambda: ticks() >= 6 * rate, "it is counted")
@@ -1918,7 +1934,8 @@ def test_home_starts_again(admin, path):
         game, key, (player,), panel = far_game(admin, "Starts Again")
         room = open_far(panel)
         rate = int(main_sql(f"SELECT tick_rate FROM rooms WHERE id = '{room}'"))
-        main_sql(f"UPDATE rooms SET created_at = now() - interval '1 hour', beat_at = now() - interval '1 minute' WHERE id = '{room}'")
+        # Less than the half minute after which the main closes a room nobody tells about
+        main_sql(f"UPDATE rooms SET created_at = now() - interval '1 hour', beat_at = now() - interval '20 seconds' WHERE id = '{room}'")
 
         def trip(number, *writes):
             body = {"game": game, "trip": {"from": "one", "number": number}, "changes": [], "reads": [], "calls": [], "leases": [],

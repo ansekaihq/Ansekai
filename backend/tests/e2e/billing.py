@@ -47,7 +47,7 @@ USAGE_PRODUCT = "pro_usage"
 # What the server asked the Paddle of the tests, the tests read it back
 paddle = {"customers": {}, "transactions": [], "subscriptions": {}, "patches": [], "charges": [], "portals": [], "notifications": [], "replays": [], "calls": [],
           "charge_answer": "ok", "charged": [], "refusing": set(), "answering": threading.Event(), "holding": "/prices/", "looked_up": [], "no_products": False,
-          "links": {}, "links_asked": []}
+          "links": {}, "links_asked": [], "events": [], "customer_data": {}, "events_away": False, "events_refused": False}
 paddle["answering"].set()  # Cleared, calls under the path of holding are taken and never answered
 KEYS = ("Bearer pdl_sdbx_apikey_test", "Bearer pdl_live_apikey_test")
 ids = itertools.count(1)
@@ -82,7 +82,10 @@ def stamp(moment=None):
 
 # What the checkout of an account carries: the server gives it the proof that this customer is of this account
 def carried(customer):
-    user = main_sql(f"SELECT user_id FROM billing_customers WHERE customer_id = '{customer}'")
+    return carried_by(main_sql(f"SELECT user_id FROM billing_customers WHERE customer_id = '{customer}'"), customer)
+
+
+def carried_by(user, customer):
     return {"user_id": user, "proof": hmac.new(WEBHOOK_SECRET.encode(), f"checkout:{user}:{customer}".encode(), hashlib.sha256).hexdigest()}
 
 
@@ -106,8 +109,8 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def answer(self, status, data):
-        body = json.dumps({"data": data, "meta": {"request_id": "req_test"}} if status < 400 else {"error": data}).encode()
+    def answer(self, status, data, **meta):
+        body = json.dumps({"data": data, "meta": {"request_id": "req_test", **meta}} if status < 400 else {"error": data}).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -118,6 +121,15 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
         # A Paddle that takes the call and says nothing
         if self.path.startswith(paddle["holding"]):
             paddle["answering"].wait(30)
+
+    def page(self, url, items, most, name="id"):
+        """A list the way Paddle gives it: in the order of the ids, what comes after one of them, and never more at once than it allows."""
+        asked = {key: value[0] for key, value in urllib.parse.parse_qs(url.query).items()}
+        items = sorted((item for item in items if item[name] > asked.get("after", "")), key=lambda item: item[name], reverse=asked.get("order_by", "id[DESC]").endswith("[DESC]"))
+        size = min(int(asked.get("per_page", most)), most)
+        pagination = {"per_page": len(items[:size]), "next": f"https://api.paddle.test{url.path}?after={items[:size][-1][name] if items else ''}", "has_more": len(items) > size,
+                      "estimated_total": len(items)}
+        return self.answer(200, items[:size], pagination=pagination)
 
     def body(self):
         return json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")
@@ -137,10 +149,27 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
             wanted = urllib.parse.parse_qs(url.query).get("status", [""])[0]
             return self.answer(200, [notification for notification in paddle["notifications"] if notification["status"] == wanted])
 
-        # The transactions of one-time charges of a subscription, a charge whose answer was lost is among them
+        # The transactions of one-time charges of a subscription, a charge whose answer was lost is among them. Or all of them since a moment
         if url.path == "/transactions":
-            wanted = urllib.parse.parse_qs(url.query).get("subscription_id", [""])[0]
-            return self.answer(200, [transaction for transaction in paddle["charged"] if transaction["subscription_id"] == wanted])
+            asked = {key: value[0] for key, value in urllib.parse.parse_qs(url.query).items()}
+            return self.page(url, [transaction for transaction in paddle["charged"] if transaction["subscription_id"] == asked.get("subscription_id", transaction["subscription_id"])
+                                   and transaction["origin"] == asked.get("origin", transaction["origin"]) and transaction["created_at"] >= asked.get("created_at[GTE]", "")], 30)
+
+        # Everything that happened, also what no webhook took
+        if url.path == "/events":
+            since = urllib.parse.parse_qs(url.query).get("from", [""])[0]
+
+            if paddle["events_away"]:
+                return self.answer(503, {"type": "api_error", "code": "service_unavailable", "detail": "come back later"})
+
+            # A key from before this server asked for events
+            if paddle["events_refused"]:
+                return self.answer(403, {"type": "request_error", "code": "forbidden", "detail": "You aren't permitted to perform this request."})
+
+            return self.page(url, [event for event in paddle["events"] if event["occurred_at"] >= since], 200, "event_id")
+
+        if url.path.startswith("/customers/") and url.path.split("/")[2] in paddle["customer_data"]:
+            return self.answer(200, paddle["customer_data"][url.path.split("/")[2]])
 
         self.hold()
 
@@ -184,10 +213,11 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
 
             customer = f"ctm_{next(ids):026d}"
             paddle["customers"][customer] = body["email"]
-            return self.answer(201, {"id": customer, "email": body["email"]})
+            paddle["customer_data"][customer] = {"id": customer, "status": "active", "name": body.get("name"), "email": body["email"], "custom_data": body.get("custom_data"), "created_at": stamp()}
+            return self.answer(201, paddle["customer_data"][customer])
 
         if path == "/transactions":
-            transaction = {"id": f"txn_{next(ids):026d}", "status": "draft", **body}
+            transaction = {"id": f"txn_{next(ids):026d}", "status": "draft", "origin": "api", "subscription_id": None, **body}
             paddle["transactions"].append(transaction)
             return self.answer(201, transaction)
 
@@ -218,8 +248,10 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
             # lost: Paddle charged and the answer never came, broken: Paddle failed before it charged
             if paddle["charge_answer"] != "broken":
                 cents = sum(int(item["price"]["unit_price"]["amount"]) for item in body["items"])
-                paddle["charged"].append({"id": f"txn_{next(ids):026d}", "origin": "subscription_charge", "subscription_id": path.split("/")[2],
-                                          "created_at": stamp(), "details": {"totals": {"subtotal": str(cents)}}})
+                paddle["charged"].append({"id": f"txn_{next(ids):026d}", "status": "completed", "origin": "subscription_charge", "subscription_id": path.split("/")[2],
+                                          "customer_id": paddle["subscriptions"][path.split("/")[2]]["customer_id"], "created_at": stamp(), "custom_data": None, "currency_code": "USD",
+                                          "items": [{"quantity": item["quantity"], "proration": None, "price": {"id": f"pri_{next(ids):026d}", "type": "custom", **item["price"]}} for item in body["items"]],
+                                          "details": {"totals": {"subtotal": str(cents), "discount": "0", "tax": "0", "total": str(cents), "currency_code": "USD"}}})
 
             if paddle["charge_answer"] in ("lost", "broken"):
                 return self.answer(502, {"type": "api_error", "code": "internal_error", "detail": "the answer got lost"})
@@ -266,11 +298,17 @@ def start_paddle():
 
 
 # An event of Paddle to the webhook, signed like Paddle signs: HMAC-SHA256 of the time, a colon and the raw body
-def send_event(event_type, data, event_id=None, secret=WEBHOOK_SECRET, when=None):
-    body = json.dumps({"event_id": event_id or f"evt_{next(ids):026d}", "event_type": event_type, "occurred_at": stamp(), "notification_id": "ntf_test", "data": data})
+def send_event(event_type, data, event_id=None, secret=WEBHOOK_SECRET, when=None, base=BASE, occurred=None):
+    event = {"event_id": event_id or f"evt_{next(ids):026d}", "event_type": event_type, "occurred_at": occurred or stamp(), "data": json.loads(json.dumps(data))}
+    body = json.dumps({**event, "notification_id": "ntf_test"})
+
+    # Paddle keeps what happened for ninety days, whether anybody heard of it or not
+    if secret == WEBHOOK_SECRET and all(known["event_id"] != event["event_id"] for known in paddle["events"]):
+        paddle["events"].append(event)
+
     moment = str(int(when if when is not None else time.time()))
     signature = hmac.new(secret.encode(), f"{moment}:{body}".encode(), hashlib.sha256).hexdigest()
-    request = urllib.request.Request(BASE + "/api/billing/paddle", data=body.encode(), method="POST",
+    request = urllib.request.Request(base + "/api/billing/paddle", data=body.encode(), method="POST",
                                      headers={**PANEL, "Content-Type": "application/json", "Paddle-Signature": f"ts={moment};h1={signature}"})
 
     try:
@@ -590,7 +628,9 @@ def test_plan_ends(admin, path):
 
     main_sql(f"UPDATE plan_gifts SET starts_at = now() - interval '2 months', ends_at = now() - interval '1 minute' WHERE user_id = '{gift_id}'")
     wait_until(lambda: plan_of(gifted) == "solo", "the gift ended and the plan went back", 30)
-    check(me(gifted)["lockedGames"] == 2 and not me(gifted)["lockedByPayment"], "and the games above the free plan are locked")
+    # The plan shows a moment before the games are locked
+    wait_until(lambda: me(gifted)["lockedGames"] == 2, "and the games above the free plan are locked")
+    check(not me(gifted)["lockedByPayment"], "without a word of a payment that failed")
 
 
 def test_balance():
@@ -1293,6 +1333,8 @@ def test_payments_switched(admin, path):
     solo = new_account("switch.solo@example.com")
     solo_id = me(solo)
     solo_game = json.loads(create_game(solo, "Switch Solo")[2])["game"]["id"]
+    # Seven dollars from the first day to the last: on the first of a month any use is above the curve of an account that drew none
+    check(call("POST", "/api/account/notifications", {"notifications": {"spend_fast": {"email": True, "telegram": False, "curve": [700] * 5}}}, cookie=solo)[0] == 200, "a curve of its own")
     payer = new_account("switch.payer@example.com")
     payer_id = me(payer)
     payer_game = json.loads(create_game(payer, "Switch Payer")[2])["game"]["id"]

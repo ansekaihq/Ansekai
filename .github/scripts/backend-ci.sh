@@ -2,7 +2,8 @@
 # The backend in CI, inside a Debian 13 container: its OpenSSL 3.5 is what the server needs, the runners of GitHub have 3.0
 # The workflow mounts the folder that holds Ansekai, Tsunagi and Kura side by side at /work, what it keeps between runs is in /work/.ci
 #
-#   backend-ci.sh e2e    build the server and run the end to end tests, only those E2E_TESTS names when it names some
+#   backend-ci.sh e2e    build the server and run the end to end tests, only those E2E_TESTS names when it names some, or the groups of a part like
+#                        E2E_PART=1/3 (tests/e2e/groups.py), each on a server of its own. Without either all of them after one another
 #   backend-ci.sh tsan   the same with ThreadSanitizer, a race fails the run
 #   backend-ci.sh asan   the same with AddressSanitizer and UndefinedBehaviorSanitizer, a bad access, a leak or undefined behavior fails the run
 #   backend-ci.sh fuzz   build the fuzzers and run each of them for FUZZ_SECONDS
@@ -149,7 +150,8 @@ esac
 
 cmake -S "$BACKEND" -B "$build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "${flags[@]}" \
     -DCMAKE_LINKER_TYPE=SYSTEM -DCMAKE_BUILD_RPATH="$DEPS/lib" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-cmake --build "$build" --target ansekai
+# The two programs that try the log of changes and the store of plans on a database, the end to end tests run them
+cmake --build "$build" --target ansekai office_log_test plan_store_test
 
 # The plugin for Godot and a Godot without a screen, the end to end tests play a guest, data, files and a room in it
 # Only with the release build, the sanitizers would need a Godot built with them
@@ -207,7 +209,22 @@ export UBSAN_OPTIONS="suppressions=$BACKEND/tests/ubsan.supp print_stacktrace=1 
 
 cd "$BACKEND"
 read -ra picked <<< "${E2E_TESTS:-}"
-"$KEEP/venv/bin/python" tests/e2e "$build/ansekai" "${picked[@]}" 2>&1 | tee "$WORK/e2e.log"
+play() { "$KEEP/venv/bin/python" tests/e2e "$build/ansekai" "$@" 2>&1 | tee -a "$WORK/e2e.log"; }
+: >"$WORK/e2e.log"
+
+if [[ -n "${E2E_PART:-}" && ${#picked[@]} -eq 0 ]]; then
+    groups=$("$KEEP/venv/bin/python" tests/e2e --part "$E2E_PART")
+
+    # The other groups of the part are played as well when one fails, each answer is worth having
+    lost=()
+    for group in $groups; do
+        say "The group $group"
+        play "group:$group" || lost+=("$group")
+    done
+    [[ ${#lost[@]} -eq 0 ]] || { echo "failed: ${lost[*]}"; exit 1; }
+else
+    play "${picked[@]}"
+fi
 
 report="runtime error:\|UndefinedBehaviorSanitizer\|AddressSanitizer\|LeakSanitizer"
 

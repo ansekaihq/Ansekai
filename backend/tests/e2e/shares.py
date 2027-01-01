@@ -699,20 +699,17 @@ def test_back_to_before(admin, path):
 
 @without_scylla
 def test_main_out_of_a_copy(admin, path):
-    """The database of the main comes back out of a copy from before a server was taken out: there it is a member again. What deploy/README.md says about that keeps
-    it out from the first moment on."""
+    """The database of the main comes back out of a copy from before a server was taken out: there it is a member again. Written down as taken out before the first
+    start, like a restore does with what the other servers say, it stays out from the first moment on."""
     teller = Teller(admin, path, "Taken Out", 81)
 
     try:
         check(teller.send()[0] == 200, "a member is heard")
-        guide = (pathlib.Path(__file__).parents[3] / "deploy/README.md").read_text()
-        take_out = re.search(r'-c "(WITH gone .*?)"\n', guide, re.DOTALL)[1]
         process = server_process["process"]
         process.terminate()
         process.wait()
-        main_sql(take_out.replace("'asia-1.example.com'", f"'{MAIN_NAME}'"))
-        check(main_sql(f"SELECT count(*) FROM network_members WHERE name = '{MAIN_NAME}'") == "1", "the main itself stays")
-        main_sql(take_out.replace("'asia-1.example.com'", f"'{teller.name}'"))
+        main_sql(f"WITH gone AS (DELETE FROM network_members WHERE name = '{teller.name}' RETURNING name, member_key) "
+                 "INSERT INTO network_removed (name, member_key) SELECT name, member_key FROM gone")
         restart_main()
         check(teller.send()[0] == 404, "it isn't heard, whatever keys it has")
         check(main_sql(f"SELECT count(*) FROM network_members WHERE name = '{teller.name}'") == "0", "nor does gossip bring it back")

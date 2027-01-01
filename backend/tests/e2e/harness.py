@@ -560,6 +560,8 @@ def start_node(index, wait=True, before=(), **values):
                    "ANSEKAI_CACHE_PATH": f"{files.name}/cache",
                    "ANSEKAI_UPDATE_PATH": f"{files.name}/update",
                    "ANSEKAI_MEMBERS_FILE": f"{files.name}/members",
+                   "ANSEKAI_OFFICE_FILE": f"{files.name}/office.json",
+                   "ANSEKAI_ROOT_PATH": f"{files.name}/etc",
                    "ANSEKAI_UPDATE_EMPTY": "2",
                    **values}
     # E2E_NODE_BINARY is another build for the nodes: servers of two versions run side by side for days while a release goes out
@@ -581,7 +583,7 @@ def start_node_on(database, index):
     environment = {**server_environment, "DATABASE_URL": f"postgresql://postgres@localhost:5432/{database}", "ANSEKAI_PORT": str(port), "ANSEKAI_TLS_CERT": "",
                    "ANSEKAI_TCP_PORT": str(port + 3), "ANSEKAI_UDP_PORT": str(port + 4), "ANSEKAI_GOSSIP_PORT": str(port + 5), "ANSEKAI_PEER_PORT": str(port + 6),
                    "ANSEKAI_STORAGE_PATH": files.name, "ANSEKAI_CACHE_PATH": f"{files.name}/cache", "ANSEKAI_UPDATE_PATH": f"{files.name}/update",
-                   "ANSEKAI_MEMBERS_FILE": f"{files.name}/members"}
+                   "ANSEKAI_MEMBERS_FILE": f"{files.name}/members", "ANSEKAI_OFFICE_FILE": f"{files.name}/office.json", "ANSEKAI_ROOT_PATH": f"{files.name}/etc"}
     process = subprocess.Popen([sys.argv[1]], env=environment)
     process.files = files
     process.environment = environment

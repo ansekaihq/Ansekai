@@ -974,13 +974,13 @@ def test_older_node(admin, path):
             wait_for_node(node["port"])
 
         status, body = network.panel("templates/create", {"name": "writer", "playersOpen": True, "tickRate": 16, "source": """
-local number = 0
+local number = 1
 
+-- Counted once it is written: a busy machine stops a tick for its time, and the next one writes the same number
 ansekai.tick(function(ctx, seconds)
-  number += 1
-
   if number <= 500 then
     ansekai.realtime.set("log/" .. ansekai.room.id .. "/" .. number, number)
+    number += 1
   end
 end)
 """})
@@ -1004,7 +1004,8 @@ end)
             proxies["database"].set("up")
             time.sleep(1)
             restart()
-            wait(lambda: written(room) == 500, lambda: f"over {transport} every write arrives, {written(room)} of 500 did", 60)
+            missing = lambda: main_sql(f"SELECT string_agg(n::text, ', ') FROM generate_series(1, 500) n WHERE NOT EXISTS (SELECT 1 FROM realtime_nodes WHERE path = 'log/{room}/' || n)")
+            wait(lambda: written(room) == 500, lambda: f"over {transport} every write arrives, of 500 there are missing: {missing()}", 60)
             check(network.panel("close", {"roomId": room})[0] == 200, "the room closes")
     finally:
         proxies["database"].set("up")
