@@ -1,4 +1,5 @@
 #include "ansekai/db/migrations.hpp"
+#include "ansekai/office/keeper.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -34,6 +35,9 @@ constexpr const char *kStayWithUs = "SET client_connection_check_interval = '5s'
 
 // Whoever waits for a table holds back everyone who comes after it, so nobody waits long at once
 constexpr const char *kBegin = "BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = 0";
+
+constexpr const char *kDependents = "2BP01";   // dependent_objects_still_exist
+constexpr const char *kNotSupported = "0A000"; // feature_not_supported, the type of a column that a trigger names
 
 constexpr std::chrono::hours kMigrationTimeout(24);     // A migration may rewrite a big table, it doesn't have the timeout of a request
 constexpr std::chrono::seconds kTryAgain(2);
@@ -120,14 +124,43 @@ namespace
         return sql.str();
     }
 
+    // The log of changes looks at the columns a table has: the triggers of one that just got others are made again with the file, nobody writes in between
+    void follow_with_the_log(Database &database, const std::string &name)
+    {
+        database.execute("SAVEPOINT office_log");
+
+        try
+        {
+            ansekai::office::keeper::follow_migration(database);
+            database.execute("RELEASE SAVEPOINT office_log");
+        }
+        catch (const DatabaseError &error)
+        {
+            if (error.unavailable())
+            {
+                throw;
+            }
+
+            // No reason to stop a migration. The server looks at the triggers every minute and makes them again
+            database.execute("ROLLBACK TO SAVEPOINT office_log");
+            std::cerr << "the log of changes couldn't follow " << name << ": " << error.what() << std::endl;
+        }
+    }
+
     // A file runs whole or not at all
-    void run_file(Database &database, const std::string &name, const std::string &sql)
+    void run_file(Database &database, const std::string &name, const std::string &sql, bool log_aside)
     {
         database.execute(kBegin);
 
         try
         {
+            if (log_aside)
+            {
+                ansekai::office::keeper::step_aside(database);
+            }
+
             database.execute(sql, kMigrationTimeout);
+            follow_with_the_log(database, name);
             database.query("INSERT INTO schema_migrations (name) VALUES ($1)", {name});
             database.execute("COMMIT", kMigrationTimeout);
         }
@@ -188,16 +221,24 @@ void ansekai::db::run_migrations(Database &database, const std::string &folder, 
     {
         std::string name = file.filename().string();
         std::string sql = text_of(file);
+        bool log_aside = false;
 
         while (true)
         {
             try
             {
-                run_file(database, name, sql);
+                run_file(database, name, sql, log_aside);
                 break;
             }
             catch (const DatabaseError &error)
             {
+                // The triggers of the log may name a column that this file takes away or gives another type. Only then they go first: it holds their tables
+                if (!log_aside && (error.state() == kDependents || error.state() == kNotSupported))
+                {
+                    log_aside = true;
+                    continue;
+                }
+
                 bool busy = error.too_slow() || error.deadlock();
 
                 if (!busy || !patience.wait(name + " needs a table somebody else holds"))

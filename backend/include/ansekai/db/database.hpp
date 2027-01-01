@@ -145,8 +145,9 @@ namespace ansekai::db
         Transaction(const Transaction &) = delete;
         Transaction &operator=(const Transaction &) = delete;
 
-        // Keep the work, throws DatabaseError when a statement of it failed before: PostgreSQL would answer that and keep nothing
-        void commit();
+        // Keep the work, throws DatabaseError when a statement of it failed before: PostgreSQL would answer that and keep nothing.
+        // Work that took longer than a query usually may gives the time of its statements here as well
+        void commit(std::chrono::milliseconds timeout = {});
 
     private:
         Database &database_;

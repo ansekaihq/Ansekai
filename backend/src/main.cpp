@@ -36,6 +36,7 @@
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/network/updating.hpp"
 #include "ansekai/oauth/oauth.hpp"
+#include "ansekai/office/log.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/players/stopped.hpp"
@@ -76,6 +77,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 using ansekai::http::Request;
 using ansekai::http::Response;
@@ -126,7 +128,9 @@ namespace
     {
         std::cerr << "ansekai                       runs the server, its settings come from the environment\n"
                      "ansekai --migrate [folder]    brings the database to this build and ends, release.sh does it before a release takes over\n"
-                     "ansekai --admin-code          prints a code for what waits on the admin side, for when its mail doesn't arrive\n";
+                     "ansekai --admin-code          prints a code for what waits on the admin side, for when its mail doesn't arrive\n"
+                     "ansekai --undo ...            takes back what went or changed in a table of the main, it shows all of it first and asks\n"
+                     "ansekai --forget <account>    makes the log of changes forget an account that was deleted for its owner\n";
 
         return 2;
     }
@@ -155,8 +159,9 @@ namespace
         }
     }
 
-    // A code of the admin side without its mail. Whoever runs this reads the settings of the server and could change the database as well
-    int admin_code()
+    // Work on the database of the installed server from a shell. Whoever runs this reads the settings of the server and could change the database as well
+    template <typename Work>
+    int from_shell(const char *failed, Work work)
     {
         try
         {
@@ -174,30 +179,36 @@ namespace
 
             ansekai::db::configure(config.database_url, std::chrono::seconds(config.database_timeout_seconds));
 
-            auto waiting = ansekai::site::critical::renew_code(ansekai::db::thread_connection());
-
-            if (!waiting)
-            {
-                std::cerr << "nothing on the admin side waits for a code, ask for one there first" << std::endl;
-                return 1;
-            }
-
-            for (const std::string &line : waiting->words)
-            {
-                std::cout << line << "\n";
-            }
-
-            std::cout << "asked by " << waiting->account << " at " << waiting->asked_at << " UTC\n\ncode: " << waiting->code << "\ngood for " << waiting->minutes
-                      << (waiting->minutes == 1 ? " minute" : " minutes") << ", the code of the mail stopped working" << std::endl;
-
-            return 0;
+            return work(ansekai::db::thread_connection());
         }
         catch (const std::exception &error)
         {
-            std::cerr << "no code: " << error.what() << std::endl;
+            std::cerr << failed << ": " << error.what() << std::endl;
 
             return 1;
         }
+    }
+
+    // A code of the admin side without its mail
+    int admin_code(ansekai::db::Database &database)
+    {
+        auto waiting = ansekai::site::critical::renew_code(database);
+
+        if (!waiting)
+        {
+            std::cerr << "nothing on the admin side waits for a code, ask for one there first" << std::endl;
+            return 1;
+        }
+
+        for (const std::string &line : waiting->words)
+        {
+            std::cout << line << "\n";
+        }
+
+        std::cout << "asked by " << waiting->account << " at " << waiting->asked_at << " UTC\n\ncode: " << waiting->code << "\ngood for " << waiting->minutes
+                  << (waiting->minutes == 1 ? " minute" : " minutes") << ", the code of the mail stopped working" << std::endl;
+
+        return 0;
     }
 
     // Whose code ran when the server died. The code of a game it died with twice in a day rests here, and an account whose games did it three times with
@@ -227,9 +238,18 @@ namespace
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && std::string_view(argv[1]) == "--admin-code")
+    std::vector<std::string> words(argv + 1, argv + argc);
+
+    if (words.size() == 1 && words.front() == "--admin-code")
     {
-        return admin_code();
+        return from_shell("no code", admin_code);
+    }
+
+    if (!words.empty() && (words.front() == "--undo" || words.front() == "--forget"))
+    {
+        auto work = words.front() == "--undo" ? ansekai::office::log::undo : ansekai::office::log::forget;
+
+        return from_shell("it stopped, run it again and it goes on with what is left", [&](ansekai::db::Database &database) { return work(database, {words.begin() + 1, words.end()}); });
     }
 
     // An option this build doesn't know must not start a server beside the one that runs
@@ -542,6 +562,9 @@ int main(int argc, char **argv)
 
             // A point of the graphs every minute
             background(std::jthread([](std::stop_token stop) { ansekai::metrics::run(stop); }));
+
+            // What changes in the accounts, plans and payments of a main stands in its log for a week
+            background(std::jthread([&config](std::stop_token stop) { ansekai::office::log::run(stop, config); }));
 
             // The main counts the minutes of every region for the status of the landing
             background(std::jthread([&config](std::stop_token stop) { ansekai::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); }));

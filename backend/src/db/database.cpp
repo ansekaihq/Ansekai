@@ -625,14 +625,14 @@ Transaction::~Transaction()
 /**
  * Keep the work
  */
-void Transaction::commit()
+void Transaction::commit(std::chrono::milliseconds timeout)
 {
     if (database_.transaction_failed())
     {
         throw DatabaseError("a statement of the transaction failed before", kFailedTransaction);
     }
 
-    database_.execute(depth_ == 0 ? "COMMIT" : std::format("RELEASE SAVEPOINT ansekai_{}", depth_));
+    database_.execute(depth_ == 0 ? "COMMIT" : std::format("RELEASE SAVEPOINT ansekai_{}", depth_), timeout);
     database_.transaction_depth--;
     finished_ = true;
 }

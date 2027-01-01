@@ -109,6 +109,10 @@ namespace ansekai::core
         int costs_seconds = 24 * 3600;     // How often it asks AWS, every ask costs a cent
         int store_grace_seconds = 24 * 3600; // A store behind longer than this is an alert, a review takes a while
         int usage_dollars_an_hour = 20;           // How fast the use of one account on one server may grow before the main asks the admin, without ScyllaDB
+        int64_t log_megabytes = 1024;       // The most the log of changes of a main takes on the disk, 0 keeps none
+        int64_t log_spare_megabytes = 2048; // It turns itself off when the disk has less than this left
+        int log_minute_seconds = 60;        // How often it looks at itself, the tests make it a second
+        int log_compare_seconds = 0;        // How often the tables are compared with it, 0 is once a night, the tests can't wait for one
         int spend_check_seconds = 30;             // How often every server compares the use of its games with their overage limits  // How often it asks Paddle itself: notifications that never arrived, subscriptions past their period
     };
 
