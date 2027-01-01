@@ -391,6 +391,17 @@ JSON head'i ayrıştırır (400 `bad_request`). Header enjeksiyonu koruması: `k
 #### `storage::file_road(access)`
 `file_road(parse_settings(access.settings), access.mode)`.
 
+### `src/storage/objects.cpp` — kilitli kopyalar için her dosya
+
+`ansekai-backup` root olarak çalışır ve depoyu açamaz, çünkü onu yalnızca tek bir program açık tutabilir. Bu yüzden baytları ona sunucu verir.
+
+- `of_root(request, path)`: bu root'un çalışması mı. İstek bu makineden gelir, TLS üzerinden değildir ve o an `config.copy_token_path` içinde duran token'ı bearer olarak taşır. Dosya her istekte okunur, yalnızca yedek çalışırken oradadır. Sabit sürede karşılaştırılır.
+- `list(request, token, alone)`: `GET /objects?bucket=&after=`, anahtar sırasıyla 1000 dosya; boyutu, türü, SHA-256'sı ve anahtardaki oyunun sahibi olan `account` ile (`name_accounts`): `ansekai-copies` hiçbir hesabın herkesin yerini doldurmasına izin vermez. `ansekai --objects` veritabanı açmaz, onu yazmaz. Bucket'lar `files` ve `site`'tır, bu sunucunun hiç yapmadığı bir bucket boştur.
+- `Download`: `GET /objects/bytes?bucket=&key=`, 256 KB'lık parçalarla baytlar.
+- `add_routes(router, config)`: ikisi birden. Sitenin kapısı bu iki yolu her rolde geçirir, root olmayan 404 alır.
+- `serve(config)`: `ansekai --objects`, 127.0.0.1 üzerinde yalnızca bu iki yolla, veritabanı olmadan bir sunucu.
+- `put(config)`: `ansekai --put-objects`. Bir satır okur (`said_in`), depoda o dosyanın o hash'le olup olmadığına bakar, yoksa yazar (`put_one`): hash yolda sayılır ve dosya ancak tutarsa görünür. Tutmayan ya da adını deponun kabul etmediği dosya `wrong` sayılır ve sıradaki gelir. Satır olmayan bir satır ya da ortada biten bir akış onu 1 ile bitirir. Stdout'taki son satır kaçının yazıldığını, önceden orada olduğunu ve yanlış olduğunu söyler.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlamı |

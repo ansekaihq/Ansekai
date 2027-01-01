@@ -168,7 +168,7 @@ Pixels of margin that keep the context menu inside the window.
 The right-click / "more" menu of a user row. Position: `useLayoutEffect` measures the box, clamps `left`/`top` between `menuEdge` and the window size minus the box, and focuses the first button. Closing: `useEffect` adds window listeners for `pointerdown` (outside the box), `scroll` (capture), `resize` and `Escape`; they are removed on cleanup. Items: Gift plan (always); Cancel plan (only if `account.plan !== "solo"`, red); Copy id (`navigator.clipboard.writeText`, errors swallowed); Suspend and Ban (only if the account is not admin and is active); Lift (only if the account is held, meaning status is not `active`). Every click calls `onClose()` first, then the action. An admin can never be suspended or banned from this menu.
 
 #### `type UserPage`
-`{ users, total, perPage, stats? }`, the answer of `/api/admin/users`. `stats`: accounts, held, newThisWeek, games.
+`{ users, total, perPage, cameFrom?, stats? }`, the answer of `/api/admin/users`. `cameFrom`: the labels of links with the most accounts, `{ from, accounts }`. `stats`: accounts, held, newThisWeek, games.
 
 #### `holdDays` = `[1, 7, 30, null]`
 Choices for how long a hold lasts; `null` means for good.
@@ -202,7 +202,7 @@ The "network" tab. State: `network` (copy of server state, refreshed), `now`, `n
 Gotcha: a join code is only in the answer that made it (`AddServer`); the 3-second refresh brings the list of open codes, never a code.
 
 #### `Users({ words, language })`
-The "users" tab: four stat tiles, a search box, a paged list, and two dialogs (hold and gift).
+The "users" tab: four stat tiles, a search box, the links accounts came with (a press lists the ones of a link), a paged list, and two dialogs (hold and gift).
 - State: `search`, `page`, `list`, `version` (a counter that, when changed, makes the list reload), `holding`, `days` (default 7), `reason`, `failed`, `cancelFailed`, `gifting`, `giftPlanId` (the next plan above the one of the account), `giftAmount` (1), `giftUnit` (`month`/`year`), `giftProblem`, `menu`, and two `<dialog>` refs.
 - `openMenu(event, account)`: stops the default browser menu and opens `AccountActions` at the pointer. Used by right click on a row and by the "more" button.
 - Effect (depends on `admin, search, page, version`): after a 200 ms debounce, `GET /api/admin/users?search=..&page=..`; an `AbortController` cancels the older request on every change.
@@ -263,6 +263,13 @@ When the main signs a release it goes to the nodes by itself. This card shows it
 `othersAt` = earliest `finishedAt` of done members plus canary minutes. Edge case: with no done member `Math.min` of an empty list is Infinity, which `Number.isFinite` turns into 0.
 Used by `Network` in `admin-panel.tsx`.
 
+### `Ansekai/frontend/src/app/[admin]/admin-office.tsx` — after a restore
+
+The card "After the restore" of the network tab. It draws nothing on a main that never came back out of a copy.
+
+#### `OfficeCard({ words, language })`
+Reads `GET /api/admin/network/office` at once and every 10 s. One row for each part with its state, why it waits (`words.office.problems`, or the words of Paddle) and its lines (`words.office.lines`, by `kind`; one the page doesn't know isn't drawn). `apart` has the accounts two servers know in two ways, with `theirs` and `ours`; more than five of one server get one button for all of them. `change(body)` posts an `action`; `charge`, `send`, `ours` and `theirs` are critical actions. "Charge again now" shows only once Paddle was asked, "Put this away" only when nothing waits.
+
 ### `Ansekai/frontend/src/app/[admin]/admin-use.tsx` — what accounts use on the servers
 
 The card "Use of accounts on the servers" of the network tab. `Network` in `admin-panel.tsx` draws it and gives it the release of each member.
@@ -291,7 +298,7 @@ A line below the databases for each game or account whose code rests on this ser
 
 #### `AddServer({ invites, words, language })`
 The card "Add a server". A form with an optional address (up to 253 letters).
-- `make(event)`: POST `/api/admin/network/invite` `{ name }`. Shows the code with a copy button and until when it works; the code is in this answer only. An error goes through `words.codeErrors`, else the generic failed text.
+- `make(server, again)`: POST `/api/admin/network/invite` `{ name }`. Shows the code with a copy button and until when it works; the code is in this answer only. An error goes through `words.codeErrors`, else the generic failed text. For a name that is taken (`taken`) it says what "It joins again" does and offers it: the same call with `again: true`, whose confirmation says that the old keys end.
 - `takeBack(id)`: POST `/api/admin/network/uninvite` `{ id }`. The row leaves the list at once (`gone`), and the code on the screen closes.
 - The list shows the open codes of `invites`: for whom and until when.
 

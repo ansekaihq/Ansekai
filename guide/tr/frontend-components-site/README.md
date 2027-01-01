@@ -43,6 +43,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `rewind-shot.tsx` | Oda geri sarmasını anlatan piksel sanat killcam | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiterewind-shottsx--bir-odanın-isabeti-kontrol-etmek-için-zamanı-nasıl-geri-sardığını-gösteren-piksel-sanat-killcam) |
 | `save-slots.tsx` | Dosya deposunu gösteren kayıt yuvası kartları | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitesave-slotstsx--depoda-tutulan-dosyaları-kayıt-yuvaları-olarak-gösteren-oyun-yükleme-ekranı) |
 | `server-browser.tsx` | Tarayıcıda ölçülen pinglerle bölge listesi | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteserver-browsertsx--ziyaretçinin-tarayıcısından-ölçülen-pinglerle-çok-oyunculu-menü-tarzı-bölge-listesi) |
+| `remember-link.tsx` | Sitenin açıldığı adrese bakar, böylece bağlantının etiketi ilk tıklamayla kaybolmaz. Hiçbir şey çizmez | [`came-from.ts`](../frontend-lib/part-2.md#frontendsrclibcame-fromts--birinin-hangi-bağlantıyla-geldiği) |
 | `start-link.tsx` | Oturum açıksa panel açan başla düğmesi | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestart-linktsx--oturum-açmış-kişiler-için-kontrol-paneli-aç-olan-başla-düğmesi) |
 | `stat-strip.tsx` | `/api/site/numbers` ile dört canlı sayı | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestat-striptsx--açılış-sayfasının-dört-canlı-sayısı-çevrimiçi-maçlar-oyunlar-çalışma-süresi) |
 | `stories.tsx` | Müşteri alıntı kartları | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestoriestsx--müşteri-alıntı-kartları) |

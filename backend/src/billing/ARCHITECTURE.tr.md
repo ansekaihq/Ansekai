@@ -11,6 +11,7 @@ Fonksiyon fonksiyon ayrıntı: [bölüm 1](../../../guide/tr/backend-billing/par
    billing.hpp   money.hpp   paddle.hpp   prices.hpp   plan_routes.hpp   payment_link.hpp
  kaynaklar (bu klasör)
    billing.cpp  ------------> money.cpp     saf hesaplar, veritabanı yok, saat yok
+                ------------> catch_up.cpp  bir kopyadan beri ne ödendiği, Paddle'a sorularak
         |  \---------------> paddle.cpp     libcurl istemcisi + webhook imza kontrolü
         |                        |
         |                        +--> auth (hmac_sha256_hex, same_text), site::settings (environment)
@@ -101,15 +102,19 @@ Bir plan, `stopped_at` boşken **satıştadır**. Satıştaysa ve bir aralık i�
     owed():  used_above (month_range, plan_of_month, owed_for_month, overage_floors, counted::priced) eksi tahsil edilen
     pay_from_balance (pay_oldest_first) -> balance_entries kind 'use'
     add_charge   -> overage_charges içine satır (kullanıcı satırı kilitli, hiçbir şey gönderilmez)
-    send_charge  -> satırı sahiplenir ('unsure'), sonra POST /subscriptions/{id}/charge
+    send_charge  -> catch_up::held() doğruyken ya da diğer sunucular main'in bu olduğunu söylemedikçe hiçbir şey yapmaz (office::papers::may_charge)
+                    satırı sahiplenir ('unsure', görevin numarasıyla), sonra POST /subscriptions/{id}/charge, her satırda ücretin numarası ve ayı
         charge_outcome(status): Charged -> 'charged'
                                 Refused -> 'failed' (tekrar denenir, en çok 6)
                                 Unknown -> 'unsure' kalır (asla körlemesine tekrar gönderilmez)
     refresh_rules: iki kez reddedildi -> ödenene kadar planın üstünde hiçbir şey yok
     sonra: webhook transaction.completed -> take_transaction satırı abonelik + tutar ile eşler
-           settle_unsure, 'unsure' olanları Paddle işlemlerini listeleyerek çözer
+             burada kimsenin bilmediği bir ücreti önceki main göndermiştir: catch_up::write_down onu ödenmiş olarak yazar
+           settle_unsure, 'unsure' olanları Paddle işlemlerini listeleyerek çözer; geri yüklemeden öncesine ait olup orada olmayan admini bekler
            POST /api/billing/retry -> retry_charges reddedilenleri yeniden gönderir (geliştirici kartı düzeltti)
 ```
+
+`catch_up.cpp`, kopyadan geri gelen bir main'in yaptığıdır: Paddle'ın o zamandan beri olaylarını ve ücretlerini okur; bu bitene kadar ücret alınmaz ve satın alma açılmaz. Onu [office](../office/ARCHITECTURE.tr.md) çağırır.
 
 İptalden önceki son gün son tahsilat yapılır ve o andan sonra planın üstünde hiçbir şeye izin yoktur. Limitini düşüren bir hesap, yüksek limit altında kullandığını borçlu kalır: `keep_used` onu önce `overage_floors`'a yazar.
 
@@ -210,7 +215,8 @@ Planların kendisi `plans` tablosundadır, bkz. [auth](../auth/ARCHITECTURE.tr.m
 ## Nasıl bozulur ve nasıl toparlanır
 
 - **Webhook işleyicisi hata fırlatırsa**: transaction geri alınır, "olay görüldü" satırı da dahil. Yanıt 2xx olmaz, Paddle olayı yeniden gönderir. Hiçbir şey yarım kalmaz.
-- **Webhook iki kez ya da sırasız gelirse**: `billing_events` (bir kez), `updated_at` ile korunan upsert'ler, `balance_entries` içinde benzersiz `source`. Ödemesinden önce gelen bir iade, ödeme geldiğinde düşülür; aynı anda gelen ikisi tek sırada bekler (`line_up_transaction`).
+- **Webhook iki kez ya da sırasız gelirse**: `billing_events` (bir kez), `updated_at` ile korunan upsert'ler, `balance_entries` içinde benzersiz `source`. Ödemesinden önce gelen bir iade, ödeme geldiğinde düşülür; aynı anda gelen ikisi tek sırada bekler (`line_up_transaction`). Geç gelen bir olay planı yalnızca duyulduğu andan değil, olduğu andan itibaren değiştirir: `plan_history` içinde ikisi için de bir satır vardır.
+- **Kopyadan gelen bir main hâlâ olay listesini beklerken gelen webhook**: 503. Yeniden gelir, liste önce hesabı geri getirir. Bkz. [office](../office/ARCHITECTURE.tr.md).
 - **Aynı anda iki checkout açık**: iki abonelik de saklanır, iyi olan plan sayılır, admine söylenir, Plans sayfası ikisini de gösterir. İptal çalışan hepsini bitirir, geri almak birini tutar.
 - **Sunucu ödemeler değişirken durursa**: değişim kısa tek bir transaction'dır, ilk ölçüm turu baştan yapılır.
 - **Ödemeler başlarken ScyllaDB yoksa**: o cevap verene kadar hiçbir şey tahsil edilmez ve durdurulmaz, o zamana kadarki kullanım ücretsizdir. 20 dakika sonra adminler bunu duyar.

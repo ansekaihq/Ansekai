@@ -1,4 +1,4 @@
-# backend-migrations — part 2: migrations 128 to 219 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
+# backend-migrations — part 2: migrations 128 to 227 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
 
 ## What this part is
 
@@ -391,6 +391,30 @@ Two columns on `network_members`. `takes_games` is true unless the admin or the 
 ### `219_network_docs.sql`: the docs of new games, payment links and locked copies
 Changes the pages `cluster` (which servers take new games, where a member is, copies on other servers), `configuration` (the default payment link of Paddle), `installing` and `admin-side` with `replace`. A `replace` that finds nothing says nothing: when two files change the same line, the later one has to look for what the earlier one left there.
 
+### `220_office.sql`: which machine is the main, and what it catches up on
+The schema `office`, about this one server and never taken over from another. `papers` has every paper this server saw, `private_key` is filled only for its own one. `here` is one row: the number of a main without a root key, its last starts, how often something of money happened, whether charges are held, when the copy was made and which restore it went through. `told` says which members know the paper of this main. `parts` has what is looked up after a restore with its state, why it waits and the lines for the page. `apart` has accounts another server knows in another way, until the admin chose.
+
+### `221_charges_known.sql`: the number of a charge
+`overage_charges.office` is the number of the office a charge was sent under. One that got no answer under an earlier number isn't sent again by itself. An index finds a charge by the transaction of Paddle.
+
+### `222_office_log.sql`: the log of changes
+The schema `office` and the tables of the log: `log_word`, `log_fresh`, `log_lines`, `log_batches`, `log_shadow`, `log_armed` and the sequence `log_lost`, see [backend-office](../backend-office/README.md). No trigger is made here: only a main needs them, and the server makes them from the list in `office/tables.cpp`, one table at a time. A migration that made them all at once would hold every table of the main together.
+
+### `223_came_from.sql`: where an account came from
+`came_from` on `users`, `email_codes` and `pre_registrations`, with a `CHECK` for 1 to 32 letters a to z, digits and minus. The label waits beside the code of a sign up or beside a request and goes to the account when it is made.
+
+### `224_life.sql`: which life of a server this is
+One column on `site_settings`, the second a server was brought to its machine out of a copy or by a move, 0 while it never left the first one. `ansekai --after-restore` writes it (`office/restore.cpp`), `network/life.cpp` reads it.
+
+### `225_way_back_docs.sql`: the docs of coming back and moving
+Changes the pages `cluster`, `installing` and `configuration` with `replace`: files of players in the locked copies and how much room they get, how long a copy stays, bringing a server back, moving one, and the later life.
+
+### `226_office_docs.sql`: the docs of the number and the restore
+Changes the pages `cluster` (which machine is the main) and `admin-side` (the card After the restore) with `replace`. It looks for the headings `219` and `217` left there.
+
+### `227_log_docs.sql`: the docs of the log and of the labels
+Changes the pages `admin-side` (taking back a mistake, where accounts come from) and `configuration` (the settings of the log) with `replace`.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -427,7 +451,7 @@ Changes the pages `cluster` (which servers take new games, where a member is, co
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `220_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `228_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: a bytes column and a helper like in 143, triggers for each statement like in 177, a backfill, and update `leave_storage()`.

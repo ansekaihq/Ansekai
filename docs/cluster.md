@@ -94,6 +94,38 @@ Nothing moves on its own. The panel shows *"This node has a problem, we are work
 
 A standby for game nodes can come later without changing this design.
 
+## Which machine is the main
+
+A main whose machine is gone for good comes back out of a [copy](../deploy/README.md#copies-on-other-servers) on another one, under the same name. Then two machines have its database, its keys and its name on a disk, and only one of them is the main. The network tells them apart by a **number**. It is 1 as long as no main ever came back out of a copy, and goes up each time one does.
+
+- A higher number needs a **paper**: the number, the network, the name of the main and a new key, signed with the root key. That key is on the computer of the owner and on no server (`deploy/paper.sh`), so nobody makes himself the main with what lies on one, or with an old copy.
+- Every server keeps the paper with the highest number for good. From then on it takes orders of the main only when they are signed with the key in it. Of two papers with one number the later one counts.
+- **A main asks**, before it opens a port or changes its database, once a minute, and right before each charge: does anybody know a higher number? One answer with a paper is enough, and it closes: it answers every request with 503, `/api/health` too, and does nothing else until root makes something else of it. So a machine that wakes up a week later charges nobody, mails nobody and gives no order.
+- **A main that hears nobody** goes on with the site. It charges no card until more than half of the other servers answered well, and until one did it sends no mail from before its start, reads no queue of Amazon and gives out no release. The admins hear it after ten minutes. A main with no other server has nobody to ask, and nothing changes for it.
+- **Two machines with a copy of one disk**, like a snapshot somebody started, both ask under one number. Every start of a main names the ones before it, so the others notice: neither of them charges, and the admins hear it.
+- A server on a release before 1.27.0, or one without the public half of the root key in `/etc/ansekai/root.pub`, can't tell them apart and obeys both. The Network page names it.
+
+The question is `POST /api/network/office/state`. Whoever asks learns the number and its paper, they are no secret. Who was taken out and when the main was heard last is for whoever has the key of the network.
+
+### What a main catches up on
+
+Between the copy and the end of the old machine people paid, signed up and made games. The new main charges nobody until it knows what: it asks Paddle for every event and every charge of that time, and the other servers for the games and accounts they hold.
+
+| Since the copy | What happens |
+| --- | --- |
+| Subscriptions, top-ups, refunds, charges | They come back from Paddle, each once. A charge is written down with its month, so nobody pays it again |
+| Accounts that paid, or have a game on another server | They come back without their password, a mail makes a new one. An email that is known here already wins: who paid and signed up again before Paddle was asked has the plan on the new account. One that was closed before the copy was made stays closed, whoever still knows it |
+| Games on other servers | They come back once every server said what it holds. A game or a key that two of them claim is given to nobody |
+| Games that were deleted, on other servers | They are deleted here as well |
+| A hold, a lower limit or a plan somebody was given | The other server says so, and the admin chooses on the Network page. Until then no server hears of that account and nothing of it is charged |
+| Servers that joined | The page names them. They get no keys by themselves and don't count when the main asks, until they join again with a new code |
+| Accounts that were closed for their owner | They are there again. Only the old machine knows which ones |
+| Games and players of the main itself, settings, balance of a game jam, lower limits, accounts without a game or a payment | Only the old machine has them. `ansekai --gap` on it lists what was made since, and the new main takes over the accounts, games and lower limits you name |
+
+Events of Paddle are asked for from four days before the copy: one that couldn't be delivered is tried again for three days, and may have been heard after the copy only. Each counts once by its number. While that list waits, Paddle is told to come again with what it sends, so nothing is taken before the account it belongs to is back.
+
+The card **After the restore** on the Network page shows each part and what only you can decide. A node that comes back out of a copy says so to the main, hears every account again, and the page names the games it lost. So does one that goes back to the machine it had moved away from. A node somebody was in comes back without its keys and joins again with a code, its games stay its own.
+
 ## When the main goes down
 
 The standby main watches the main. Two servers alone can't tell a dead server from a broken link between them, so the other members act as **witnesses**: they only say what they see, the standby decides.
@@ -209,9 +241,13 @@ The observation page of the admin side shows what the main sees, every few secon
 
 ## Copies on other servers
 
-With a backup key of the owner each server locks a copy of its database, its settings and its certificates every night and signs it. Two other servers fetch it over `GET /api/network/copies`, with the key of the network, and check it with the sign key the owner gave them. They can keep it and not open it, and nobody can delete or read a copy on another server. A copy leaves by its age alone, so a server that was broken into can't push the good ones out. An address outside rings when no new copy comes. Without a backup key nothing leaves a server. How to set it up, open one and bring a server back is in [deploy/README.md](../deploy/README.md#copies-on-other-servers).
+With a backup key of the owner each server locks a copy of its database, its settings, its certificates and the files of players every night and signs it. A file is locked once and travels once, in a pack with others. Two other servers fetch it over `GET /api/network/copies`, with the key of the network, and check it with the sign key the owner gave them. They can keep it and not open it, and nobody can delete or read a copy on another server. A copy leaves by its age alone, so a server that was broken into can't push the good ones out. An address outside rings when no new copy comes. Without a backup key nothing leaves a server. How to set it up, open one and bring a server back is in [deploy/README.md](../deploy/README.md#copies-on-other-servers).
 
-A server that is gone costs what happened since its last copy, and the files of players on it. A main that others follow live waits: step 5 below stays as it is until then.
+A server that is gone costs what happened since its last copy. `deploy/restore.sh node` and `main` bring it back on an empty machine under its own name, and `deploy/restore.sh move` takes a node that lives to another machine: it stands still for a minute or two and loses nothing, see [deploy/README.md](../deploy/README.md#moving-a-server-to-another-machine). The others find it by its name within 90 seconds.
+
+There is never more than one machine of a server. Each time one comes to another machine it gets a later **life**, and once a minute it asks its own name who is there: `GET /api/network/life` answers with the life, signed with the key of the server. A machine that hears a later one than its own stops and stays down. A main that came back has new keys, its answer has its paper and says the same.
+
+A main that others follow live waits: step 5 below stays as it is until then.
 
 ## Rooms (later)
 

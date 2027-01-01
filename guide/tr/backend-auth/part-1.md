@@ -52,7 +52,7 @@ Her yerde dolaştırılan hesap kaydı. Alanlar: `id` (uuid metni), `email`, `di
 `google_user` sonucu: `Done` ya da `EmailTaken` (e-posta zaten bir parola hesabına ait; birleştirmek o parolanın bu hesaba girmesine izin verirdi, bu yüzden reddedilir).
 
 #### Fonksiyon bildirimleri
-`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `admin_session`, `open_admin`, `lock_admin`, `close_access`, `right_password`, `session_user`, `delete_session`. Her biri aşağıda `accounts.cpp` altında açıklanır.
+`normalize_email`, `clean_label`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `admin_session`, `open_admin`, `lock_admin`, `close_access`, `right_password`, `session_user`, `delete_session`. Her biri aşağıda `accounts.cpp` altında açıklanır.
 
 ### `include/ansekai/auth/codes.hpp` — e-posta kodu API'si
 
@@ -127,6 +127,9 @@ Sabit sırada 8 sütunlu bir satırdan `User` oluşturur (id, email, display_nam
 
 #### `normalize_email(email)`
 Bir e-postayı küçük harfe çevirir ve makullüğünü kontrol eder. Şu durumlarda boş döner: boş, 254'ten uzun, `@` yok, `@` en başta, `@` sonrasında `.` yok, `.` ile bitiyor ya da boşluk/kontrol karakteri içeriyor. Aksi halde küçük harfli kopya. Bilerek tam bir e-posta doğrulayıcı değildir. Çağıranlar: `routes.cpp`, `players/routes.cpp`, `site/site.cpp`. Örnek: `" A@b.com"` başarısız olur (boşluk), `"A@B.com"` sonucu `"a@b.com"` olur.
+
+#### `clean_label(label)`
+Birinin geldiği bağlantıdaki kısa ad (`?from=news`). En çok 32 karakterse ve yalnızca a'dan z'ye harfler, rakamlar ve eksi işaretinden oluşuyorsa onu geri verir, yoksa boş metin. Herkes bir tane yazabilir; bu yüzden başka ne olursa olsun hata değildir ve hiçbir yerde saklanmaz. Çağıranlar: `register_user`, `google_start`, `create_user_hashed`, `google_user`, `pre_registrations.cpp`.
 
 #### `create_user(...)`
 Parolayı özetler (`hash_password`, oyun verilmeden, yani bir panel slotu alır) ve `create_user_hashed` çağırır. Kodun hiçbir yerinde çağıranı yoktur (grep ile kontrol edildi), yani bugün kullanılmıyor; kayıtlar `create_user_hashed` üzerinden gider.

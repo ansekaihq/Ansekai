@@ -91,13 +91,21 @@ All paths are relative to this folder. Every migration has one short entry in a 
 | `217` | The pages about many servers, the settings, plans and the admin side: use over all servers | [Part-2, Files](part-2.md#files) |
 | `218` | Which servers take new games, and where a member answers | [Part-2, Files](part-2.md#files) |
 | `219` | The pages about many servers, the settings, installing and the admin side: new games, payment links, locked copies | [Part-2, Files](part-2.md#files) |
+| `220` | The schema `office`: papers, what a main catches up on after a restore | [Part-2, Files](part-2.md#files) |
+| `221` | The number of the office of a charge | [Part-2, Files](part-2.md#files) |
+| `222` | The tables of the log of changes, schema `office` | [Part-2, Files](part-2.md#files) |
+| `223` | The label of the link an account came with | [Part-2, Files](part-2.md#files) |
+| `224` | Which life of a server this is, after it came to another machine | [Part-2, Files](part-2.md#files) |
+| `225` | The pages about many servers, installing and the settings: files in the locked copies, coming back, moving | [Part-2, Files](part-2.md#files) |
+| `226` | The pages about many servers and the admin side: which machine is the main, after a restore | [Part-2, Files](part-2.md#files) |
+| `227` | The pages about the admin side and the settings: taking back a mistake, where accounts come from | [Part-2, Files](part-2.md#files) |
 | `146`, `150` to `152`, `156`, `157` | Room end flag, worlds, room worlds, kick suspicion, cheat logs, interest radius | [part-2, Files](part-2.md#files) |
 | Constants and limits | Allowed values (tick rates, token days, kick suspicion...) | [part-1](part-1.md#settings-constants-and-limits), [part-2](part-2.md#settings-constants-and-limits) |
 | Traps | What breaks when you edit a written migration | [part-1](part-1.md#things-that-bite), [part-2](part-2.md#things-that-bite) |
 | Recipes | New table, docs change, Scylla table, widen a CHECK | [part-1](part-1.md#how-to-change-it), [part-2](part-2.md#how-to-change-it) |
 | Whole-module design | Flows, locks, failure, tests | [ARCHITECTURE.md](../../../backend/migrations/ARCHITECTURE.md) |
 
-Note: part-1 is titled "001 to 127" and part-2 "128 to 219". The folder `backend/migrations` holds files 001 to 219. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
+Note: part-1 is titled "001 to 127" and part-2 "128 to 227". The folder `backend/migrations` holds files 001 to 227. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
 
 ## Key concepts
 

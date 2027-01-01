@@ -118,7 +118,11 @@ Sürümler ve güncellemeler (diskteki yollar)
 - `releases_path`: bu sunucunun sahip olduğu sürüm paketleri. Üyeler bunları buradan alır.
 - `release_state_path`: `release.sh`'nin buraya kurduğu şey (manifest'i ve gördüğü sıra numaraları).
 - `copies_path`: `ansekai-backup`'ın, saklayan üyeler için bıraktığı, bu sunucunun kilitli kopyaları.
+- `copy_token_path`: `ansekai-backup`'ın depodaki dosyaları okurken yazdığı token.
+- `root_path`: root'un bu makinenin şu an sunucu olmadığını söylediği yer (`restoring`, `moved`).
+- `life_check_seconds`: bu sunucunun, artık başka bir makinede yaşayıp yaşamadığını kendi adına ne sıklıkla sorduğu.
 - `release_keys_path`: kök anahtarla imzalanmış sürüm anahtarları listesi.
+- `root_key_path`, `office_path`, `office_check_seconds`: kök anahtarın açık yarısı, main'in parayla ne yaptığını sayan dosya ve bir main'in diğerlerine ne sıklıkta sorduğu.
 - `update_path`: `release.sh` güncellemeyi buradan ister ve bu sunucu kaç odanın kaldığını buradan bildirir.
 - `os_updates_path`: `ansekai-os-check`, sistemin kaç güvenlik güncellemesinin beklediğini buraya yazar.
 - `members_path`: diğer üyelerin adresleri. `ansekai-firewall`, gossip'i ve üye çağrılarını yalnızca bu adreslere açar.
@@ -322,7 +326,7 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ITCH_URL` -> `itch_url`, `https://itch.io`. Testler onu kendi itch.io'larına yönlendirir.
 - `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY` (boş), `ANSEKAI_TLS_PORT` (4443).
 - `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600, `ANSEKAI_FILE_CHECK` 86400: hepsi en az 1. `ANSEKAI_KEEP_DELETED` 172800: 0 olursa silinen bir dosyanın baytları sonraki süpürmeyle gider.
-- `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_COPIES_PATH` (`/var/backups/ansekai-out`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
+- `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_COPIES_PATH` (`/var/backups/ansekai-out`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_ROOT_KEY` (`/etc/ansekai/root.pub`), `ANSEKAI_OFFICE_FILE` (`/var/lib/ansekai/office.json`), `ANSEKAI_OFFICE_CHECK` (60), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
 - `ANSEKAI_UPDATE_EMPTY` 600 (en az 1), `ANSEKAI_ROLLOUT_CHECK` 15 (en az 1).
 - `ANSEKAI_METRICS_TOKEN`, `ANSEKAI_FRONTEND_SECRET`: boş.
 - `ANSEKAI_SETUP_TOKEN` -> `setup_token`, boş: o zaman kurulum kod sormaz.

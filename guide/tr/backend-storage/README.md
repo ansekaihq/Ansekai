@@ -52,6 +52,7 @@ Neyi çağırır: veritabanı katmanını, Kura'yı, `players` (oyun erişimi, o
 | `include/ansekai/storage/routes.hpp` | `add_routes`, `open_tunnel`, `file_road`, `client_call`, `server_call` | [part-1](part-1.md#includeansekaistoragerouteshpp--http-tarafının-genel-arayüzü) |
 | `src/storage/storage.cpp` | deponun açılması, disk rezervasyonları, doğrulama, SQL sorguları, imzalı bağlantılar, sweep, veritabanıyla karşılaştırma | [part-1](part-1.md#srcstoragestoragecpp--mantık-depo-rezervasyonlar-doğrulama-sorgular-bağlantılar-süpürme) |
 | `src/storage/routes.cpp` | JSON çağrıları, akışlı yükleme ve indirme, panel rotaları, tünel | [part-1](part-1.md#srcstorageroutescpp--http-tarafı) |
+| `include/ansekai/storage/objects.hpp`, `src/storage/objects.cpp` | root'un kilitli kopyaları için depodaki her dosya, ve geri dönüşü | [part-1](part-1.md#srcstorageobjectscpp--kilitli-kopyalar-için-her-dosya) |
 | sabitler ve sınırlar tablosu | bütün sayılar tek yerde | [part-1](part-1.md#ayarlar-sabitler-ve-sınırlar) |
 | dikkat edilecekler | nelere dikkat etmeli | [part-1](part-1.md#dikkat-edilmesi-gerekenler) |
 | tarifler | çağrı, alan, ayar nasıl eklenir | [part-1](part-1.md#nasıl-değiştirilir) |

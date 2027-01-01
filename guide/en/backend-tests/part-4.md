@@ -42,7 +42,7 @@ __main__.py
   |      |   -> test_peer_strangers -> test_quotas -> test_delete_games
   |      |   -> test_holds -> test_updates -> test_member_keys
   |      |   -> test_gossip_attacks   (called from inside)
-  |-- Step test_releases, test_copies, test_rollouts
+  |-- Step test_releases, test_copies, test_files_in_copies, test_rollouts, test_two_of_one_server
   |-- Step test_operations
 ```
 
@@ -122,7 +122,7 @@ Speaks QUIC to the peer port with `aioquic`. aioquic has no call for a secret of
 Restarts the main with a number of gossip a month ahead in its database. The member says that the main is suspect at exactly that number, and the main goes one above it. Then the database forgets the number: the claim alone and a higher number with the wrong signature change nothing, the claim with the signature the main made itself brings it above that number again.
 
 #### `test_forgotten_member(admin, path)`
-A session of `psql` holds the row of the member. The admin forgets the member, which waits for the row, then the member goes quiet, so the main writes its new state and waits behind that. When the session ends the row has to be gone and stay gone, and a fresh server joins under the same name.
+A session of `psql` holds the row of the member. The admin forgets the member, which waits for the row, then the member goes quiet, so the main writes its new state and waits behind that. Nobody who waits there holds the settings of the server. When the session ends the row has to be gone and stay gone, and a fresh server joins under the same name.
 
 #### `test_member_addresses(admin, path)`
 Somebody at another address of the machine (`Elsewhere`, `127.0.0.66`) sends fresh packets of a member again. The main asks him a few times who he is and goes on to ask the member where it is. Then he answers with the key of the member, like one that passes packets on: the member answers where it is too and stays there. Only when the real one falls silent he becomes its address, his address stands in the file for the firewall within a minute and the member is alive again. Another member gets a note with his address, made under the key of gossip of now. The admin takes the first one out, the key changes, and the address leaves the file although the note is still there.
@@ -131,6 +131,13 @@ Somebody at another address of the machine (`Elsewhere`, `127.0.0.66`) sends fre
 
 #### `test_new_games(admin, path)`
 Plays three servers with `Member`, the first one answered no in its setup. A region without an open server isn't offered and answers 409 `region_closed` with the open ones. Only the admin switches, with a server of the network and a yes or no, and no news of the network turns the switch. A row the network brings back by itself has the switch off. The games of a closed server go on. With the main closed a call without a region goes to the open one, with all closed every way to make a game answers 409 `new_games_closed`: the panel, a jam (its place stays free), a program and an assistant over MCP. At the end the races: `psql` holds the row of an account while its game is made and the admin switches the picked server off meanwhile, so the game goes to another one or nowhere; and the switch waits for a game that is being written.
+
+### `Ansekai/backend/tests/e2e/office.py` — a main that comes back out of a copy
+
+`RootKey` is the computer of the owner: a root key without a password and the real `deploy/paper.sh`. `Network` starts a main and nodes on the databases of the nodes, sets them up and has helpers for accounts, games and subscriptions. `copy_of` and `put_back` are `pg_dump` and `pg_restore`, `restoring` writes the folder a restore leaves on the new machine, `command` runs the program with an option like `--after-restore`. `start_on` starts a server on a database that is there already: on the ports it had it is the same machine, on others a second one with files of its own.
+
+#### `test_office_papers`, `test_office_restore`, `test_office_own_name`, `test_office_cut_off`, `test_office_alone`, `test_office_late_server`, `test_office_node`, `test_office_late_events`, `test_office_signed_out`, `test_office_slow_node`
+What each proves stands in [ARCHITECTURE](../../../backend/tests/ARCHITECTURE.md#e2eofficepy). They stop the servers of the network with a signal (`SIGSTOP` is a line that is cut: a connection opens and nothing answers) and count what the Paddle of the tests was asked to charge (`charged`). `ANSEKAI_OFFICE_CHECK` is a second in the tests, so what takes minutes elsewhere takes seconds here.
 
 ### `Ansekai/backend/tests/e2e/network.py` — members, gossip, rooms across servers, quotas, holds, releases, rollouts
 
@@ -257,6 +264,16 @@ Proves the release download routes for nodes. `/api/network/release` needs the n
 
 #### `test_copies(admin, path)`
 First `keeps_a_copy` runs the real program of `deploy/scripts/copies.py` against this server, with its folders in a folder of the test: it opens the key of the network in the database, takes the newest copy whole, and leaves one that somebody else signed. Then the test plays `ansekai-backup` and puts five locked copies into `ANSEKAI_COPIES_PATH`, beside a label without its signature, one that is too long, one that is no JSON and files with other names. Without the network key nothing comes, not for the admin either. The list has the five, the newest first, byte for byte with their signatures. A copy of more than one piece comes whole. Names with `..`, with an ending, with a null byte or that are no number get 400, `DELETE` changes nothing, and an address that takes copy after copy gets 429 with `retryAfter` while it can still ask for the list.
+
+### `Ansekai/backend/tests/e2e/way_back.py` — what a server needs to come back on another machine
+
+`copies_program(files)` loads `deploy/scripts/copies.py` with its folders in a folder of the test and small packs. `only_objects` starts `ansekai --objects`, `store_of` reads a whole store through it, `unpacked` is what `ansekai-copies unpack` writes.
+
+#### `test_files_in_copies(admin, path)`
+A player uploads small files, an empty one and one bigger than two packs. The routes for root answer 404 to everybody without the token of now: the admin, half a token, TLS, another bucket, a path. Then `ansekai-copies pack` against the real server: every file is in the index, no pack has anything readable or a size that tells something, a night without anything new changes nothing, a deleted file loses its key, what moves out of a pack gets another key, packs go with the last copy that names them, a pack the disk changed is made again, and a server that is away or a limit are told while the copy goes on. `keeps_the_packs` is another server that takes them over the real routes: a changed pack gets no name, a missing one rings after a day and not before, a limit pushes nothing out and lets in what fits, a list longer than that limit isn't read, and lists with a path, a wrong size or no end aren't taken. `rewrites` is an account that deletes its files and uploads others every night: the third night it waits, by its name, and the file of somebody else gets in. At last every file goes through `ansekai --put-objects` into an empty store, once cut in the middle and once more, and is read back. An index with a wrong hash loses that one file, lines that are none or name one part many times end it, and nobody writes into the store of a server that runs.
+
+#### `test_two_of_one_server(admin, path)`
+A node and a second process on a copy of its database, with the same name and keys. While nobody is at the name, or somebody with every wrong answer there is, the second one runs. Once the first has a later life the second stops by itself, its next start ends with 78, and with a still later life it runs again. With `restoring` or `moved` in the folder of root nothing starts and the database stays empty.
 
 #### `test_rollouts(admin, path)`
 

@@ -69,7 +69,7 @@ A client component. State lives in React `useState`. One card shows one of these
 - `step === "code"` or `"reset"`: type the mailed code (reset also asks the new password).
 - otherwise (`"form"`): tabs, Google button, and the email/password form.
 
-Imports worth knowing: `LegalLinks` (turns names in a text into links to the legal pages), `irisNavigate` (page transition), `returnKey`, `safeReturn`, `takeReturn` from `@/lib/return-to`, `Image` (the mascot), `useSearchParams`, and `CodeBoxes`, `CodeWindow` from `./second-step`.
+Imports worth knowing: `LegalLinks` (turns names in a text into links to the legal pages), `irisNavigate` (page transition), `returnKey`, `safeReturn`, `takeReturn` from `@/lib/return-to`, `cameFrom` from `@/lib/came-from` (the label of the link, it goes along with a sign up and to Google), `Image` (the mascot), `useSearchParams`, and `CodeBoxes`, `CodeWindow` from `./second-step`.
 
 #### `type Mode`
 `"signin" | "signup"`. Which tab of the first step is active.

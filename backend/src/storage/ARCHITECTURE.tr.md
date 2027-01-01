@@ -26,10 +26,14 @@ Modül bir oyunun dosyalarını tutar: satırlar PostgreSQL'de, baytlar Kura'da.
           PostgreSQL   Kura     usage / players / auth (plan, token sırrı, saves_fit, ölçüm)
 
  main.cpp, kendi thread'i --> storage::run      main.cpp açılış --> storage::open, add_routes
+
+ ansekai-backup (root) --127.0.0.1, bir token ile--> objects.cpp (liste, baytlar) --> Kura
+ ansekai --objects, ansekai --put-objects ---------> objects.cpp, sunucu olmadan
 ```
 
 - `storage.cpp` HTTP bilmez. Veritabanını, Kura'yı, disk alanını ve imzaları bilir.
 - `routes.cpp` HTTP tarafını ve kimin ne yapabileceği kurallarını taşır. `storage.cpp`'yi çağırır.
+- `objects.cpp` depodaki her dosyayı bu makinenin root'una verir ve geri alır. Kura'yı bilir, oyunları bilmez.
 - `routes.cpp` ayrıca `players` (oyun erişimi, oturum), `site::gate`, `games` (oyun bulma), `auth` (panel kullanıcısı), `usage` (ölçüm, CPU kapsamı) modüllerine dayanır.
 
 ## 2. Ana veri akışları
@@ -89,6 +93,18 @@ Başlığında yazandan fazla bayt getiren gövde 413 `file_too_large` ile, 12 s
            deponun hiçbir satırın adlandırmadığı nesneleri -> çöp; baytları olmayan satırlar -> log ve uyarı
 ```
 
+### Kilitli bir kopya için dosyalar
+
+```
+ ansekai-copies pack: /run/ansekai-copy.token (root:ansekai 640) içine 256 rastgele bit yazar, sonunda dosyayı kaldırır
+   GET /objects?bucket=files|site&after=<anahtar>  -> en çok 1000: anahtar, boyut, tür, sha256, account (anahtarın adlandırdığı oyunun sahibi)
+   GET /objects/bytes?bucket=&key=                 -> baytlar olduğu gibi
+ yeni bir makinede, sunucu olmadan:  ansekai-copies unpack ... | ansekai --put-objects
+   bir JSON satırı (bucket, key, type, size, sha256), baytları, sonraki satır
+```
+
+Yollar başka herkese 404 cevabı verir: token dosyası yokken, başka bir token'la, TLS üzerinden ya da başka bir adresten. `/api` altında değillerdir, yani Caddy buraya hiç götürmez. `ansekai --objects` depoyu açar ve yalnızca bu ikisini sunar, taşınmak için durdurulmuş bir sunucunun son kopyası için. `--put-objects` aynı hash'le orada olanı geçer ve baytları satırının söylediği olmayan bir dosyayı dışarıda bırakır.
+
 - Silinen baytlar iki gün bekler, böylece bir önceki gecenin veritabanı yedeği onları hâlâ bulur.
 - `take_out` bir şey silmeden önce veritabanına sorar (`kNamed`): bir dosyanın ya da bir dünya sürümünün adlandırdığı baytlar, çöpte ne yazarsa yazsın kalır.
 - "Yer azaldı", yüklemelerin boş bıraktığı alanın üstünde diskin onda birinden azı kaldı demektir.
@@ -103,7 +119,8 @@ Başlığında yazandan fazla bayt getiren gövde 413 `file_too_large` ile, 12 s
 | Alan sayaçları | `users.file_bytes`, `game_storage.file_bytes` | `storage_files_added`, `storage_files_changed` ve `storage_files_removed` trigger'ları tutar, her ifade için bir kez |
 | Aylık trafik | `storage_usage` tablosu ve `usage` ölçümü | indirme baytları para eder |
 | Dosya baytları | Kura bucket `files`, anahtar `<gameId>/<fileId>/<random>` | diskte `config.storage_path` altında |
-| Açık depo ve yolu | süreç globalleri `opened_store`, `opened_path` | `open` bir kez kurar |
+| Açık depo ve yolu | süreç globalleri `opened_store`, `opened_path` | `open` bir kez kurar ve süreç bitene kadar klasörü kilitler (`flock`): bir depoda iki program birbirinin üstüne yazardı |
+| Depodaki dosyalar için token | `/run/ansekai-copy.token` (`ANSEKAI_COPY_TOKEN`) | root her çalışmada yazar, her istekte yeniden okunur |
 | Ayrılmış baytlar | süreç belleği: `reserved_total`, `reserved_of` (hesaba göre) | yeniden başlatınca kaybolur, sorun değil: rezervasyon yalnız yükleme sürerken yaşar |
 | Reddedilmiş yüklemeler | süreç belleği: `refused` | yeniden başlatma onları çöpteki, bir gün vadeli satırlarına bırakır |
 | Sweep sayacı | `sweep` içinde bir `static int` | ne zaman compact yapılacağını belirler |
@@ -139,7 +156,7 @@ Kural: bir dosya yalnızca `storage_files` satırı varsa vardır. Satırı olma
 | Kura açılışta logunda bozuk bir yer buldu | bir log satırı ve bir uyarı; depo okuyabildiğiyle devam eder ve sonraki açılışa kadar compact yapmaz |
 | Veritabanının ya da dosyaların yedeği geri konur | karşılaştırma, hiçbir satırın adlandırmadığı baytları çöpe gönderir, altı gün sonra giderler (`ANSEKAI_KEEP_DELETED`'in üç katı), ve baytları olmayan dosyaları adminlere söyler |
 | Diske sorulamıyor | `has_room` evet der; gerçeği yazma söyler |
-| Depo açılışta açılamıyor | `open` `std::runtime_error` atar, sunucu başlamaz |
+| Depo açılışta açılamıyor, ya da başka bir programda açık | `open` `std::runtime_error` atar, sunucu başlamaz |
 | İndirme sürerken replace | Kura reader baytlarını korur; eski nesne çöpe gider |
 | Dosya silme | satır gider; trigger nesneyi hemen vadeli çöpe koyar; süpürme baytları iki gün sonra, diskte yer azaldıysa daha erken siler |
 
@@ -158,7 +175,7 @@ Nelere bakılır:
 - Cevap güvenliği: `shown_inline` yalnız betik çalıştıramayan türlere izin verir; `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 - Bağlantılar: `id.expires.etag.access` verisinin oyunun token sırrıyla HMAC-SHA256'sı, sabit sürede karşılaştırılır (`CRYPTO_memcmp`), en çok 7 gün.
 - Listelerde private dosyalar: `shared_only` sayfalamadan önce SQL'de süzer, böylece imleçler bir şey sızdırmaz.
-- Nesne adları istemciye hiç gönderilmez.
+- Nesne adları istemciye hiç gönderilmez, yalnızca bu makinenin root'una (`objects.cpp`).
 
 ## 7. Performans sınırları
 
@@ -174,6 +191,7 @@ Nelere bakılır:
 ## 8. Nasıl test edilir
 
 - [`backend/tests/e2e/storage.py`](../../tests/e2e/storage.py): `test_storage` (ayar varsayılanları, yükleme, replace, erişim, klasörler, bağlantılar, limitler) ve `test_file_tunnels` (HTTP olmayan taşımalarda yükleme ve indirme, hiçbir diskte olmayan boyutlar, tek oturumda çok dosya) ve `test_file_check` (hiçbir satırın adlandırmadığı baytlar gider, adlandırılanlar kalır). `faults.py` içinde `test_refused_upload` var: veritabanı baytlarla dosya arasında gider. Testler `ANSEKAI_KEEP_DELETED=0` ve `ANSEKAI_FILE_CHECK=5` ile çalışır. Bu dosyada ayrıca `test_cache` var; o storage dosyalarıyla ilgili değil.
+- [`backend/tests/e2e/way_back.py`](../../tests/e2e/way_back.py): `test_files_in_copies`, root'un yolları her yanlış sorma biçimiyle, ve her dosyanın bir pakete giden ve boş bir depoya dönen yolu.
 - `valid_name`, `clean_folder` ya da `shown_inline` için birim testleri: (unclear: `backend/tests/*.cpp` içinde bulunamadı).
 - e2e çalıştırması canlı sunucu, PostgreSQL ve `psql` ister (test doğrudan SQL yazar).
 

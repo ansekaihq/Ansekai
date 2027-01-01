@@ -193,7 +193,7 @@ Payments run since ever. A member says that it runs 1.24.0 and tells nothing: th
 What a member can do with its key. Every bad row leaves the database as it was. 500 dollars at once wait, time and small steps don't change that, the others don't hear of it, and the admin throws it away or lets it through: a decision about another amount than the one it saw is refused. Until when it told everything can't be a moment of long ago or of tomorrow, whole months don't fit at once behind it. What was thrown away and is taken back makes no room and hides no use: thirty dollars on the main stay over a plan of twenty, and what comes on top of the real numbers has its price. Thrown away once more the server counts on from there. Another member that joins under the same name can't use what the one before told. Forty calls at once get one answer at a time and count once. It hears of its own accounts only.
 
 #### `test_main_out_of_a_copy(admin, path)`
-Takes the SQL out of `deploy/README.md` that a main out of a copy gets before its first start, and runs it for a member while the main is stopped. The member isn't heard from the first moment on, and the main itself can't be taken out with it.
+In a copy from before a server was taken out that server is a member again. While the main is stopped the member is written down as taken out, like a restore does with what the other servers say. It isn't heard from the first moment on, gossip doesn't bring it back, and what it signed before can still be checked.
 
 #### `test_back_to_before(admin, path)`
 Takes the SQL of `hand_back` out of `deploy/release.sh` and runs it on the rows of a stopped main: everything stands under no name with its price, a second run changes nothing, two rows come together number by number, and the server of now goes on from it.
@@ -251,7 +251,38 @@ The three plans as `/api/site` and `/api/admin/state` give them, then one more t
 A game on another server: the plan is there with the account, with the same numbers, and its limits hold. Another plan and everyone unlimited reach it too. With a ticket the test signs like the main it sends plans with numbers a server can't hold: 409, and the account stays as it was.
 
 #### `test_plans_older_node(admin, path)`
-Needs `E2E_OLDER_NODE`, the server of a release before the table of plans. A plan it doesn't know is Live there, nothing is stopped, and the account counts as not delivered.
+Needs `E2E_OLDER_NODE`, the server of a release before the table of plans (1.24.1 or older), and leaves out a newer one. A plan it doesn't know is Live there, nothing is stopped, and the account counts as not delivered.
+
+### `Ansekai/backend/tests/e2e/office_log.py` — the log of changes and the label of a link
+
+The main of the whole run keeps the log, looks at itself every two seconds and compares its tables every five (`environment()`). So every test before the last one is a test of the log too.
+
+#### `settled(database)`, `undo(*words, answer, database)`, `shell(*words)`
+`settled` waits until every line has its number and every table its shadow. `undo` runs `ansekai --undo` like root would, `answer` is what is typed.
+
+#### `test_came_from(admin, path)`
+The label with a password, over Google and with pre-registration. Rubbish of every kind makes no label and no error, no cookie has it, Google can't read it, and neither the account nor anybody but the admin sees it.
+
+#### `test_log_steps()`
+Runs `office_log_test` on a database that `ansekai --migrate` made. `E2E_LOG_SECONDS` is how long its random part runs (10), `E2E_LOG_SEED` its seed. Skipped when it isn't built.
+
+#### `test_undo(admin, path)`
+A `DELETE` of three accounts and an `UPDATE` without its `WHERE`, taken back while good changes go on. Twice does nothing, no yes changes nothing.
+
+#### `test_undo_shown(admin, path)`
+An `UPDATE` of 130 accounts, and three of them did something else in the same minute: each of those is on the screen although only the first 50 rows are, and the others are counted with the column that changes. Then a plan for everybody, and somebody buys another one in those two seconds: that is the same column, and the row is on the screen too. Taken back, `plan_history` has nothing of the mistake. At last 59 pages of the docs that went together and one that went alone.
+
+#### `test_undo_harm(admin, path)`
+What must not come back, one check each: sessions and keys, an account its owner closed, a changed password, the mark of an admin, a deleted game, a charge that was never paid, a row that changed between the look and the yes, a line somebody changed. A name full of control characters doesn't reach the terminal.
+
+#### `test_slow_log(admin, path)`
+A trigger lets one step of the log sleep longer than a request may wait for the database. Every change of an account goes through meanwhile: a connection the server gives up would look like a database that is away, to every thread.
+
+#### `test_log_server(admin, path)`
+A copy of the main as its backup makes it, then a server on it that is killed four times under writes, a later release that drops a column, an older release that comes back (`E2E_OLDER_NODE`), a line of `overage_use` that can't be written, which the admins hear and `--undo` names with its time, no room on the disk, no log wanted, and a node.
+
+#### `test_log_of_the_run()`
+At the end of the run: nothing was missing at any time and no line was lost.
 
 ### `Ansekai/backend/tests/e2e/website.py` — the site: setup, admin side, docs, status, pre-registration, numbers
 

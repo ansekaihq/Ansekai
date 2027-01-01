@@ -203,7 +203,7 @@ Katılım kodu gösteren yeni bir node'u kabul eder. Adımlar:
 7. Bölge: boş ise `Default`, değilse `clean_region`; geçersizse 400 `invalid_region`.
 8. `network_removed` içindeki bir ad 409 `name_removed` verir.
 9. `memberKey` 64 hex harf olmalıdır, yoksa 400 `invalid_member_key`: her üye kendi anahtarıyla imzalar. `takesGames`, yani sunucuda yeni oyun açılıp açılmayacağı, bir evet ya da hayırdır (yoksa 400 `invalid_request`); bu sorudan önceki bir sunucu kabul eder.
-10. `network_members` içinde zaten olan bir ad 409 `name_taken` verir. Bir üyenin adı kendisinindir; temiz olarak geri dönen bir sunucu, admin eskisini unuttuktan sonra alınır.
+10. `network_members` içinde zaten olan bir ad 409 `name_taken` verir. Bir üyenin adı kendisinindir; temiz olarak geri dönen bir sunucu, admin eskisini unuttuktan sonra alınır. Orada sırrı olmayan biri hiç kabul edilmemiştir: onu gossip getirmiştir, bu main'in geldiği kopyadan sonra katılmış bir sunucu gibi, ve katılabilir.
 11. Bir sertifika imzalar (`certify`, main'in `ticket_private` anahtarıyla) ve yeni rastgele bir üye sırrı üretir.
 12. Tek bir transaction içinde: kod kullanılmış olur (`network_invites` üzerinde, hash'iyle yalnızca kullanılmamış, süresi geçmemiş ve bu ad için olan kodu bulan bir UPDATE; yoksa 403 `wrong_join_code`) ve üye eklenir (başkası daha hızlıysa 409 `name_taken`). Tek kodla gelen iki sunucu burada birbirini bekler; başarısız olan bir katılma kodu geçerli bırakır. Üye sırrı kilitli saklanır (`site::secrets::seal`), `signs_keys` baştan true olur.
 13. `gossip::admit(...)` üyeyi gossip'e hemen bildirir ve admin, adı ve bölgesiyle "A server joined the network" bildirimini alır.
@@ -218,6 +218,8 @@ Yalnızca yönetici (`site::admin_of`, değilse sayfayı gizlemek için 404 `not
 
 #### `admin_invite(request)` (özel rota işleyicisi, `POST /api/admin/network/invite`)
 Yalnızca yönetici, main üzerinde (409 `not_the_main`). Gövde `{name}`; boşsa kod herhangi bir sunucu içindir. Bir ad geçerli olmalı (400 `invalid_name`), çıkarılmış olmamalı (409 `name_removed`) ve alınmış olmamalıdır (409 `name_taken`). 7 günden önce biten kodlar silinir; `kMaxInvites` kod açıkken 409 `too_many_codes` cevaplar. Rastgele bir sır üretir, `network_invites` içinde ad ve bir saat sonraki bitişle birlikte yalnızca SHA-256'sını saklar ve 201 `{code, name, expiresAt}` cevaplar. Kod bir daha okunamaz.
+
+`again: true` ile ad, ağda olan bir node'unki olabilir: içine biri girmiş ve kopyadan anahtarsız geri gelmiş olan (`restore.sh node --sign-out`). Üye anahtarı `network_forgotten` içine gider, sırrı boşaltılır ve iki ortak anahtar yenilenir (`forget_key`, `new_keys`, `after_out`; önce üyenin satırı, sonra ayarlar, böylece o satırı beklemek başka kimseyi durdurmaz); eskileri kimdeyse kod kullanılmadan önce dışarıdadır. Satırı ve oyunları kalır, katıldığında adminin false yaptığı `takes_games` de false kalır.
 
 #### `admin_uninvite(request)` (özel rota işleyicisi, `POST /api/admin/network/uninvite`)
 Yalnızca yönetici. Gövde `{id}`, `invites` içindeki id. Kullanılmamış kodu siler, artık hiçbir şeyi açmaz. Olmayan ya da kullanılmış bir kod için 404 `code_not_found`.

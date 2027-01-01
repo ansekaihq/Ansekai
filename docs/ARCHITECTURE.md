@@ -12,7 +12,7 @@ Words: **Ansekai** = the game backend. **Tsunagi** = io_uring network engine. **
    +-- backend.yml --+-- panel       (runner, node 24)
    |                 +-- e2e         (runner starts Postgres+Scylla, then docker debian:13)
    |                 +-- fuzz        (docker, no DB)
-   |                 +-- sanitizers  (matrix tsan | asan, docker)
+   |                 +-- sanitizers  (matrix tsan | asan, three parts each, docker)
    +-- sdks.yml -----+-- cli         (runner, node 22)
    +-- docs.yml -----+-- links       (runner, python3 .github/scripts/check-links.py)
    +-- dependabot.yml (GitHub service, opens PRs)
@@ -56,7 +56,7 @@ No threads here. Concurrency is at workflow level: group `backend-${{ github.ref
 - Library cache: `build_library()` skips if `pkg-config --modversion` equals the wanted version, else rebuilds.
 - Database waits (60 x 2 s Postgres, 90 x 2 s Scylla) do not fail on timeout; the tests fail instead (unclear: no explicit error message).
 - Sanitizer reports use `halt_on_error=0`, so the final `findings/` check is what fails the run.
-- On failure: e2e prints the last 100 lines of the Scylla log; fuzz and sanitizers upload `findings/` as artifacts (`fuzz-findings`, `<mode>-findings`).
+- On failure: e2e prints the last 100 lines of the Scylla log; fuzz and sanitizers upload `findings/` as artifacts (`fuzz-findings`, `<mode>-findings-<number of the job>`).
 - Recovery is by rerun; there is no state to repair.
 
 ## Security boundaries
@@ -70,7 +70,7 @@ No threads here. Concurrency is at workflow level: group `backend-${{ github.ref
 
 ## Performance limits
 
-Timeouts: cli 10, panel 15, fuzz 90, e2e 120, sanitizers 180 minutes. ccache max 2G. Fuzzers: `-timeout=10`, `-rss_limit_mb=4096`, `-max_len=2048`, 300 s each. Scylla runs with `--smp 1 --memory 1G`. Postgres `max_connections=300`. TSan needs `vm.mmap_rnd_bits=28`.
+Timeouts: cli 10, panel 15, fuzz 90, e2e 90, sanitizers 180 minutes (each in three parts, `backend/tests/e2e/groups.py`). ccache max 2G. Fuzzers: `-timeout=10`, `-rss_limit_mb=4096`, `-max_len=2048`, 300 s each. Scylla runs with `--smp 1 --memory 1G`. Postgres `max_connections=300`. TSan needs `vm.mmap_rnd_bits=28`.
 
 ## How it is tested
 
@@ -80,7 +80,7 @@ This module is itself the test runner. It runs: `backend/tests/*_test.cpp` (auth
 
 | File | Content (from headings) |
 |---|---|
-| `cluster.md` | Many-server network: rules, roles, joining, gossip, regions, finding a game's home, node or main down, where data lives, cache, usage and money, deleting a game, security, versions, order of work |
+| `cluster.md` | Many-server network: rules, roles, joining, gossip, regions, finding a game's home, which machine is the main, node or main down, where data lives, cache, usage and money, deleting a game, security, versions, order of work |
 | `rooms.md` | Room templates, room code, opening, regions, matching, ending, clients, billing |
 | `physics.md` | `ansekai.physics` (Jolt): world, body, 2D, limits, how it runs |
 | `worlds.md` | Worlds and AnsekaiSync in three parts (worlds and checks; server-moved objects; panel editor, cheat reports, interest, Web SDK) |

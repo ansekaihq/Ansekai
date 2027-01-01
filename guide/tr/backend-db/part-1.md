@@ -245,14 +245,14 @@ SQL: `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, appli
 #### `class Patience`
 Bir çalıştırmanın bütün beklemeleri için tek bir son an. `wait(why)`, `kTryAgain` kadar uyur ve arada bir `why` metnini yazar, süre dolduysa false döner. `left()` kalan süredir.
 
-#### `waiting_files(database, folder)`, `text_of(path)`, `run_file(database, name, sql)`
-`waiting_files`: klasördeki, `schema_migrations` içinde olmayan `.sql` dosyaları, ada göre sıralı (bu tablosu olmayan bir veritabanında hepsi çalışacaktır); yalnızca okur. `text_of`: bir dosyanın metni; okunamayan ya da boş olan hata fırlatır, yoksa yapılmış sayılırdı. `run_file`: `kBegin`, dosya, `schema_migrations` içindeki satırı, `COMMIT`; herhangi bir istisnada `ROLLBACK`; onun kendi hatası yok sayılır, böylece söylenen hata ilk hatadır.
+#### `waiting_files(database, folder)`, `text_of(path)`, `follow_with_the_log(database, name)`, `run_file(database, name, sql, log_aside)`
+`waiting_files`: klasördeki, `schema_migrations` içinde olmayan `.sql` dosyaları, ada göre sıralı (bu tablosu olmayan bir veritabanında hepsi çalışacaktır); yalnızca okur. `text_of`: bir dosyanın metni; okunamayan ya da boş olan hata fırlatır, yoksa yapılmış sayılırdı. `follow_with_the_log`: sütunları değişen tablolar için [değişiklik kaydının](../backend-office/README.md) trigger'larını bir savepoint içinde yeniden kurar, hata yalnızca yazdırılır. `run_file`: `kBegin`, `log_aside` ile sütun adı söyleyen trigger'lar yoldan çekilir, dosya, `follow_with_the_log`, `schema_migrations` içindeki satırı, `COMMIT`; herhangi bir istisnada `ROLLBACK`; onun kendi hatası yok sayılır, böylece söylenen hata ilk hatadır.
 
 #### `void ansekai::db::run_migrations(...)`
 1. `waiting_files`: hiç yoksa döner. Kilit alınmaz; böylece çalıştıracak bir şeyi olmayan sunucu, bir başkası daha yeni bir sürümün dosyalarını çalıştırırken de açılır.
 2. `kStayWithUs` ayarlanır (PostgreSQL'in bunu yapamadığı bir sistemde onsuz devam eder), kilit alınır; sabır sürdükçe bekler.
 3. `schema_migrations` yoksa oluşturulur ve liste yeniden okunur: diğer sunucu onları çalıştırmış olabilir.
-4. Her dosya `run_file` ile çalıştırılır. Başkasının tuttuğu bir tablo (`too_slow`) ya da bir deadlock beklenir ve yeniden denenir; süre dolduğunda ya da başka bir hatada dosyanın adını yazar ve fırlatır. Ardından `migration applied: <name>` yazdırır.
+4. Her dosya `run_file` ile çalıştırılır. PostgreSQL'in `kDependents` ya da `kNotSupported` ile reddettiği dosya `log_aside` ile bir kez daha çalışır: kaydın bir trigger'ı, onun sildiği bir sütunun adını söylüyor olabilir. Başkasının tuttuğu bir tablo (`too_slow`) ya da bir deadlock beklenir ve yeniden denenir; süre dolduğunda ya da başka bir hatada dosyanın adını yazar ve fırlatır. Ardından `migration applied: <name>` yazdırır.
 5. Kilit bırakılır.
 
 Bir dosya ya bütün olarak çalışır ya da hiç çalışmaz (PostgreSQL DDL'i transaction'lıdır). Kendi `COMMIT` ya da `BEGIN` komutunu içeren bir migration dosyası bunu bozar. Çağıranlar: `src/main.cpp` (24 saat; migration'ları olmayan bir başlangıç, başlangıç değildir) ve `migrate`.

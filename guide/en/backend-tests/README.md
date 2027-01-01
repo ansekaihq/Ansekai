@@ -28,7 +28,7 @@ Nothing in the product calls this folder. It only calls the product.
 
 ```
 developer / CI                       (who calls the tests)
-  |  ctest                           -> 21 unit programs + the "e2e" test
+  |  ctest                           -> 23 unit programs + the "e2e" test
   |  python3 tests/e2e <binary>      -> the e2e runner (CI does this one directly)
   |  .github/scripts/backend-ci.sh   -> modes e2e, tsan, asan, fuzz
   v
@@ -54,9 +54,12 @@ Each row links to the part file that explains every function of that file. The p
 | `auth_test.cpp` | unit tests for passwords, tokens, emails, cookies and the env file | [part 1](part-1.md#ansekaibackendtestsauth_testcpp--unit-tests-for-passwords-tokens-emails-cookies-and-the-env-file) |
 | `plans_test.cpp` | unit tests for the plans in memory: order, names, ranges of the limits | [part 1](part-1.md#ansekaibackendtestsplans_testcpp-and-plan_store_testcpp--tests-of-the-plans) |
 | `plan_store_test.cpp` | the changes of the plan table on a real database, `e2e/plans.py` runs it | [part 1](part-1.md#ansekaibackendtestsplans_testcpp-and-plan_store_testcpp--tests-of-the-plans) |
+| `office_log_test.cpp` | the log of changes step by step on a database of its own, with writers, cuts and stops, `e2e/office_log.py` runs it | [part 7](part-7.md#ansekaibackendtestse2eoffice_logpy--the-log-of-changes-and-the-label-of-a-link) |
 | `billing_test.cpp` | unit tests for the money rules of billing | [part 1](part-1.md#ansekaibackendtestsbilling_testcpp--unit-tests-for-the-money-rules-of-billing) |
+| `office_test.cpp` | unit tests for which machine is the main and which payment is which charge | [backend-office](../backend-office/README.md) |
 | `prices_test.cpp` | unit tests for the prices of the plans: the book, whose a code is, the list of the env file | [part 1](part-1.md#ansekaibackendtestsprices_testcpp--unit-tests-of-the-prices-of-the-plans) |
 | `e2e/__main__.py` | the e2e runner: plan, name picking, environment, server start and stop | [part 1](part-1.md#ansekaibackendtestse2e__main__py--the-e2e-runner-plan-name-picking-environment-server-start-and-stop) |
+| `e2e/groups.py` | which tests run together at GitHub, and the check that none was forgotten | [part 1](part-1.md#groupspy) |
 | `e2e/accounts.py` | e2e tests of panel accounts: sign up, mails, codes, CORS, SQL injection, Google, ordering, profile | [part 1](part-1.md#ansekaibackendtestse2eaccountspy--e2e-tests-of-panel-accounts-sign-up-mails-codes-cors-sql-injection-google-ordering-profile) |
 | `e2e/alerts.py` | e2e tests of /api/health, alert channels (Discord, Telegram, email), the node watchdog and Telegram linking | [part 1](part-1.md#ansekaibackendtestse2ealertspy--e2e-tests-of-apihealth-alert-channels-discord-telegram-email-the-node-watchdog-and-telegram-linking) |
 | `e2e/billing.py` | e2e tests of plans paid through a fake Paddle: checkout, webhook, cancel, overage charges, balance, trials, prices | [part 1](part-1.md#ansekaibackendtestse2ebillingpy--e2e-tests-of-plans-paid-through-a-fake-paddle-checkout-webhook-cancel-overage-charges-balance-trials-prices) |
@@ -75,6 +78,7 @@ Each row links to the part file that explains every function of that file. The p
 | `e2e/jams.py` | game jams: codes, places, limits and their end, sign up with a code, gifts, nodes | [part 7](part-7.md#ansekaibackendtestse2ejamspy--game-jams) |
 | `e2e/plans.py` | plans of the admin: the page Plans, codes of Paddle, checkouts, the import, their limits on the main and on nodes, everyone unlimited | [part 7](part-7.md#ansekaibackendtestse2eplanspy--plans-of-the-admin) |
 | `e2e/kumi.mjs` | Node bridge to the panel's Kumi compiler | [part 2](part-2.md#ansekaibackendtestse2ekumimjs--node-bridge-to-the-panels-kumi-compiler) |
+| `e2e/office_log.py` | the log of changes: undo, what must not come back, an older release, a full disk, a backup; and where an account came from | [part 7](part-7.md#ansekaibackendtestse2eoffice_logpy--the-log-of-changes-and-the-label-of-a-link) |
 | `e2e/kumi.py` | Kumi graphs saved, published and run | [part 2](part-2.md#ansekaibackendtestse2ekumipy--kumi-graphs-saved-published-and-run) |
 | `e2e/latency.py` | rooms on far nodes with a slow network, and node failures | [part 3](part-3.md#ansekaibackendtestse2elatencypy--rooms-on-far-nodes-with-a-slow-network-and-node-failures) |
 | `e2e/load.py` | room load test driver | [part 3](part-3.md#ansekaibackendtestse2eloadpy--room-load-test-driver) |
@@ -83,7 +87,9 @@ Each row links to the part file that explains every function of that file. The p
 | `e2e/metrics.py` | graphs and Prometheus `/metrics` | [part 3](part-3.md#ansekaibackendtestse2emetricspy--graphs-and-prometheus-metrics) |
 | `e2e/native.py` | native SDK, Godot and Unity end-to-end tests | [part 3](part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-and-unity-end-to-end-tests) |
 | `e2e/network.py` | members, gossip, rooms across servers, quotas, holds, releases, rollouts | [part 4](part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts) |
+| `e2e/way_back.py` | the files of players in the locked copies, and two machines that are one server | [part 4](part-4.md#ansekaibackendtestse2eway_backpy--what-a-server-needs-to-come-back-on-another-machine) |
 | `e2e/new_games.py` | which servers take new games, and a game that is made while one is switched off | [part 4](part-4.md#ansekaibackendtestse2enew_gamespy--which-servers-take-new-games) |
+| `e2e/office.py` | a main that comes back out of a copy, and the old one that wakes up | [part 4](part-4.md#ansekaibackendtestse2eofficepy--a-main-that-comes-back-out-of-a-copy) |
 | `e2e/oauth.py` | OAuth 2.1 and the MCP server | [part 4](part-4.md#ansekaibackendtestse2eoauthpy--oauth-21-and-the-mcp-server) |
 | `e2e/operations.py` | the admin Operations page with a fake outside world | [part 4](part-4.md#ansekaibackendtestse2eoperationspy--the-admin-operations-page-with-a-fake-outside-world) |
 | `e2e/players.py` | tokens, guests, Google, guest cleanup, player list and actions, Player Data | [part 4](part-4.md#ansekaibackendtestse2eplayerspy--tokens-guests-google-guest-cleanup-player-list-and-actions-player-data) |

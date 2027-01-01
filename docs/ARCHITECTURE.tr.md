@@ -12,7 +12,7 @@ Kelimeler: **Ansekai** = oyun backend'i. **Tsunagi** = io_uring ağ motoru. **Ku
    +-- backend.yml --+-- panel       (runner, node 24)
    |                 +-- e2e         (runner Postgres+Scylla başlatır, sonra docker debian:13)
    |                 +-- fuzz        (docker, veritabanı yok)
-   |                 +-- sanitizers  (matrix tsan | asan, docker)
+   |                 +-- sanitizers  (matrix tsan | asan, three parts each, docker)
    +-- sdks.yml -----+-- cli         (runner, node 22)
    +-- docs.yml -----+-- links       (runner, python3 .github/scripts/check-links.py)
    +-- dependabot.yml (GitHub servisi, PR açar)
@@ -56,7 +56,7 @@ Burada thread yok. Eşzamanlılık iş akışı seviyesindedir: `backend-${{ git
 - Kütüphane cache'i: `build_library()`, `pkg-config --modversion` istenen sürüme eşitse atlar, değilse yeniden derler.
 - Veritabanı beklemeleri (Postgres 60 x 2 sn, Scylla 90 x 2 sn) zaman aşımında başarısız olmaz; testler başarısız olur (belirsiz: açık bir hata mesajı yok).
 - Sanitizer raporları `halt_on_error=0` kullanır; çalışmayı bozan son `findings/` kontrolüdür.
-- Hatada: e2e Scylla log'unun son 100 satırını basar; fuzz ve sanitizers `findings/` klasörünü artifact olarak yükler (`fuzz-findings`, `<mode>-findings`).
+- Hatada: e2e Scylla log'unun son 100 satırını basar; fuzz ve sanitizers `findings/` klasörünü artifact olarak yükler (`fuzz-findings`, `<mode>-findings-<işin numarası>`).
 - Toparlanma yeniden çalıştırmayla olur; onarılacak durum yoktur.
 
 ## Güvenlik sınırları
@@ -70,7 +70,7 @@ Burada thread yok. Eşzamanlılık iş akışı seviyesindedir: `backend-${{ git
 
 ## Performans sınırları
 
-Zaman aşımları: cli 10, panel 15, fuzz 90, e2e 120, sanitizers 180 dakika. ccache en fazla 2G. Fuzzer'lar: `-timeout=10`, `-rss_limit_mb=4096`, `-max_len=2048`, her biri 300 sn. Scylla `--smp 1 --memory 1G` ile çalışır. Postgres `max_connections=300`. TSan için `vm.mmap_rnd_bits=28` gerekir.
+Zaman aşımları: cli 10, panel 15, fuzz 90, e2e 90, sanitizers 180 dakika (ikisi de üç parça, `backend/tests/e2e/groups.py`). ccache en fazla 2G. Fuzzer'lar: `-timeout=10`, `-rss_limit_mb=4096`, `-max_len=2048`, her biri 300 sn. Scylla `--smp 1 --memory 1G` ile çalışır. Postgres `max_connections=300`. TSan için `vm.mmap_rnd_bits=28` gerekir.
 
 ## Nasıl test edilir
 
@@ -80,7 +80,7 @@ Bu modül kendisi test çalıştırıcısıdır. Şunları çalıştırır: `bac
 
 | Dosya | İçerik (başlıklardan) |
 |---|---|
-| `cluster.md` | Çok sunuculu ağ: kurallar, roller, katılma, gossip, bölgeler, oyunun home'unu bulma, node veya main düşünce, veri nerede, cache, kullanım ve para, oyun silme, güvenlik, sürümler, iş sırası |
+| `cluster.md` | Çok sunuculu ağ: kurallar, roller, katılma, gossip, bölgeler, oyunun home'unu bulma, main'in hangi makine olduğu, node veya main düşünce, veri nerede, cache, kullanım ve para, oyun silme, güvenlik, sürümler, iş sırası |
 | `rooms.md` | Room şablonları, room kodu, açma, bölgeler, eşleştirme, bitirme, istemciler, faturalama |
 | `physics.md` | `ansekai.physics` (Jolt): world, body, 2D, limitler, nasıl çalışır |
 | `worlds.md` | Worlds ve AnsekaiSync, üç bölüm (world ve kontroller; sunucunun hareket ettirdiği nesneler; panel editörü, hile raporları, interest, Web SDK) |

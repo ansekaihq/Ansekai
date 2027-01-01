@@ -203,7 +203,7 @@ Admits a new node that shows a join code. Steps:
 7. Region: empty means `Default`, else `clean_region`; invalid gives 400 `invalid_region`.
 8. A name in `network_removed` gives 409 `name_removed`.
 9. `memberKey` must be 64 hex letters, else 400 `invalid_member_key`: every member signs with a key of its own. `takesGames`, whether new games open on the server, is a yes or no (else 400 `invalid_request`); a server from before that question takes them.
-10. A name that is in `network_members` already gives 409 `name_taken`. The name of a member is its own; a server that comes back fresh is let in after the admin forgot the old one.
+10. A name that is in `network_members` already gives 409 `name_taken`. The name of a member is its own; a server that comes back fresh is let in after the admin forgot the old one. One without a secret there was never let in: gossip brought it, like a server that joined after the copy this main came back out of, and it may join.
 11. It signs a certificate (`certify` with the main's `ticket_private`) and makes a new random member secret.
 12. In one transaction: the code is used up (an UPDATE on `network_invites` by its hash that finds only one that is unused, not over and for this name, else 403 `wrong_join_code`), and the member is inserted (409 `name_taken` when another one was faster). Two servers with one code wait for each other here, and a join that fails leaves the code good. The member secret is stored locked (`site::secrets::seal`), `signs_keys` is true from the start.
 13. `gossip::admit(...)` tells gossip about the member now, and the admin gets the notice "A server joined the network" with its name and region.
@@ -218,6 +218,8 @@ Admin only (`site::admin_of`, else 404 `not_found`, to hide the page). Builds th
 
 #### `admin_invite(request)` (private route handler, `POST /api/admin/network/invite`)
 Admin only, on the main (409 `not_the_main`). Body `{name}`, empty for any server. A name must be valid (400 `invalid_name`), not taken out (409 `name_removed`) and not taken (409 `name_taken`). Codes that ended more than 7 days ago are deleted, and with `kMaxInvites` codes open it answers 409 `too_many_codes`. Makes a random secret, keeps only its SHA-256 in `network_invites` with the name and the end in an hour, and answers 201 `{code, name, expiresAt}`. The code can't be read again.
+
+With `again: true` the name may be the one of a node that is in the network: one somebody was in, that came back out of a copy without its keys (`restore.sh node --sign-out`). Its member key goes into `network_forgotten`, its secret is emptied and both shared keys are made new (`forget_key`, `new_keys`, `after_out`; the row of the member first and the settings after it, so a wait for that row holds nobody else up), so whoever has the old ones is out before the code is used. Its row and its games stay, and when it joins `takes_games` stays false where the admin had set that.
 
 #### `admin_uninvite(request)` (private route handler, `POST /api/admin/network/uninvite`)
 Admin only. Body `{id}`, the id from `invites`. Deletes the unused code with it, so it opens nothing anymore. 404 `code_not_found` for one that isn't there or was used.

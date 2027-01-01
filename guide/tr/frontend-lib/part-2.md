@@ -365,6 +365,11 @@ En ucuzu önce; bir planın adı, hiçbir planda yoksa id'si; bir hesabın plan�
 #### `numberText`, `sizeText`, `dollarsText`, `runsText`
 Sayılar, boyutlar (bir gigabayt bin megabayttır), dolarlar ve plugin çalıştırmaları, insanların okuduğu gibi, iki dilde.
 
+### `frontend/src/lib/came-from.ts` — birinin hangi bağlantıyla geldiği
+
+#### `export function cameFrom(): string`
+Sitenin açıldığı adresteki etiket, `/?from=news` için `news`: a'dan z'ye harfler, rakamlar ve eksi işaretinden 1 ila 32 karakter, yoksa boş. İlki sayılır ve sayfanın bir değişkeninde kalır; böylece sitenin başka bir sayfasına tıklayınca kaybolmaz, sekmeyle birlikte gider. Tarayıcıya hiçbir şey yazılmaz. Kendi sekmesinde açılan bir sayfa, aynı sitenin bir sayfasıysa onu `document.referrer` içinde bulur. Kök layout'taki `components/site/remember-link.tsx` başta bir kez sorar, `auth-form.tsx` onu kayıtla ve Google yoluyla birlikte gönderir. `/` adresi `/login`'e giderken `proxy.ts` onu korur. Test: `came-from.test.ts`.
+
 ### `frontend/src/lib/return-to.ts` — bir oturum açmanın devam ettiği yer
 
 Oturum açtıktan sonra site, kişiyi bir programın onay sayfasına (OAuth, bkz. `/connect`), bir game jam'in sayfasına ya da paneldeki game jam'lere yönlendirebilir. Yalnızca bunlara izin verilir, aksi halde bir bağlantı insanları herhangi bir sayfaya gönderebilirdi.

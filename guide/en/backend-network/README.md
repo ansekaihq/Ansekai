@@ -17,6 +17,7 @@ One Ansekai install is a **server**. Several servers can be joined into a **netw
 5. **Format number** (`protocol.cpp`): the version of the server-to-server messages, so servers on different builds can talk during an update.
 6. **Releases** (`releases.cpp`): every member gives out its newest signed release (manifest, keys, package) and a node accepts an order "take this release" from the main.
 7. **Locked copies** (`copies.cpp`): every server gives members the copies of itself that `ansekai-backup` locked and signed, and nothing else.
+8. **One life at a time** (`life.cpp`): a server that was brought back on another machine is found by the old one, which stops.
 7. **Rollouts and updating** (`rollouts.cpp`, `updating.cpp`): the main walks through the nodes one canary first, then waves, and asks each to take the newest release. A server about to update stops opening new rooms and closes old ones at a deadline.
 
 ## Where it sits
@@ -52,6 +53,7 @@ Words you will meet: a **plugin** is a Luau script a developer uploads; a **link
 | `include/ansekai/network/quic_client.hpp` | `quic::Client`, `kAlpn`, the constants of the signed start of a call | [part 1](part-1.md#backendincludeansekainetworkquic_clienthpp--quic-client-to-a-member-implementation-quic_clientcpp-another-part) |
 | `include/ansekai/network/releases.hpp` | release routes | [part 1](part-1.md#backendincludeansekainetworkreleaseshpp--release-routes-implementation-releasescpp) |
 | `include/ansekai/network/copies.hpp`, `src/network/copies.cpp` | routes that give out the locked copies of this server | [part 3](part-3.md#backendsrcnetworkcopiescpp--the-routes-that-give-out-the-locked-copies) |
+| `include/ansekai/network/life.hpp`, `src/network/life.cpp` | is this machine still the server, asked at its own name | [part 3](part-3.md#backendsrcnetworklifecpp--is-this-machine-still-the-server) |
 | `include/ansekai/network/rollouts.hpp` | rollout loop and admin routes | [part 1](part-1.md#backendincludeansekainetworkrolloutshpp--taking-releases-to-nodes-implementation-rolloutscpp) |
 | `include/ansekai/network/updating.hpp` | `State`, updating functions | [part 1](part-1.md#backendincludeansekainetworkupdatinghpp--this-server-is-updating-state-implementation-updatingcpp) |
 | `src/network/gossip.cpp` | the UDP failure detector, membership news, certificates in news, replay guard | [part 1](part-1.md#backendsrcnetworkgossipcpp--the-gossip-loop-swim-like-member-watcher-over-udp) |

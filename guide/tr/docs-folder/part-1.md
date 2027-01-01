@@ -16,9 +16,9 @@ push / PR / schedule / manual
         v
  backend.yml  --- job panel  (node 24: npm ci, next typegen, tsc, eslint)
         |
-        +------- job e2e     (checkout 6 repos, start Postgres + Scylla, docker debian:13 -> backend-ci.sh e2e)
+        +------- job e2e     (in three parts: checkout 6 repos, start Postgres + Scylla, docker debian:13 -> backend-ci.sh e2e)
         +------- job fuzz    (nightly: docker debian:13 -> backend-ci.sh fuzz)
-        +------- job sanitizers (Sundays, matrix tsan + asan: backend-ci.sh tsan|asan)
+        +------- job sanitizers (Sundays, matrix tsan + asan, each in three parts: backend-ci.sh tsan|asan)
 
  sdks.yml     --- job cli    (node 22: npm test in SDKs/cli)
 
@@ -77,7 +77,7 @@ Başlık yorumu: sunucu Debian 13 içinde derlenir ve e2e testleri PostgreSQL ve
 #### `name: Backend`
 
 #### `on:` tetikleyicileri
-- `main` dalına `push`, yalnızca `backend/**`, `frontend/**`, `deploy/install.sh`, testlerin okuduğu `deploy` dosyaları (`release.sh`, `README.md`, `scripts/copies.py`), iş akışının kendisi, `.github/scripts/backend-ci.sh` veya `.github/scripts/e2e-requirements.txt` değiştiğinde.
+- `main` dalına `push`, yalnızca `backend/**`, `frontend/**`, `deploy/install.sh`, testlerin okuduğu `deploy` dosyaları (`release.sh`, `paper.sh`, `scripts/backup.sh`, `scripts/copies.py`), iş akışının kendisi, `.github/scripts/backend-ci.sh` veya `.github/scripts/e2e-requirements.txt` değiştiğinde.
 - `pull_request` yalnızca `frontend/**` veya iş akışı dosyası için (yani PR'lar yalnızca panel işini çalıştırır; aşağıdaki e2e üzerindeki `if` koşuluna bakın).
 - `schedule`: `23 2 * * *` (her gece: testler ve fuzzer'lar) ve `41 3 * * 0` (her Pazar: sanitizer'lar).
 - Elle çalıştırmak için `workflow_dispatch`. `tests` girdisi uçtan uca testlerin adlarını alır (`test_setup test_worlds`): yalnızca bunlar koşar, fuzzer'lar ve sanitizer'lar olmadan ve bir push'un koşusunu bitirmek yerine onun yanında. Daha önceki bir testin yaptığına ihtiyaç duyan testin listesinde o test de olmalı.
@@ -92,18 +92,18 @@ Aynı salt okunur varsayılan.
 Ubuntu 24.04, 15 dakika sınırı. Checkout, `frontend/package-lock.json` üzerinden anahtarlanan npm önbelleği ile Node 24. `frontend` içinde tek bir adım: `npm ci --no-audit --no-fund`, `npx next typegen` (`PageProps` gibi rota tipleri Next'ten gelir ve `.next` içinde durur; taze bir checkout'ta bu klasör yoktur), `npx tsc --noEmit -p .`, `npx eslint .`. Pull request'ler dahil her tetikleyicide çalışır.
 
 #### job `e2e` ("Server and end to end tests")
-Koşul: `github.event_name != 'pull_request' && github.event.schedule != '41 3 * * 0'`; yani push'ta, gece çalışmasında ve elle çalıştırmada çalışır, PR'larda ve Pazar zamanlamasında asla çalışmaz. 120 dakika sınırı. Adımlar:
+Koşul: `github.event_name != 'pull_request' && github.event.schedule != '41 3 * * 0'`; yani push'ta, gece çalışmasında ve elle çalıştırmada çalışır, PR'larda ve Pazar zamanlamasında asla çalışmaz. 90 dakika sınırı. Bütün testler tek işte bir buçuk saatten uzun sürüyordu; bu yüzden üç iş yan yana çalışır (`matrix.part`: `1/3`, `2/3`, `3/3`), her biri sunucuyu derler ve kendi parçasının gruplarını oynatır. Bir grupta hangi testlerin, bir parçada hangi grupların olduğunu `backend/tests/e2e/groups.py` söyler. Test adlarıyla elle başlatılan bir çalıştırma tek iştir. `fail-fast: false`: başarısız olan bir parça diğerlerini durdurmaz. Adımlar:
 1. Çalışma alanında altı repo çıkarılır (altı checkout adımı): Ansekai (yol `Ansekai`), `ansekaihq/Tsunagi` (`Tsunagi`), `ansekaihq/Kura` (`Kura`), `ansekaihq/Ansekai-Native` (`Ansekai/SDKs/native` içine, herkese açık, token yok), `ansekaihq/Ansekai-Godot` (`Ansekai/SDKs/godot`) ve `ansekaihq/Ansekai-Web` (`Ansekai/SDKs/web`).
-2. `.ci` yolunda `actions/cache@v6`; anahtar `backend-e2e-<deploy/install.sh ve backend/CMakeLists.txt hash'i>-<run_id>`, geri yükleme anahtarı (restore-key) ise run id'siz. Böylece kütüphaneler, Node.js ve ccache, bu iki dosya değişene kadar yeniden kullanılır.
+2. `.ci` yolunda `actions/cache@v6`; anahtar `backend-e2e-<deploy/install.sh ve backend/CMakeLists.txt hash'i>-<run_id>`, geri yükleme anahtarı (restore-key) ise run id'siz. Böylece kütüphaneler, Node.js ve ccache, bu iki dosya değişene kadar yeniden kullanılır. Üç parça aynı şeyi derler ve anahtarı paylaşır, ilk biten kaydeder.
 3. `$POSTGRES_IMAGE`, yani `postgres:17` (host ağı, trust kimlik doğrulama, `max_connections=300`, konteyner `ansekai-postgres`) ve `$SCYLLA_IMAGE`, yani `scylladb/scylla:2025.1` (konteyner `ansekai-scylla-dev`, host portu 9142, 127.0.0.1 üzerinde 9042'ye eşlenir, `--smp 1 --memory 1G --overprovisioned 1 --developer-mode 1`) başlatılır. İmajlar iş akışının başındaki `env` içinde bir kez, digest'leriyle adlandırılır: yeri değişen bir etiket burada hiçbir şeyi değiştirmez.
-4. "Build and test": çalışma alanı `/work` olarak ve docker soketi bağlanmış halde, `$DEBIAN_IMAGE` imajıyla (`deploy/release.sh`'in adlandırdığı digest'le `debian:13`) `docker run --rm --network host --security-opt seccomp=unconfined`, `backend-ci.sh e2e` çalıştırılır. io_uring Docker'ın varsayılan profili tarafından engellendiği için `seccomp=unconfined` gerekir. Docker soketi, testlerin Scylla konteynerinde `docker exec` çağırmasını sağlar.
+4. "Build and test": çalışma alanı `/work` olarak ve docker soketi bağlanmış halde, `$DEBIAN_IMAGE` imajıyla (`deploy/release.sh`'in adlandırdığı digest'le `debian:13`) `docker run --rm --network host --security-opt seccomp=unconfined`, `backend-ci.sh e2e`, `E2E_PART` ya da `E2E_TESTS` ile çalıştırılır. io_uring Docker'ın varsayılan profili tarafından engellendiği için `seccomp=unconfined` gerekir. Docker soketi, testlerin Scylla konteynerinde `docker exec` çağırmasını sağlar.
 5. Hata olursa Scylla günlüğünün son 100 satırı yazdırılır.
 
 #### job `fuzz` ("Fuzzers")
 Koşul: gece zamanlaması `23 2 * * *` veya elle çalıştırma. 90 dakika sınırı. Yalnızca Ansekai, Tsunagi, Kura çıkarılır. Önbellek anahtarı `backend-fuzz-<run_id>`, `backend-fuzz-` geri yüklenir; böylece corpus (kaydedilmiş ilginç girdiler) gece gece büyür. Konteyner `--security-opt seccomp=unconfined`, `-e FUZZ_SECONDS=300` ve `fuzz` moduyla çalışır (veritabanı yok, host ağı yok, docker soketi yok). Hata olursa `findings/` klasörü `fuzz-findings` adlı artifact olarak yüklenir.
 
 #### job `sanitizers` ("End to end tests under ...")
-Koşul: Pazar zamanlaması `41 3 * * 0` veya elle çalıştırma. 180 dakika sınırı. `strategy.fail-fast: false`; yani bir sanitizer başarısız olursa diğeri iptal edilmez. Matris: `{mode: tsan, name: ThreadSanitizer}` ve `{mode: asan, name: AddressSanitizer and UndefinedBehaviorSanitizer}`. Ansekai, Tsunagi, Kura ve Ansekai-Web çıkarılır (testler odaları ve dosyaları Web SDK üzerinden oynatır; sanitizer derlemeleri Godot'u atladığı için Godot eklentisi çıkarılmaz). Önbellek anahtarı `backend-<mode>-<hash>-<run_id>`. Bir adım `sudo sysctl -w vm.mmap_rnd_bits=28` çalıştırır, çünkü ThreadSanitizer, yeni çekirdeklerin kullandığı 32 rastgele adres bitiyle gölge belleğini (shadow memory) eşleyemez. Ardından aynı veritabanları, `${{ matrix.mode }}` ile aynı konteyner çalıştırması gelir ve hata olursa `findings/` klasörü `<mode>-findings` olarak yüklenir.
+Koşul: Pazar zamanlaması `41 3 * * 0` veya elle çalıştırma. 180 dakika sınırı. `strategy.fail-fast: false`; yani bir sanitizer başarısız olursa diğeri iptal edilmez. Matris: `sanitizer`, `{mode: tsan, name: ThreadSanitizer}` ya da `{mode: asan, name: AddressSanitizer and UndefinedBehaviorSanitizer}`; `part` ise önceki işteki gibidir. Ansekai, Tsunagi, Kura ve Ansekai-Web çıkarılır (testler odaları ve dosyaları Web SDK üzerinden oynatır; sanitizer derlemeleri Godot'u atladığı için Godot eklentisi çıkarılmaz). Önbellek anahtarı `backend-<mode>-<hash>-<run_id>`. Bir adım `sudo sysctl -w vm.mmap_rnd_bits=28` çalıştırır, çünkü ThreadSanitizer, yeni çekirdeklerin kullandığı 32 rastgele adres bitiyle gölge belleğini (shadow memory) eşleyemez. Ardından aynı veritabanları, `${{ matrix.sanitizer.mode }}` ile aynı konteyner çalıştırması gelir ve hata olursa `findings/` klasörü `<mode>-findings-<işin numarası>` olarak yüklenir.
 
 ### `.github/scripts/backend-ci.sh` — Debian 13 konteynerinin içinde çalışan betik
 
@@ -165,7 +165,7 @@ Ardından günlük `runtime error:`, `UndefinedBehaviorSanitizer`, `AddressSanit
 | Postgres `max_connections` | 300 | Çok sayıda test bağlantısına izin verir |
 | Scylla portu | 127.0.0.1:9142 -> 9042 | Testlerin kullandığı host portu |
 | Panel işi Node / CLI işi Node | 24 / 22 | Bu işlerin Node sürümleri |
-| Zaman aşımları | panel 15, cli 10, fuzz 90, e2e 120, sanitizers 180 dakika | İş sınırları |
+| Zaman aşımları | panel 15, cli 10, fuzz 90, e2e 90, sanitizers 180 dakika | İş sınırları |
 | Gece cron'u | `23 2 * * *` | Testler + fuzzer'lar |
 | Pazar cron'u | `41 3 * * 0` | TSan ve ASan/UBSan |
 | `vm.mmap_rnd_bits` | 28 | TSan için gerekli |

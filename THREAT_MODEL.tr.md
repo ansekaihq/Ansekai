@@ -60,9 +60,10 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 
 | Varlık | Nerede | Neden önemli |
 |---|---|---|
-| Kök anahtar (`root.key`, parola) | yalnız sahibin bilgisayarında | sürüm anahtarları listesini imzalar; onu tutan her sunucuya kod gönderebilir |
+| Kök anahtar (`root.key`, parola) | yalnız sahibin bilgisayarında | sürüm anahtarları listesini ve main'in hangi makine olduğunu söyleyen kağıdı imzalar; onu tutan her sunucuya kod gönderebilir |
 | Sürüm anahtarı | main, `/etc/ansekai/release.key` | manifestleri imzalar |
 | Yedek anahtarları (iki tane, her biri parolalı) | sahibin bilgisayarı ve ikinci bir yer, asla bir sunucu değil | her sunucunun her kilitli kopyasını açar; ikisi de kaybolursa hiçbir kopya açılmaz |
+| Kağıdın anahtarı | main'in veritabanında `office.papers.private_key` ve `/var/lib/ansekai/office.json`, AES-256-GCM ile kilitli; oraya giderken `paper.key` | main kopyadan geri geldikten sonra her node'a emir verir |
 | Bilet özel anahtarı, ağ sırrı, gossip anahtarı, üye sırları | veritabanı `site_settings`, `network_members.secret` (main), AES-256-GCM ile kilitli | üye çağrısı sahteciliği, üye imzalama, sürüm indirme |
 | ScyllaDB şifresi | veritabanı `site_settings.scylla_password`, AES-256-GCM ile kilitli, her sunucuda; ya da env dosyası | ortak kullanım ve logları okuyup yazmak |
 | Admin doğrulayıcı sırları | veritabanı `users.totp_secret`, `users.totp_pending`, AES-256-GCM ile kilitli | admin ikinci adımını geçmek |
@@ -71,10 +72,14 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 | Admin tarafının biletleri | veritabanı `admin_confirms`: biletin, kodun ve isteğin SHA-256'sı ve sözler, 10 dakika | admin tarafını açmak ya da tek bir kritik işi geçirmek |
 | Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar, oyuncuların kodları ve maillerinin altındaki linkler ondan gelen anahtarlarla yapılır; düz bir veritabanı yedeğinin yanında tutma, anahtarıyla birlikte sızan bir yedek ikisini de verir; kilitli kopyada birlikte dururlar |
 | Bir sunucunun kopyalarını imzalayan anahtar | her sunucuda `/etc/ansekai/backup-sign.key`, root 600 | o sunucu adına kopyalar; hiçbirini açmaz |
-| Sunucuların kilitli kopyaları | sunucunun kendisinde `/var/backups/ansekai-out`, iki başka sunucuda `/var/backups/ansekai-copies`, sahibin bilgisayarı | yedek anahtarıyla, oyuncu dosyaları ve sürüm anahtarı dışında bir sunucunun her şeyi; anahtarsız boyutları ve zamanları |
+| Sunucuların kilitli kopyaları | sunucunun kendisinde `/var/backups/ansekai-out`, iki başka sunucuda `/var/backups/ansekai-copies`, sahibin bilgisayarı | yedek anahtarıyla, sürüm anahtarı dışında bir sunucunun her şeyi, oyuncuların dosyaları da; anahtarsız boyutları ve zamanları |
+| Kilitli oyuncu dosyalarının indeksi | sunucunun kendisinde `/var/backups/ansekai/files.index.gz`, root 600, ve her kilitli kopyanın içinde | dosyaların adları ve her birinin anahtarı; o ve paketler elindeyse her dosya açılır |
+| Depodaki dosyalar için token | `/run/ansekai-copy.token`, `root:ansekai` 640, yalnızca `ansekai-backup` çalışırken | yalnız bu makinede, bu sunucudaki her oyunun her dosyasını okumak |
+| Yeni bir makineye giden açık kopya | sahibin bilgisayarının belleği, sonra yeni makinede `/etc/ansekai/restoring`, root 700, sunucusu başlayana kadar | o sunucunun her şeyi |
 | Ağ anahtarı (`ansekai-net:...`) | her üyenin `site_settings` tablosu | sürüm ve kilitli kopya indirmek; kimseyi ağa almaz, hiçbir kopyayı açmaz |
 | Katılım kodu (`ansekai-join:...`) | admine bir kez gösterilir, veritabanında SHA-256'sı vardır (`network_invites`) | tek bir sunucuyu bir kez ve bir saat içinde ağa alır |
 | Ana veritabanı (PostgreSQL) | main | hesaplar, oyunlar, oyuncular, fatura durumu |
+| Değişiklik kaydı | main'in veritabanı, `office` şeması, yedi gün | hesapların, planların, ödemelerin ve ayarların değişmeden önceki hali: eski e-postalar ve adlar, silinmiş hesapların şifre özetleri |
 | Oyun API anahtarı | tasarım gereği açık | oyunu seçer; hiçbir şeyi kanıtlamaz |
 | Oyun token sırrı | oyun başına, veritabanı | oyuncu tokenlarını, depolama linklerini, realtime imleçlerini imzalar |
 | Oyuncu parolaları ve oturumları | veritabanı (Argon2id özetleri, token'ın SHA-256'sı) | hesap ele geçirme |
@@ -111,6 +116,27 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 | E | SQL enjeksiyonu | tüm SQL parametre kullanır; tek metin yapıştırma (`auth/second_factor.cpp` içinde `secret_column`) sabit kalmalı |
 | S | Sitenin postasında bir yabancının sözleri | selamlamadaki ad yalnızca bir alfabenin harfleri, rakam, boşluk, `-`, `'`, `_` ve 32 bayttan oluşur (`greeting_name`); plan başvurusu postası yalnızca hesabı söyler (`site/plan_requests.cpp`) |
 | E | Sahte Google girişi | panel girişi Google'dan TLS ile doğrudan alınan id token'ın iddialarını kullanır (`auth/ARCHITECTURE.md`) |
+| T | Bir bağlantının etiketinde (`?from=`) çöp ya da HTML | a'dan z'ye harfler, rakamlar ve eksi işaretinden 1 ila 32 karakter, yoksa etiket sayılmaz (`auth::clean_label`); tablo da başka hiçbir şeyi kabul etmez (223 numaralı migration'daki `CHECK`) |
+| I | Bağlantının etiketi birinin nereden geldiğini söyler | yalnızca admin tarafında vardır (`GET /api/admin/users`); ne bir çerez ne de tarayıcıdaki başka bir şey onu saklar; Google üzerinden giderken `state`'in arkasında AES-256-GCM ile kilitlidir |
+
+### Değişiklik kaydı
+
+Main; hesaplarındaki, planlarındaki, ödemelerindeki ve ayarlarındaki her değişikliği `office` şemasına yazar ve yedi gün saklar (`backend/src/office`). `ansekai --undo` satırları oradan geri koyar.
+
+- **Kim geri alabilir**: main'deki root, bir kabukta. Oraya giden bir route ya da sayfa yoktur, bu yüzden admin tarafına giren biri bunu yapamaz. Program önce ne yapacağını gösterir ve evet denmeden hiçbir şey yapmaz. Çok satır varsa yalnızca tek bir transaction içinde giden ya da değişenler sayılır, onun dışında olan her şey ekrandadır: aynı dakikada birinin aldığı plan, düşürdüğü limit ya da bir yasak görülmeden geri alınmaz.
+- **Asla geri gelmeyenler**: birini içeri alan ya da bilerek geri alınmış olan her şey. Oturumlar, kodlar, token'lar, deploy anahtarları ve programların izinleri kayıtta yoktur. Yerinde duran bir hesabın şifresi, ikinci adımı ve admin işareti olduğu gibi kalır. Geri gelen hesap admin değildir ve önceden açık olan hiçbir şey onu açmaz (`access_epoch`). Ağdan çıkarılan sunucu dışarıda kalır.
+- **Bir insanın sildiği**: sahibinin sildiği oyun geri gelmez. Tek başına giden hesap, root adını verene kadar uzak kalır ve `ansekai --forget` onunla ilgili her şeyi kayıttan çıkarır.
+- **Ödemeler**: yalnızca giden satırlar, yalnızca tablonun adı yazıldıktan sonra. Hiç gerçekleşmemiş bir tahsilat uzak kalır, yoksa kart onu iki kez öderdi. Hiçbir ödeme eski bir duruma dönmez.
+- **Kim okuyabilir**: main'in veritabanını okuyabilen; o zaten hesapların kendisini görür. Sırlar satırda yalnızca özet olarak durur, şifrenin özeti yalnızca silinmiş bir hesap için tutulur. Hiçbir yedekte ve kilitli kopyada kaydın bir satırı yoktur.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| T | Root geri koysun diye veritabanında bir satır değiştirilir | önce her satırın özeti ve paketlerin zinciri denetlenir (`office/undo.cpp` içindeki `whole`). Oraya sunucu gibi yazabilen zaten hesapların kendisini değiştirebilir |
+| T | Biri kaydın yanından bir satırı değiştirir | her gece her tablo gölgesiyle karşılaştırılır, fark adminlere gider |
+| T | Bir hesabın adı root'un terminaline yazar | gösterilen her şeyden kontrol karakterleri ve metni ters çeviren işaretler çıkarılır (`shown`) |
+| D | Kayıt bir değişikliği durdurur | trigger'daki bir hata değişikliğe asla ulaşmaz ve kaydın bir tablosu için en çok 200 ms bekler |
+| D | Kayıt diski doldurur | en çok 1 GB, 2 GB'dan az boş yerde kapalı; satırları kimse almaz olduktan on dakika sonra trigger'lar kendiliğinden durur |
+| D | Biri başka bir şeyin izini dışarı itmek için bütün gün tek bir şeyi değiştirir | 1000'den fazla satırı olan kaydın satırları önce gider; kayıt iki günden az geriye uzanınca adminler duyar |
 
 ---
 
@@ -167,6 +193,27 @@ Bir üyenin nerede olduğu yalnız kendi cevaplarından çıkar: DNS'ten gelen b
 | D | Bir node'un derdi duyulmaz | olaylar main alana kadar bellekte bekler, node'un veritabanı yokken de main'in adı akılda tutulur (`site/alerts.cpp`) |
 | D | Bir node rollout sırasında saçma cevap verir | yanlış türde alanlar yok sayılır, tek bir node diğerleri için hiçbir şeyi durdurmaz (`network/rollouts.cpp`) |
 | E | Oda sunucusu home'a yalan söyler | beat'ler son beat'ten bu yana geçen süreyle kısıtlanır, geç kalanlar için on saniye odanın ömründe bir kez, bir oda bir beat'te bir kez ve kullanımı kaç kez söylenirse söylensin bir kez, loglar sınırlı, `home_batch` yalnız o oyunun açık odası olan üyelerden, modüller `kModules`'te, okumalar `kReadCalls`'ta, bir üye ve oyunun aynı anda tek yolculuğu, oyuncu verisinin değişiklikleri yalnız iyi bir anahtar ve değerle |
+
+### Main hangi makine
+
+Kopyadan geri gelen bir main'in veritabanı, adı ve anahtarları yerine geçtiği makineninkiyle ve açılmış bir kopyaya sahip herkesinkiyle aynıdır. Onları bir numara ayırır (`backend/src/office/`): daha yükseği kök anahtarla imzalı bir kağıt ister ve o anahtar hiçbir sunucuda değildir. Her üye en yüksek kağıdı saklar ve biletleri yalnızca ondaki anahtarla kabul eder. Bir main, port açmadan önce, dakikada bir ve her ücretten hemen önce diğerlerine sorar.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Eski bir kopya, bir node ya da bir üye anahtarı main gibi davranmak için kullanılır | kağıdı yalnız kök anahtar imzalar, içinde ağ, main'in adı ve yeni bir anahtar vardır; başka ağın, başka adın ya da daha düşük numaranın kağıdı hiçbir şeydir (`office/papers.cpp`) |
+| S | Geri yüklemeden sonra eski bir kopyadaki bilet anahtarıyla verilen emirler | kağıdı bilen bir üye biletleri, tarayıcınınkileri de, onun anahtarıyla kontrol eder; gossip anahtarlarını taşıyan cevapta onun kanıtı vardır |
+| S | Eski bir makine uyanır ya da yalnızca bağlantısı kopmuştur | bir şey açmadan önce ve dakikada bir sorar; daha yüksek bir kağıt onu kapatır, sonra 503 verir; işi, e-postası, ücreti ve emri yoktur |
+| T | Main'in altına daha eski bir veritabanı konur ve ödenmiş haftalar yeniden alınır | veritabanının yanındaki bir dosya parayla ne olduğunu sayar; Paddle o zamandan beri her olayı ve ücreti söyleyene kadar ücretler bekler (`billing/catch_up.cpp`) |
+| T | İki makine aynı diskin kopyalarıyla çalışır | her başlangıç öncekileri sayar, birbirini izlemeyen iki tanesini duyan üye ikisine de söyler: ikisi de ücret almaz |
+| T | Main arayı kapatırken bir node başkalarının oyunlarını sahiplenir ya da hesap ve engel uydurur | yalnız kendi oyunları için konuşur, iki node'un sahiplendiği kimlik ya da anahtar kimsenindir, en çok 1000 oyun; geri gelen hesabın şifresi ve planı yoktur, bir engel ya da düşük limit admini bekler |
+| E | Eski bir kopyanın bilet anahtarıyla imzalanmış uydurma bir sunucu, main geri gelirken ağa girer | yalnızca gossip'in bildiği bir ad anahtar almaz ve sözü sayılmaz; adminin bir koduyla katılır (`network/network.cpp`) |
+| R | Geri yüklemeden önce cevap almamış bir ücret | asla kendiliğinden yeniden gönderilmez, admin onu Network sayfasında görür |
+| I | Main'in kim olduğunu sormak | bir yabancı numarayı ve kağıdı öğrenir, kimin çıkarıldığı ağ anahtarı içindir |
+| D | Main'i kapatmak ya da ücretlerini durdurmak için yalan söyleyen bir üye | sözler hiçbir şeyi kapatmaz, yalnız kağıt kapatır; yalan eksik bir evet sayılır, yarıdan fazlası gerekir ve adminler duyar |
+| D | Kopyadan geldiğini söyleyip oyunlarını yavaş ya da sonu gelmeden anlatan, böylece main'in sürüm vermesini engelleyen bir üye | yalnızca dolu sayfalar ve hepsi için bir dakika; arada diğer üyelere yeniden sorulur (`office/round.cpp`) |
+| T | Paddle'ın kopyadan çok önceki bir olayı ondan sonra gelir ya da hesabını henüz kimse bilmezken yeniden gelir | olaylar kopyadan dört gün öncesinden istenir; bu liste okunana kadar webhook 503 verir ve hiçbir şey alınmaz (`billing/catch_up.cpp`) |
+| D | Bir yabancı uydurma kağıtlar gönderir | adres başına dakikada 30 soru, 16 KB, imzadan önce biçime bakılır |
+| E | Yalnız eski makinede olanların listesi başkasından gelir | terminalde düz harfler, yalnız adı verilen satırlardaki hesaplar ve oyunlar, asla şifre ya da admin (`office/restore.cpp`) |
 
 Diğer: Üye route'ları kendilerini gizlemek için asla 403, hep 404 döner. `POST /api/network/release/take` `from_main(request)` ile korunur.
 
@@ -496,6 +543,7 @@ Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdur
 | R | Ücrete itiraz | Paddle satıcı kaydıdır (merchant of record); harcama satırları tutulur |
 | I | Kart veya token sızıntısı | kart verisi yok, sır loglanmaz |
 | D | Webhook seli | imza kontrolü ucuzdur ve ilk çalışır |
+| T | Main kopyadan geri geldikten sonra iki kez ödemek | kopyadan beri her olay, ücret ve işlem yazılmadan hiçbir ücret alınmaz; her ücret numarasını ve ayını taşır (`custom_data`), önceki makinenin son anda gönderdiği bir ücret Paddle söyleyince ödenmiş olarak yazılır |
 | S | Uydurma müşteri ya da hesap taşıyan abonelik | checkout proof'u, burada oluşturulmuş müşteri, satıştaki fiyat; yoksa plan yok |
 | R | Ödenmeyen plan üstü kullanım | iki ret ya da bir chargeback sonrası durur, düşürülen limitler için tabanlar, hesap başına bir deneme |
 | D | Tek hesabın Paddle çağrılarını tüketmesi | Paddle'a sorulmadan önce hesap başına saatlik limitler |
@@ -564,7 +612,7 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 - Bir sürüm ancak sağlık kontrolünden sonra kurulmuş sayılır: o zamana kadar denemededir, main onu kimseye vermez ve herhangi bir adımda duran kurulum önceki sürümle ya da bir sonraki başlangıçtaki kontrolle biter; o başlangıç unit'leri ve betikleri de tamamlar. Kaybolan bir terminal hiçbir şeyi durdurmaz. Bir sunucunun ne çalıştırdığını, programının klasörü söyler.
 - Bir sürümün migration'ları geçişten önce sunucunun kullanıcısıyla çalışır, veritabanının parolası ortamda kalır.
 - Cloudflare Worker (`deploy/watch/worker.js`) bant dışı bir çalışma süresi uyarısıdır.
-- `deploy/test/run.sh`, iki Debian 13 konteynerinde 52 adım çalıştırır; sahte, kesik ya da eski kilitli kopyalar ve onlarla taşırmaya çalışan bir sunucu, sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri, symlink değiştirici, başka kullanıcıların kilitleri ve klasörleri, yarıda kesilen kurulumlar ve 1.18.0'dan güncellemeler dahil.
+- `deploy/test/run.sh`, iki Debian 13 konteynerinde 53 adım çalıştırır, sonunda `way-back.sh` bir node'u ve bir main'i geri getirir, çalışan bir node'u taşır; sahte, kesik ya da eski kilitli kopyalar ve onlarla taşırmaya çalışan bir sunucu, sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri, symlink değiştirici, başka kullanıcıların kilitleri ve klasörleri, yarıda kesilen kurulumlar ve 1.18.0'dan güncellemeler dahil.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -585,23 +633,51 @@ Yedekler: `deploy/scripts/backup.sh` yalnız root'un okuduğu (700) `/var/backup
 
 ### Başka sunuculardaki kilitli kopyalar
 
-Sahibin yedek anahtarları `/etc/ansekai/backup.pub` içindeyse `backup.sh` her gece dökümü, `secret.key` dosyasını, ayarları ve sertifikaları tek dosyaya kilitler ve hakkında söyleneni imzalar. İki başka sunucu onu `ansekai-copies` ile alır; kurulumu ve açmayı sahibi `deploy/restore.sh` ile yapar. O dosya olmadan sunucudan hiçbir şey çıkmaz. Burada güvenilmeyenler: kopyayı saklayan sunucu, kopyanın geldiği sunucu ve aralarındaki hat.
+Sahibin yedek anahtarları `/etc/ansekai/backup.pub` içindeyse `backup.sh` her gece dökümü, `secret.key` dosyasını, ayarları ve sertifikaları tek dosyaya kilitler ve hakkında söyleneni imzalar. Oyuncuların dosyaları yanında kilitli paketlerde durur. İki başka sunucu onu `ansekai-copies` ile alır; kurulumu ve açmayı sahibi `deploy/restore.sh` ile yapar. O dosya olmadan sunucudan hiçbir şey çıkmaz. Burada güvenilmeyenler: kopyayı saklayan sunucu, kopyanın geldiği sunucu ve aralarındaki hat.
 
 - **Kim açabilir**: yalnızca sahibi. Anahtarlar sahibin bilgisayarında yapılır, hiçbir zaman bir sunucuda ya da açık halde bir diskte durmaz. Kilit ML-KEM-768 ile X25519'dur, daha zayıf anahtarlar reddedilir; bugün alınan bir kopyayı ileride kuantum bilgisayar da açamaz. Sürüm anahtarı hiçbir kopyada yoktur.
-- **Kim alabilir**: ağ anahtarı olan (`network/copies.cpp`), bir adres için saatte 30 dosya. Boyutları, zamanları ve makinenin ne olduğunu öğrenir.
+- **Kim alabilir**: ağ anahtarı olan (`network/copies.cpp`), bir adres için saatte 30 dosya ve günde 600 paket, herkes birlikte günde 2000 paket. Boyutları, zamanları ve makinenin ne olduğunu öğrenir.
+- **Oyuncuların dosyaları**: her biri yalnızca indekste duran kendi AES-256 anahtarıyla kilitlenir, indeks de kilitli kopyanın içindedir. Birçoğu 32 MB'lık bir pakette durur, son paket tam bir megabayta doldurulur: paketleri saklayan ne adları, ne kaç dosya olduğunu, ne de birinin ne kadar büyük olduğunu görür. Paket listesinin hash'i imzalananın parçasıdır ve bir paket hash'inin adını taşır. Silinen bir dosyanın sonraki hiçbir kopyada anahtarı yoktur ve hiçbir kopya dört haftadan eski değildir. Bir hesap bu sürede elinde olandan ve yerin onda birinden fazlasını içeri alamaz (`may_write`); her gün silip yeniden yazmak başka kimseyi dışarı itmez.
+- **Bunun için depoyu kim okur**: yalnızca sunucunun kendi root'u. Yollar (`storage/objects.cpp`) bu makineye, TLS olmadan ve yalnızca 256 bitlik bir token'la cevap verir; token her çalışmada yenidir ve sonunda gider. `/api` dışında dururlar, yani Caddy kimseyi oraya götürmez.
 - **Kim koyabilir**: saklayan, root'un sahibinden aldığı imza anahtarlarına inanır. Önce imza gelir, sonra ad, yalnızca artan ve saatten ileride olmayan bir numara, boyut, kilitlendiği anahtarlar ve dosyanın hash'i.
-- **Kim kaldırabilir**: dışarıdan hiç kimse, böyle bir yol yoktur. Kopyalar yaşlarıyla gider; yaş, kimsenin geri alamayacağı numaralarla sayılır. Sınırın üstünde yeni kopyalar iki yeri paylaşır ve eskiler kalır; içine girilmiş bir sunucu yalnızca o iki yeri çöple doldurabilir. Diskte 3 GB ya da onda biri, hangisi büyükse, boş kalır.
+- **Kim kaldırabilir**: dışarıdan hiç kimse, böyle bir yol yoktur. Kopyalar yaşlarıyla gider; yaş, kimsenin geri alamayacağı numaralarla sayılır. Sınırın üstünde yeni kopyalar iki yeri paylaşır ve eskiler kalır; içine girilmiş bir sunucu yalnızca o iki yeri çöple doldurabilir. Diskte 3 GB ya da onda biri, hangisi büyükse, boş kalır. Bir paket listesi, adlandırdıklarına yer olandan uzun değildir; bütün kopyaların listeleri belleğe sığar.
 - **Sunucu programı** (`ansekai` kullanıcısı) yalnızca kendi sunucusunun kopyalarını okur: başkalarınınkini, imza anahtarını ve çalan adresleri okuyamaz. Saklayanın unit'i yetkisiz (capability olmadan) çalışır ve iki klasöre yazar.
 - **Alarm sessizliktir**: saklayan, yeni kopya gelince dışarıdaki bir adresi çağırır; yani ne yok olan ne de yalan söyleyen bir sunucu sahibinin duymasını engelleyebilir. Çağrıyla birlikte sunucular hakkında hiçbir şey gitmez.
-- **Sahibin bilgisayarı** hiçbir şeyi bir sunucunun sözüyle almaz: etiketler bildiği anahtarlarla kontrol edilir, kopyadan yalnızca tanınan dosyalar çıkar, döküm yetkisiz ve ağsız bir kullanıcı olarak çalışır, SSH agent olmadan gider, ve yeni imza anahtarı olan sunucuya ancak adı yazılınca inanılır. Önceki anahtar bundan sonra yalnızca o andan önceki kopyaları kanıtlar. Her çağrının bir süresi ve boyutu vardır, sorulan adresler sahibin kendi listesinden gelir; bu yüzden içine girilmiş bir sunucu sahibi başka bir sunucunun kopyasından alıkoyamaz.
+- **Sahibin bilgisayarı** hiçbir şeyi bir sunucunun sözüyle almaz: etiketler bildiği anahtarlarla kontrol edilir, kopyadan yalnızca tanınan dosyalar çıkar, döküm yetkisiz ve ağsız bir kullanıcı olarak çalışır, SSH agent olmadan gider, ve yeni imza anahtarı olan sunucuya ancak adı yazılınca inanılır. Önceki anahtar bundan sonra yalnızca o andan önceki kopyaları kanıtlar, gelecekten gelen bir kopya da kullanılmaz. Her çağrının bir süresi ve boyutu vardır, sorulan adresler sahibin kendi listesinden gelir; bu yüzden içine girilmiş bir sunucu sahibi başka bir sunucunun kopyasından alıkoyamaz. Bir sunucunun cevabından ya da hatalarına yazdığından terminale düz harflerden başka bir şey ulaşmaz. Kopyadaki dosya indeksi, her biri bir boyutla sınırlı satırlar halinde okunur.
+- **Sahibin bilgisayarı da gitti**: başka bir yerdeki bir bellekte duran ikinci anahtarın yanında sunucuların listesi ve imza anahtarları vardır. İkisi de sır değildir, parola olmadan da anahtar hiçbir şey açmaz.
+
+### Başka bir makinede bir sunucu
+
+`deploy/restore.sh` bir sunucuyu kopyasından geri getirir (`main`, `node`) ve çalışan birini taşır (`move`). Burada güvenilmeyenler: kopyanın geldiği sunucu, çünkü orada biri root olmuş olabilir; onu saklayan sunucular; birbirleri hakkında söyledikleri; ve hat. Yeni makineye, sahibi sağlayıcısına ne kadar güveniyorsa o kadar güvenilir.
+
+- **Bir sunucudan asla iki tane olmaz.** Birbirlerinden oyuncuların kayıtlarını alırlardı. Bir taşıma, sunucudan bir şey başka yerde başlamadan önce eski makineyi kapatır: root'un bir klasörü her unit'i, her kurulumu ve programın kendisini orada başlamaktan alıkoyar, yeniden başlatmadan sonra da. Yok olmuş bir sunucu için diğer her sunucuya eskisini duyup duymadığı sorulur ve sahibi onun kapalı olduğunu söylemek zorundadır. Yenisi başlamadan hemen önce buna bir kez daha bakılır, kesilmiş bir çalışma günler sonra sürebilir. Taşınan bir sunucunun odalarını bekleyen şey, taşıma geri alınınca her şeyden önce durdurulur. Yine de başlarsa: bir sunucu başlarken ve dakikada bir kendi adına kimin orada olduğunu sorar (`network/life.cpp`), ikisinde de olan anahtarla imzalanmış daha sonraki bir ömür onu durdurur. `ansekai-release` bunu olduğu gibi anlar ve sormayacak olan eski bir sürüme dönmez. O anahtar olmadan hiç kimse bir sunucuyu bu yolla durduramaz, yalan söyleyen bir ad sunucusuyla da. Geri gelen bir main'in anahtarları yenidir, bu yüzden cevabında onların yerine yalnızca kök anahtarın imzaladığı [kağıdı](#main-hangi-makine) bulunur: eskisi, ona söyleyecek başka bir sunucu kalmadığında da durur.
+- **Yalan söyleyen tek bir sunucu** sahibini bir sunucuyu geri getirmekten alıkoyamaz: eskisini duyduğunu söyleyen tek bir sunucunun adı söylenir ve o dışarıda bırakılabilir, daha fazlası `--throw-out` ile. Söylediği bir sayı yalnızca sınırlar içinde sayılır ve aracın kendisi adını yazar: bir main numarası kök anahtarın imzaladığı bir kağıtla, bir sürüm kanıtlanandan en çok 5000 yukarıda, bir an şimdiden sonra değil. Sonu olmayan her biri main'in bir daha hiç başlamamasına yol açardı. Ağdan çıkarılmış olan, sahibinin tanıdığı bir sunucuysa ona yeniden sorulur.
+- **Bir main'i yalnızca sahibi yapar**: bunun için kök anahtar gerekir. Bir kopyada, nasıl açılmış olursa olsun, başka bir makineyi main yapan ya da sürüm imzalayan bir anahtar yoktur.
+- **Kopyadan çıkan** hiçbir yerde çalışmaz. Ayarlar sahibin bilgisayarında metin olarak okunur, yalnızca bilinen adlar olabilecek değerlerle yeni dosyalara yazılır ve bir yere götürenler gösterilir. Sahibin başka bir sunucusuna götüren bir ad dışarıda kalır, taşıma da ilk kopyayla sonuncusu arasında neyin değiştiğini gösterir. Dosya indeksi, paketlerinde olandan çok bayt vermez. Veritabanının parolası ve frontend sırrı yenidir. Sertifikalardan yalnızca bu sunucunun adlarına ait düz dosyalar alınır. Döküm `ansekai` rolüyle girer, indeks ve dosyalar veridir. `root.pub` ve yedek anahtarları sahibin bilgisayarından gelir.
+- **Hangi sürüm çalışır**: çalışan bir sunucudaki en yeni sürüm; kök anahtarla kanıtlanmış, bu işlemci türü için, ve sunucunun çalıştırdığından eski olmayan. Taşımada eski makineninkidir, ama hangi sürüm anahtarlarının durdurulduğunu her sunucu söyler: eskisinin içindeki biri bunu söylemezdi. Numarası kurulumdan önce yazılır, yani daha eskisi ilk andan itibaren reddedilir.
+- **Birinin girmesinden sonra** `--sign-out` bir hesabın her oturumunu bitirir; ne sertifika ne de kopyaları imzalayan anahtar birlikte gelir. Bir node ağın anahtarlarını da bırakır: onlar kimdeyse diğer herkes için o node odur. Bir kod bekler; kodu yapan basış, node geri gelmeden önce main'e eski anahtarları unutturur ve yeni ortak anahtarlar yapar (`POST /api/admin/network/invite` içinde `again`, adminin onayıyla). Oyunları üzerinde kalır, yeni oyun alıp almadığı da adminin ayarladığı gibi durur. Oyuncular girişli kalır; token'ları veritabanında yalnızca hash olarak durur ve bir misafirin başka bir şeyi yoktur. Hırsızın veritabanından okuduğu bilinir kalır: `secret.key` kalmak zorundadır, ayarlardaki parolalar da alındıkları yerde değiştirilmelidir.
+- **Geride ne kalır**: açık kopya sahibin bilgisayarının belleğinde ve yeni makinenin tek bir klasöründedir, sunucu başlamadan ikisinden de gider. Eski makine, `move --done` orada silene ya da sahibi makineyi snapshot'larıyla silene kadar her şeyi tutar.
 
 | STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Eski bir makine, ya da eski bir kopyası olan bir hırsız, sunucuyu oynar | daha sonraki ömür ya da main'in numarası kazanır, ad da yeni makineye götürür |
+| S | Bir sunucu yeni makineye eski ya da sahte bir sürüm verir | kök anahtar, bütün sunucuların en yüksek numarası, kopyadan eski olmayan |
+| T | `install.conf` içinde komutlar, `ansekai.env` içinde `LD_PRELOAD` gibi adlar, Caddy'nin klasöründe linkler | metin olarak okunur, yalnızca bilinen adlar, yalnızca düz dosyalar |
+| T | Bir adım yanlış makineye ya da başka bir çalışmaya rastlar | her çalışmanın kendi numarası vardır, makinedeki klasör onu adlandırır |
+| R | Bir sunucuyu makinesinden kim aldı | `/etc/ansekai/moved` ne zaman ve nereye gittiğini söyler |
+| I | Bir sunucunun sırları ayrıldığı makinede kalır | `move --done`, ve makineyi snapshot'larıyla silmeyi söyler |
+| D | Ortasındaki bir kesinti çalışan sunucu bırakmaz | eski makinede bitirilemeyen orada geri alınır ve kimse bakmazken kesin olarak durmaz; geri kalan her şey aynı komutla sürer |
+| D | Bir sunucu, ardından hiçbir şeyin gelemeyeceği sayılar, adlar ya da bir indeksle cevap verir | her biri için sınırlar, adı söylenir, gerisi onsuz sürer |
+| E | Kopya yeni makinede hak kazanır | döküm sunucunun rolüyle, ilk başlangıç onun kullanıcısıyla |
+
+| STRIDE | Bir kopyaya yönelik tehdit | Önlem |
 |---|---|---|
 | S | Başka sunucu adına kopya | her sunucu için sahibin verdiği imza anahtarı; ad imzalı metindedir |
 | T | Kopya kesilir, değiştirilir ya da yerine eskisi konur | imzalı metinde hash ve boyut, yalnızca artan numara, diskte ad ancak son bayttan sonra |
 | T | İçine girilmiş sunucu iyi kopyaları dışarı iter | kopyalar yalnızca yaşlarıyla gider, sınır durdurur ama silmez |
 | R | Bir sunucu farklı kişilere farklı kopya imzalar | `restore.sh list` onları karşılaştırır |
-| I | Kopya saklayan sunucunun içine girilir | kopyalar kilitlidir, anahtar orada değildir |
+| I | Kopya saklayan sunucunun içine girilir | kopyalar kilitlidir, anahtar orada değildir; tek boydaki paketler dosyalar hakkında bir şey söylemez |
+| I | Sunucudaki bir program root'un yollarından bütün oyunların dosyalarını okur | yalnızca root'un ve sunucunun okuyabildiği bir token, yalnızca yedek çalışırken, asla TLS ya da Caddy üzerinden değil |
 | I | Ağ anahtarı başka adrese gider | sertifikası kontrol edilen HTTPS, yönlendirme izlenmez |
 | D | Sunucu çöp gönderir, bayt damlatır ya da sonu yoktur | her sunucu ve kopya için sınır, her biri için süre, önce yere bakılır, biri diğerini bekletmez |
 | D | Bir üye gün boyu kopya indirir | bir adres ve herkes için sınırlar, saatte ve aynı anda |

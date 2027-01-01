@@ -60,9 +60,10 @@ Contents:
 
 | Asset | Where | Why it matters |
 |---|---|---|
-| Root key (`root.key`, passphrase) | owner's computer only | signs the list of release keys; whoever holds it can get code onto every server |
+| Root key (`root.key`, passphrase) | owner's computer only | signs the list of release keys and the paper that says which machine is the main; whoever holds it can get code onto every server |
 | Release key | main, `/etc/ansekai/release.key` | signs manifests |
 | Backup keys (two, each with a passphrase) | the owner's computer and a second place, never on a server | open every locked copy of every server; when both are lost no copy opens |
+| Key of the paper | database `office.papers.private_key` and `/var/lib/ansekai/office.json` of the main, locked with AES-256-GCM; `paper.key` on the way there | gives orders to every node after the main came back out of a copy |
 | Ticket private key, network secret, gossip key, member secrets | database `site_settings`, `network_members.secret` (main), locked with AES-256-GCM | forge member calls, sign members, read releases |
 | Password of ScyllaDB | database `site_settings.scylla_password`, locked with AES-256-GCM, on every server; or the env file | read and write the shared usage and logs |
 | Admin authenticator secrets | database `users.totp_secret`, `users.totp_pending`, locked with AES-256-GCM | pass the admin second step |
@@ -71,10 +72,14 @@ Contents:
 | Tickets of the admin side | database `admin_confirms`: SHA-256 of ticket, code and request, and the words, 10 minutes | open the admin side or let one critical action through |
 | Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database, and the codes of players and the links below their mails are made with keys from it; never keep it beside a plain backup of the database, a backup that leaks with its key gives both; in a locked copy they lie together |
 | Key that signs the copies of a server | `/etc/ansekai/backup-sign.key`, root 600, on each server | copies in the name of that server; it opens none |
-| Locked copies of servers | `/var/backups/ansekai-out` of the server itself, `/var/backups/ansekai-copies` of two others, the owner's computer | with a backup key everything of a server but the files of players and the release key; without one their size and time |
+| Locked copies of servers | `/var/backups/ansekai-out` of the server itself, `/var/backups/ansekai-copies` of two others, the owner's computer | with a backup key everything of a server but the release key, its files of players too; without one their size and time |
+| Index of the locked files of players | `/var/backups/ansekai/files.index.gz` of the server itself, root 600, and inside each locked copy | the names of the files and the key of each; with it and the packs every file opens |
+| Token for the files of the store | `/run/ansekai-copy.token`, `root:ansekai` 640, only while `ansekai-backup` runs | read every file of every game on this server, on this machine alone |
+| An open copy on its way to a new machine | the memory of the owner's computer, then `/etc/ansekai/restoring` of the new machine, root 700, until its server starts | everything of that server |
 | Network key (`ansekai-net:...`) | `site_settings` of every member | download releases and locked copies; it lets nobody join and opens no copy |
 | Join code (`ansekai-join:...`) | shown to the admin once, the database has its SHA-256 (`network_invites`) | lets one server in, once and within an hour |
 | Master database (PostgreSQL) | main | accounts, games, players, billing state |
+| Log of changes | database of the main, schema `office`, seven days | what accounts, plans, payments and settings were before a change: old emails and names, password hashes of accounts that were deleted |
 | Game API key | public by design | picks a game; proves nothing |
 | Game token secret | per game, database | signs player tokens, storage links, realtime cursors |
 | Player passwords and sessions | database (Argon2id hashes, SHA-256 of tokens) | account takeover |
@@ -111,6 +116,27 @@ The main is the most valuable target: it holds the account database, signs ticke
 | E | SQL injection | all SQL uses parameters; the one string glue (`secret_column` in `auth/second_factor.cpp`) must stay a constant |
 | S | Words of a stranger in a mail of the site | the name in a greeting has only letters of an alphabet, digits, space, `-`, `'`, `_` and 32 bytes (`greeting_name`); the mail about a plan request names the account only (`site/plan_requests.cpp`) |
 | E | Google sign-in forged | panel login uses the claims of the id token received directly from Google over TLS (`auth/ARCHITECTURE.md`) |
+| T | Rubbish or markup in the label of a link (`?from=`) | 1 to 32 letters a to z, digits and minus, else it is none (`auth::clean_label`), and the table refuses anything else (`CHECK` in migration 223) |
+| I | The label of a link tells where somebody came from | only the admin side has it (`GET /api/admin/users`); no cookie and nothing in the browser keeps it; on the way over Google it is locked with AES-256-GCM behind the `state` |
+
+### The log of changes
+
+The main writes every change of its accounts, plans, payments and settings into the schema `office` and keeps it for seven days (`backend/src/office`). `ansekai --undo` puts rows back out of it.
+
+- **Who can take something back**: root on the main, in a shell. No route and no page leads to it, so nobody who got into the admin side can. The program shows first what it would do and does nothing without a yes. Of many rows only the ones that went or changed in one transaction are counted, and whatever happened apart from it is always on the screen: a plan somebody bought, a limit somebody lowered or a ban in the same minute isn't taken back unseen.
+- **What never comes back**: whatever lets somebody in or was taken back on purpose. Sessions, codes, tokens, deploy keys and permissions of programs aren't in the log. The password, the second step and the mark of an admin of an account that is there stay as they are. An account that comes back is no admin, and nothing that was open before opens it (`access_epoch`). A server that was taken out of the network stays out.
+- **What a person deleted**: a game its owner deleted doesn't come back. An account that went alone stays away until root names it, and `ansekai --forget` takes everything about it out of the log.
+- **Payments**: only rows that are gone, only after the name of their table was typed. A charge that never went through stays away, else the card would pay for it twice. Nothing gives a payment an older state.
+- **Who can read it**: whoever reads the database of the main, who has the accounts themselves then. Secrets stand in a line as a hash only, the hash of a password is kept for an account that was deleted. No backup and no locked copy has a line of the log.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| T | A line is changed in the database so that root puts it back | the hash of each line and the chain over the batches are checked first (`whole` in `office/undo.cpp`). Whoever can write there as the server can change the accounts themselves |
+| T | Somebody changes a row past the log | every night each table is compared with its shadow, a difference goes to the admins |
+| T | A name of an account writes to the terminal of root | control characters and marks that turn text around are taken out of everything that is shown (`shown`) |
+| D | The log stops a change | an error in a trigger never reaches the change, and it waits 200 ms at most for a table of the log |
+| D | The log fills the disk | 1 GB at most, off with less than 2 GB free, and the triggers stop by themselves ten minutes after nobody takes the lines away any more |
+| D | Somebody changes one thing all day to push the traces of another out | the lines of a row with more than 1000 of them go first; the admins hear when the log reaches back less than two days |
 
 ---
 
@@ -167,6 +193,27 @@ Where a member is follows from its answers alone: an address from DNS, and one a
 | D | A node goes quiet with its trouble | events wait in memory until the main took them, the name of the main is kept for when the database of the node is away (`site/alerts.cpp`) |
 | D | A node answers nonsense during a rollout | fields of the wrong kind count as missing, one node stops nothing for the others (`network/rollouts.cpp`) |
 | E | A room server lies to its home | beats clamped by time since last beat, ten seconds for late ones once for the life of a room, a room once in a beat and its use once however often it is told, logs capped, `home_batch` only from members with an open room of that game, modules in `kModules`, reads in `kReadCalls`, one trip of a member and game at a time, changes of player data only with a good key and value |
+
+### Which machine is the main
+
+A main that comes back out of a copy has the same database, name and keys as the machine it replaces, and as whoever has a copy that was opened. A number tells them apart (`backend/src/office/`): a higher one needs a paper signed by the root key, and that key is on no server. Every member keeps the highest paper and takes tickets only with the key in it. A main asks the others before it opens a port, once a minute and right before each charge.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | An old copy, a node or a member key is used to play the main | only the root key signs a paper, with the network, the name of the main and a new key in it; a paper of another network, for another name or with a lower number is nothing (`office/papers.cpp`) |
+| S | Orders with the ticket key out of an old copy, after a restore | a member that knows the paper checks tickets with its key, also those of a browser; the answer with the keys of gossip carries a proof of it |
+| S | An old machine wakes up, or was only cut off | it asks before it opens anything and once a minute; a higher paper closes it, then it answers 503 and has no job, no mail, no charge and no order |
+| T | A database that is older is put under the main and paid weeks are charged again | a file beside the database counts what happened with money; charges wait until Paddle told every event and every charge since (`billing/catch_up.cpp`) |
+| T | Two machines run on copies of one disk | every start names the ones before it, a member that hears two that don't follow one another says so to both: neither charges |
+| T | A node claims games of others, or makes up accounts and holds, while a main catches up | it speaks for its own games only, an id or a key that two claim is nobody's, 1000 games at most; an account that comes back has no password and no plan, a hold or a lower limit waits for the admin |
+| E | A made up server that is signed with the ticket key of an old copy gets into the network while the main comes back | a name only gossip knows gets no keys and has no voice; it joins with a code of the admin (`network/network.cpp`) |
+| T | An event of Paddle from long before the copy comes after it, or comes again while nobody knows its account yet | events are asked for from four days before the copy; until that list was read the webhook answers 503 and nothing is taken (`billing/catch_up.cpp`) |
+| R | A charge without an answer from before the restore | it is never sent again by itself, the admin sees it on the Network page |
+| I | Asking who the main is | a stranger learns the number and the paper, who was taken out is for the key of the network |
+| D | A member that lies to close the main or to hold back its charges | words close nothing, only a paper does; a lie counts as a missing yes, more than half are needed, and the admins hear it |
+| D | A member that says it came back out of a copy and then tells its games slowly or without an end, to keep the main from giving out releases | full pages only and a minute for all of them, the other members are asked again in between (`office/round.cpp`) |
+| D | A stranger sends made up papers | 30 questions a minute for each address, 16 KB, the shape is read before a signature is checked |
+| E | The list of what only the old machine has comes from somebody else | plain letters on the terminal, only accounts and games of the named lines, never a password or an admin (`office/restore.cpp`) |
 
 Other facts: Member routes answer 404, never 403, to hide themselves.  `POST /api/network/release/take` is guarded by `from_main(request)`.
 
@@ -496,6 +543,7 @@ Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks,
 | R | Dispute of a charge | Paddle is the merchant of record; spend rows kept |
 | I | Card or token leakage | no card data, no secret logging |
 | D | Webhook flood | the signature check is cheap and runs first |
+| T | Paying twice after the main came back out of a copy | nothing is charged before every event, charge and transaction since the copy is written down; each charge carries its number and month (`custom_data`), and one the machine before still sent is written down as paid when Paddle tells it |
 | S | Subscription with a made up customer or account | proof of the checkout, customer made here, price on sale; no plan otherwise |
 | R | Use above the plan that isn't paid | stops after two refusals or a chargeback, floors for lowered limits, one trial per account |
 | D | One account uses up the calls to Paddle | limits per account and hour, before Paddle is asked |
@@ -564,7 +612,7 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 - A release counts as installed only after its health check: until then it is on trial, the main gives it to nobody, and a stop at any step ends in the release before or in the check at the next start, which also finishes the units and scripts. A lost terminal stops nothing. What a server says it runs comes from the folder of its program.
 - The migrations of a release run as the user of the server before the switch, the password of the database stays in the environment.
 - The Cloudflare Worker (`deploy/watch/worker.js`) is an out-of-band uptime alert.
-- `deploy/test/run.sh` runs 52 steps in two Debian 13 containers, including locked copies that are forged, cut or old and a server that floods them, forged package, lying member, lying `status.json`, old-state tricks, the symlink swapper, locks and folders of other users, cuts of an install and updates from 1.18.0.
+- `deploy/test/run.sh` runs 53 steps in two Debian 13 containers, and at its end `way-back.sh` brings a node and a main back and moves a living node, including locked copies that are forged, cut or old and a server that floods them, forged package, lying member, lying `status.json`, old-state tricks, the symlink swapper, locks and folders of other users, cuts of an install and updates from 1.18.0.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -583,23 +631,51 @@ Backups: `deploy/scripts/backup.sh` makes nightly dumps in `/var/backups/ansekai
 
 ### Locked copies on other servers
 
-With the backup keys of the owner in `/etc/ansekai/backup.pub`, `backup.sh` locks the dump, `secret.key`, the settings and the certificates into one file each night and signs what is said of it. Two other servers fetch it with `ansekai-copies`, the owner sets it up and opens copies with `deploy/restore.sh`. Without that file nothing leaves a server. Not trusted here: the server that keeps a copy, the server a copy comes from, and the line between them.
+With the backup keys of the owner in `/etc/ansekai/backup.pub`, `backup.sh` locks the dump, `secret.key`, the settings and the certificates into one file each night and signs what is said of it. The files of players lie beside it in locked packs. Two other servers fetch it with `ansekai-copies`, the owner sets it up and opens copies with `deploy/restore.sh`. Without that file nothing leaves a server. Not trusted here: the server that keeps a copy, the server a copy comes from, and the line between them.
 
 - **Who can open one**: only the owner. The keys are made on the owner's computer and are never on a server, nor open on a disk. The lock is X25519 with ML-KEM-768, weaker keys are refused, so a copy taken today isn't opened by a quantum computer later. The release key is in no copy.
-- **Who can take one**: whoever has the network key (`network/copies.cpp`), 30 files an hour for one address. It learns sizes, times and what machine it was.
+- **Who can take one**: whoever has the network key (`network/copies.cpp`), 30 files an hour and 600 packs a day for one address, 2000 packs a day for all together. It learns sizes, times and what machine it was.
+- **Files of players**: each is locked under an AES-256 key of its own, which stands only in the index, and the index is in the locked copy. Many lie in one pack of 32 MB, the last pack is filled up to a whole megabyte: who keeps packs sees neither names nor how many files there are nor how big one is. The hash of the list of packs is part of what is signed, and a pack is named after its hash. A deleted file has no key in any later copy, and no copy is older than four weeks. One account brings in no more than it has and a tenth of the room in that time (`may_write`), so deleting and writing anew each day pushes nobody else out.
+- **Who reads the store for that**: only root of the server itself. The routes (`storage/objects.cpp`) answer this machine without TLS and only with a token of 256 bits, which is new for each run and gone after it. They stand outside of `/api`, so Caddy leads nobody there.
 - **Who can put one there**: a taker believes the sign keys root got from the owner. The signature comes first, then the name, a number that only goes up and isn't ahead of the clock, the size, the keys it is locked for and the hash of the file.
-- **Who can take one away**: nobody from outside, there is no such route. Copies leave by their age, counted with numbers nobody can set back. Above the limit new copies share two places and the old ones stay, so a server that was broken into can fill those two with rubbish and no more. The disk keeps 3 GB or a tenth of it free, whichever is more.
+- **Who can take one away**: nobody from outside, there is no such route. Copies leave by their age, counted with numbers nobody can set back. Above the limit new copies share two places and the old ones stay, so a server that was broken into can fill those two with rubbish and no more. The disk keeps 3 GB or a tenth of it free, whichever is more. A list of packs is no longer than there is room for what it names, so the lists of all copies fit into memory.
 - **The server program** (user `ansekai`) reads the copies of its own server and nothing else: not the ones of others, not the sign key, not the addresses that ring. The unit of the taker runs without capabilities and writes two folders.
 - **Silence is the alarm**: the taker calls an address outside when a new copy came, so neither a server that is gone nor one that lies can keep the owner from hearing. Nothing about the servers goes with the call.
-- **The owner's computer** takes nothing from a server on its word: labels are checked with the keys it knows, only known files come out of a copy, the dump runs as a user without rights and without a network, SSH goes without an agent, and a server with a new sign key is believed only after its name was typed. The key of before then proves only copies from before that. Each call has a time and a size, and the addresses that are asked come from the owner's own list, so one server that was broken into keeps the owner from no copy of another one.
+- **The owner's computer** takes nothing from a server on its word: labels are checked with the keys it knows, only known files come out of a copy, the dump runs as a user without rights and without a network, SSH goes without an agent, and a server with a new sign key is believed only after its name was typed. The key of before then proves only copies from before that, and a copy from the future isn't used. Each call has a time and a size, and the addresses that are asked come from the owner's own list, so one server that was broken into keeps the owner from no copy of another one. Nothing a server answers or writes into its errors reaches the terminal but plain letters. The index of files in a copy is read in lines with a size for each.
+- **The owner's computer is gone**: the second key, on a stick in another place, has the list of servers with their sign keys beside it. Neither is secret, and without the password the key opens nothing.
+
+### A server on another machine
+
+`deploy/restore.sh` brings a server back out of a copy (`main`, `node`) and moves one that lives (`move`). Not trusted here: the server the copy is from, because somebody may have been root there, the servers that keep it, what they say about each other, and the line. The new machine is trusted as far as the owner trusts its provider.
+
+- **Never two of one server.** They would take the saves of players from each other. A move closes the old machine before anything of the server starts elsewhere: a folder of root keeps every unit, every install and the program itself from starting there, also after a restart. For a server that is gone every other server is asked whether it hears the old one, and the owner has to say that it is off. That is looked at again right before the new one starts, a run that was cut may go on days later. What waits for the rooms of a server that moves is stopped before anything else when the move is taken back. Should it start all the same: a server asks its own name once a minute and at its start who is there (`network/life.cpp`), and a later life of it, signed with the key both have, makes it stop. `ansekai-release` takes that for what it is and goes back to no older release, which would not ask. Nobody without that key can stop a server this way, not even with a name server that lies. A main that comes back has new keys, so its answer carries [its paper](#which-machine-is-the-main) instead, which only the root key signs: the old one stops also when no other server is left to tell it.
+- **One lying server** can't keep the owner from bringing a server back: a single one that says it hears the old one is named and can be left out, more of them with `--throw-out`. A number it says counts only inside of bounds, and the tool names it: the number of a main with a paper the root key signed, a release at most 5000 above the one that is proven, a moment not after now. Each of them without an end would keep the main from ever starting. Who was taken out of the network is asked back when it is a server the owner knows.
+- **Only the owner makes a main**: it needs the root key. A copy, however it was opened, has no key that makes another machine the main or signs a release.
+- **What comes out of the copy** runs nowhere. The settings are read as text on the owner's computer, only known names with possible values are written into new files, and the ones that lead somewhere are shown. A name that leads to another server of the owner is left out, and a move shows what changed between the first copy and the last one. The index of files gives no more bytes than its packs have. The password of the database and the secret of the frontend are new. Of the certificates only the plain files for the names of this server are taken. The dump goes in as the role `ansekai`, the index and the files are data. `root.pub` and the backup keys come from the owner's computer.
+- **Which release runs**: the newest one a living server has, proven by the root key, for this kind of processor, and not older than what the server ran. In a move it is the one of the old machine, but which release keys were stopped comes from every server: whoever is in the old one wouldn't say it. The number of it is written down before it is installed, so an older one is refused from the first moment.
+- **After a break in** `--sign-out` ends every session of an account, and neither the certificate nor the key that signs copies goes along. A node gives up its keys of the network too: whoever has them is that node for all others. It waits for a code, and the press that makes one lets the main forget the old keys and makes new shared ones, before the node is back (`again` in `POST /api/admin/network/invite`, with the confirmation of the admin). Its games stay its own, and whether it takes new ones stays as the admin set it. What the thief read out of the database stays known: `secret.key` has to stay, and passwords in the settings have to be changed where they are from. Players stay signed in, their tokens stand in the database only as hashes and a guest has nothing else.
+- **What stays behind**: the open copy is in the memory of the owner's computer and in one folder of the new machine, and goes from both before the server starts. The old machine keeps everything until `move --done` deletes it there, or the owner deletes the machine with its snapshots.
 
 | STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | An old machine, or a thief with an old copy, plays the server | the later life or the number of the main wins, and the name leads to the new machine |
+| S | A server gives an old or false release to the new machine | root key, the highest number of all servers, not older than the copy |
+| T | Commands in `install.conf`, names like `LD_PRELOAD` in `ansekai.env`, links in the folder of Caddy | read as text, known names only, plain files only |
+| T | A step meets the wrong machine or another run | each run has a number of its own, the folder on the machine names it |
+| R | Who took a server off its machine | `/etc/ansekai/moved` says when and where to |
+| I | The secrets of a server stay on a machine it left | `move --done`, and it says to delete the machine and its snapshots |
+| D | A cut in the middle leaves no server running | what can't be finished on the old machine is undone there, and it doesn't stop for good while nobody looks on; everything else goes on with the same command |
+| D | A server answers with numbers, names or an index that nothing can follow | bounds for each, its name is told, the rest goes on without it |
+| E | The copy gets rights on the new machine | the dump as the role of the server, the first start as its user |
+
+| STRIDE | Threat to a copy | Mitigation |
 |---|---|---|
 | S | A copy in the name of another server | a sign key for each server, given by the owner; the name is in the signed text |
 | T | A copy is cut, changed or replaced by an old one | hash and size in the signed text, a number that only goes up, a name on the disk only after the last byte |
 | T | A server that was broken into pushes the good copies out | copies leave by age alone, the limit stops and never deletes |
 | R | A server signs different copies for different ones | `restore.sh list` compares them |
-| I | A server that keeps copies is broken into | they are locked, the key isn't there |
+| I | A server that keeps copies is broken into | they are locked, the key isn't there; packs of one size tell nothing about the files |
+| I | A program on the server reads the files of all games over the routes of root | a token only root and the server can read, only while the backup runs, never over TLS or Caddy |
 | I | The network key goes to another address | HTTPS with a checked certificate, no redirect is followed |
 | D | A server sends rubbish, drips its bytes or has no end | a limit for each server and copy, a time for each, room is checked before, one server keeps no other one waiting |
 | D | A member downloads copies around the clock | limits for one address and for all, in the hour and at once |

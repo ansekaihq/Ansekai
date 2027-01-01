@@ -549,15 +549,15 @@ Kendi iş parçacığındaki döngü: her turda, kurulumu yapılmışsa ve rol `
 
 #### Sabitler ve makrolar
 
-`kUsersPerPage = 50`, `kMaxHoldDays = 3650`, `kMaxReason = 300`. `ANSEKAI_ISO(column)` makrosu SQL'de UTC ISO zaman string'i üretir. `ANSEKAI_USER_ROW` makrosu bir kullanıcı satırının sütun listesidir: id, email (null ise boş), görünen ad, kullanıcı adı, plan, is_admin, created, geçerli durum (süresi bitmiş bir askı `active` olarak görünür), status_until, status_reason, canlı oyun sayısı, silinmiş oyun sayısı ve süren hediye (`plan` + boşluk + bitiş zamanı) ya da boş. Sorgu `users u` takma adını vermelidir.
+`kUsersPerPage = 50`, `kMaxHoldDays = 3650`, `kMaxReason = 300`. `ANSEKAI_ISO(column)` makrosu SQL'de UTC ISO zaman string'i üretir. `ANSEKAI_USER_ROW` makrosu bir kullanıcı satırının sütun listesidir: id, email (null ise boş), görünen ad, kullanıcı adı, plan, is_admin, created, geçerli durum (süresi bitmiş bir askı `active` olarak görünür), status_until, status_reason, canlı oyun sayısı, silinmiş oyun sayısı ve süren hediye (`plan` + boşluk + bitiş zamanı) ya da boş, bir de geldiği bağlantının etiketi (`came_from`). Sorgu `users u` takma adını vermelidir.
 
 #### `user_row(row)`
 
-13 sütunu JSON'a çevirir: `id, email, displayName, username, plan, isAdmin, createdAt, status, statusUntil` (aktifse ya da bitiş yoksa null), `statusReason` (aktifse boş), `games`, `deletedGames`, `gift` (`{plan, endsAt}` ya da null).
+14 sütunu JSON'a çevirir: `id, email, displayName, username, plan, isAdmin, createdAt, status, statusUntil` (aktifse ya da bitiş yoksa null), `statusReason` (aktifse boş), `games`, `deletedGames`, `gift` (`{plan, endsAt}` ya da null), `from` (etiket yoksa boş).
 
 #### `list(request)`
 
-`GET /api/admin/users?search=&page=`. Yalnızca yönetici. E-posta, görünen ad ve kullanıcı adında büyük/küçük harfe duyarsız arama (kelime parametre olarak geçirilir, yani SQL injection yoktur; yönetici tarafından yazılan `%` ve `_` kaçırılmaz, bu yüzden joker olarak çalışırlar), sayfa başına 50, en yenisi önce. `users`, `total` (arama için), `perPage` ve aramadan bağımsız tüm hesaplar üzerinden `stats` (`accounts`, `held`, `newThisWeek`, `games`) döndürür.
+`GET /api/admin/users?search=&page=`. Yalnızca yönetici. E-posta, görünen ad ve kullanıcı adında büyük/küçük harfe duyarsız arama, ayrıca kelimeyle birebir aynı olan etiket (kelime parametre olarak geçirilir, yani SQL injection yoktur; yönetici tarafından yazılan `%` ve `_` kaçırılmaz, bu yüzden joker olarak çalışırlar), sayfa başına 50, en yenisi önce. `users`, `total` (arama için), `perPage` ve aramadan bağımsız tüm hesaplar üzerinden `stats` (`accounts`, `held`, `newThisWeek`, `games`) döndürür. `cameFrom`, en çok hesabı olan 20 etiketi verir (`{from, accounts}`).
 
 #### `hold(request)`
 

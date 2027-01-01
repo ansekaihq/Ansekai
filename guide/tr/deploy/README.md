@@ -44,10 +44,12 @@ AWS CloudShell: ses.sh  --- altı satır, elle ---> main'in ansekai.env dosyası
 | `install.sh` | Bir sunucuyu dört kipte kurar ya da günceller (source, release, package, build) | [part-1](part-1.md#ansekaideployinstallsh--bir-sunucuyu-kurar-ya-da-günceller) |
 | `push.sh` | Kodu bilgisayarından kopyalar, SSH ile `install.sh` çalıştırır | [part-1](part-1.md#ansekaideploypushsh--kodu-bilgisayarından-sunucuya-kopyalar-ve-installsh-çalıştırır) |
 | `release-keys.sh` | Kök anahtar aracı: `init`, `sign`, `show` | [part-1](part-1.md#ansekaideployrelease-keyssh--kök-anahtar-aracı-sahibin-bilgisayarında-çalışır-asla-bir-sunucuda-değil) |
+| `paper.sh` | Geri yüklemeden sonra main'in hangi makine olduğunu imzalar: `make` | [backend-office](../backend-office/part-1.md#deploypapersh) |
 | `release.sh` | Sürüm derleme, imzalama, doğrulama, uygulama, drain, geri alma, bulma ve alma | [part-1](part-1.md#ansekaideployreleasesh--sürümleri-derler-imzalar-doğrular-kurar-geri-alır-ve-dağıtır) |
 | `scripts/backup.sh` | Gece PostgreSQL dökümü, 14 gün saklar | [part-1](part-1.md#ansekaideployscriptsbackupsh--gece-postgresql-dökümü-14-gün-saklar) |
 | `scripts/copies.py` | `ansekai-copies`: başka sunucuların kilitli kopyalarını alır ve saklar | [part-1](part-1.md#ansekaideployscriptscopiespy--başka-sunucuların-kilitli-kopyalarını-saklar) |
-| `restore.sh`, `age.sha256` | Yedek anahtarları, kimin kopyasını kim saklar, bir kopyayı açmak (`keys`, `list`, `try`); age'in toplamları | [part-1](part-1.md#ansekaideployrestoresh--kilitli-kopyalar-sahibin-bilgisayarından) |
+| `scripts/restore-here.sh` | Geri dönüşün yeni bir makinede, ve taşınan bir sunucunun eskisinde çalışan yarısı | [part-1](part-1.md#ansekaideployscriptsrestore-heresh--geri-dönüşün-bir-sunucuda-çalışan-yarısı) |
+| `restore.sh`, `age.sha256` | Yedek anahtarları, kimin kopyasını kim saklar, bir kopyayı açmak (`keys`, `list`, `try`), bir sunucuyu geri getirmek (`main`, `node`) ve taşımak (`move`); age'in toplamları | [part-1](part-1.md#ansekaideployrestoresh--kilitli-kopyalar-sahibin-bilgisayarından) |
 | `scripts/migrate.sh` | Bir sürümün migration'larını ona geçilmeden önce çalıştırır | [bölüm-1](part-1.md#ansekaideployscriptsmigratesh--bir-sürümün-migrationları-ona-geçilmeden-önce) |
 | `scripts/firewall.sh` | Gossip ve peer portlarını üyelere açar | [part-1](part-1.md#ansekaideployscriptsfirewallsh--gossip-ve-üye-çağrısı-portlarını-diğer-sunuculara-açar) |
 | `scripts/os-check.sh` | Bekleyen güvenlik güncellemelerini sayar | [part-1](part-1.md#ansekaideployscriptsos-checksh--bekleyen-güvenlik-güncellemelerini-sayar) |
@@ -55,7 +57,8 @@ AWS CloudShell: ses.sh  --- altı satır, elle ---> main'in ansekai.env dosyası
 | `ses.sh` | Oyunların adresleri için Amazon SES'te domain'i, kuyruğu ve anahtarı oluşturur | [part-1](part-1.md#ansekaideploysessh--oyunların-adreslerinin-amazon-seste-istediği-her-şey) |
 | `ship.sh` | Main'in son sürümünü diğer sunuculara gönderir (önce canary, sonra dalgalar) | [part-1](part-1.md#ansekaideployshipsh--mainin-son-sürümünü-diğer-sunuculara-gönderir) |
 | `uninstall.sh` | Ansekai'yi sunucudan kaldırır (`--purge` veriyi de siler) | [part-1](part-1.md#ansekaideployuninstallsh--ansekaiyi-bir-sunucudan-kaldırır) |
-| `test/run.sh` | İki Debian konteynerinde uçtan uca test (52 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
+| `test/way-back.sh` | Sunucuları geri getirmek ve taşımak, `test/run.sh`'in son bölümü | [part-1](part-1.md#ansekaideploytestway-backsh--sunucuları-geri-getirmek-ve-taşımak) |
+| `test/run.sh` | İki Debian konteynerinde uçtan uca test (53 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
 | `test/stub/main.py` | `/api/network/release` sunan sahte main | [part-1](part-1.md#ansekaideployteststubmainpy--dağıtım-testi-için-sahte-main) |
 | `test/stub/server.mjs` | Sahte panel ("panel" cevabı verir) | [part-1](part-1.md#ansekaideployteststubservermjs--sahte-panel) |
 | `test/stub/docs.mjs` | Sahte docs (sayfalarını sunucudan ister) | [part-1](part-1.md#ansekaideployteststubdocsmjs--sahte-docs) |

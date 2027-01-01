@@ -170,6 +170,36 @@ ansekai-release announce                 # the release before, or name one: anse
 
 `announce` takes only a release that answered on the main. The main keeps the release it runs, the one before and one more. `touch /etc/ansekai/hold-release` keeps a server on its release while you look into it: a start takes no other, and `ship.sh` and `install.sh` stop with a message before they change anything until you delete the file.
 
+### Which machine is the main
+
+A main that comes back out of a copy gets a paper: a number, signed with your root key, that every other server keeps. The old machine asks the others when it starts, hears the higher number and stays closed. The site and `/api/health` answer 503 there, and its log says why. On any server this says which number it knows and whether it is closed:
+
+```sh
+/opt/ansekai/src/Ansekai/backend/build/ansekai --office
+```
+
+From then on neither the main nor the machine it took the place of can go back to a release before 1.27.0, `ansekai-release` refuses it: such a release doesn't know the paper and would charge without asking anybody. A node can.
+
+`deploy/paper.sh` makes the paper on your computer, a restore calls it. Three things have to be right before that day comes:
+
+- Every server has `/etc/ansekai/root.pub`, like for releases, and the user `ansekai` can read it (mode 644). One without it can't tell the new main from the old one.
+- Every server runs 1.27.0 or later.
+- The API key of Paddle may read events. The admins get an alert when it may not.
+
+Never start a second machine from a snapshot of the main while the first one runs. Both would be the main under one number. The others notice within a minute, and neither of the two charges anybody until one of them is off.
+
+A server that joined after the copy was made is no member of the main that came back, and the card **After the restore** names it. It gets the new keys only when it joins again, its games stay on it. Make a code for its name on the Network page and give it to the server:
+
+```sh
+systemctl stop ansekai-backend
+runuser -u postgres -- psql ansekai -c "UPDATE site_settings SET setup_done = false"
+systemctl start ansekai-backend
+```
+
+Then open its setup page through an SSH tunnel and join with the code and the same name, like in [The setup](#the-setup). Press **Look everything up again** on the card after that, its games come back.
+
+What happened on the old machine after the copy is on its disk and nowhere else, see [What only the old machine has](#what-only-the-old-machine-has).
+
 ### When the release key leaks
 
 The main was broken into, or its release key was copied. The root key is enough to take it back:
@@ -187,7 +217,7 @@ From step 3 a server takes nothing the old key signed and no list older than the
 Plans are sold through Paddle, which takes the cards, handles the taxes and sends the invoices. Without its settings payments stay off and the admin gives plans by hand. Paddle has two separate accounts: the sandbox, to try with test cards, and production, to sell. Do the steps below on each, both stay in the env file and the admin side switches between them.
 
 1. **Products and prices.** In Paddle, Catalog > Products: a product for each plan that is sold, like Studio and Live, each with a monthly and a yearly recurring price in USD. The site shows what the plan costs a month, $49 and $299 for these two, and the monthly price in Paddle has to be the same; ten months for a year is a good price. A price with a free trial wants a second price without it on the same product: the trial is for a first subscription, an account that had one gets the other price, and a trial that comes anyway is ended by the webhook and charged at once (the API key needs to write subscriptions for it). One more product, named Usage, without a price: the use above a plan is charged under it with a price made for each month.
-2. **Keys.** Developer Tools > Authentication: an API key with the permissions to read and write customers, transactions, subscriptions, notifications and customer portal sessions and to read prices and products, and a client side token for the checkout in the browser.
+2. **Keys.** Developer Tools > Authentication: an API key with the permissions to read and write customers, transactions, subscriptions, notifications and customer portal sessions and to read events, prices and products, and a client side token for the checkout in the browser.
 3. **Webhook.** Developer Tools > Notifications: a destination at `https://your.domain/api/billing/paddle` with every `subscription.*` event, `transaction.completed`, `adjustment.created` and `adjustment.updated`. The last three tie refunds and chargebacks of use to its charges. Its secret key, the long one that starts with `pdl_ntfset_`, goes in the settings; the id of the destination is shorter and doesn't work.
 4. **Domain and default payment link.** Checkout settings: approve the domain of the site, Paddle only opens its checkout on approved domains. On the same page set `https://your.domain/pay` as the **default payment link**, the Setup page of the admin side shows it to copy. Paddle puts the number of a payment behind it (`?_ptxn=txn_...`) in its mails, like for a renewal that failed or an invoice you wrote there, and whoever opens it pays without signing in. The page says for which account the payment is, with only the first letter of its email, opens payments of the environment that runs and none while payments are off.
 5. **Settings.** In `/etc/ansekai/ansekai.env`, then `systemctl restart ansekai-backend`. Write each value alone on its line, a comment after it would become part of it:
@@ -358,10 +388,12 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `/var/lib/ansekai/storage` | Files of the Storage module. For a disk of their own mount it at this path, with a line in `/etc/fstab`; the folder on it belongs to the user `ansekai`. A folder at another path, by a link or by `ANSEKAI_STORAGE_PATH`, also needs `ReadWritePaths=<path>` under `[Service]` in `systemctl edit ansekai-backend`: the server writes nowhere else. While the disk is away nothing is installed and the server doesn't start on the empty folder. Once it is mounted again run `systemctl start ansekai-backend`, a server that went down without its disk doesn't come back by itself |
 | `/opt/ansekai/age` | The program that locks the copies for other servers |
 | `/var/backups/ansekai` | The database every night at 4, the last 14 days. Only root reads and writes here |
-| `/var/backups/ansekai-out` | The last three locked copies of this server, for the ones that keep them. The server reads them, only root writes. Empty without a backup key |
+| `/var/backups/ansekai-out` | The last three locked copies of this server, for the ones that keep them, and in `packs` the locked files of players. The server reads them, only root writes. Empty without a backup key |
+| `/var/backups/ansekai/files.index.gz` | Which file of players lies in which pack, with the keys. When it is lost every file is locked anew |
 | `/var/backups/ansekai-copies` | Locked copies of other servers, a folder for each. Only root reads and writes here |
 | `/etc/ansekai/backup.pub` | The public halves of your backup keys, `restore.sh keys` puts them here. Without this file no copy leaves the server |
 | `/etc/ansekai/backup-sign.key` | The key this server signs its copies with, made once by `install.sh` |
+| `/etc/ansekai/restoring`, `/etc/ansekai/moved` | While one of them is there this machine isn't the server: `restore.sh` fills it, or the server moved away. Nothing of Ansekai starts here then |
 | `/etc/ansekai/copy-takes` | Whose copies this server keeps, written by `restore.sh keys` |
 | `/var/lib/ansekai-release` | What `release.sh` knows of this server: the release it runs, tries and went back from, whose units and scripts are here, the logs of an update, and how the last backup ended |
 
@@ -389,9 +421,9 @@ Logs: `journalctl -u ansekai-backend -f`.
 
 A backup starts only with room for it: the size of the last one and a quarter more, plus 1 GB that stays free. The ones older than 14 days go before the new one is written, the newest three always stay. The admins get an alert when a backup fails, and when no good one came for two nights.
 
-These backups stay on the same machine, for the day somebody deletes the wrong thing. For the day the machine is gone let other servers keep [copies](#copies-on-other-servers) of the database and the settings, or copy `/var/backups/ansekai` to another machine yourself. The files of players in `/var/lib/ansekai/storage` are in neither, copy that folder too: a disk that dies takes it along. Bytes of a deleted or replaced file stay on the server for two days (`ANSEKAI_KEEP_DELETED`, seconds), so a copy of the files made within two days after a backup has every file the backup names.
+These backups stay on the same machine, for the day somebody deletes the wrong thing. For the day the machine is gone let other servers keep [copies](#copies-on-other-servers) of the database, the files of players and the settings. Without a second server copy `/var/backups/ansekai` and `/var/lib/ansekai/storage` to another machine yourself, a disk that dies takes both along. Bytes of a deleted or replaced file stay on the server for two days (`ANSEKAI_KEEP_DELETED`, seconds), so a copy of the files made within two days after a backup has every file the backup names.
 
-A copy of the files is good when nothing writes to them meanwhile. A snapshot of the disk is, by the provider or by LVM or ZFS. Without one copy them twice: once while the server runs, which takes long, and once while it is stopped, which takes seconds:
+Your own copy of the files is good when nothing writes to them meanwhile. A snapshot of the disk is, by the provider or by LVM or ZFS. Without one copy them twice: once while the server runs, which takes long, and once while it is stopped, which takes seconds:
 
 ```sh
 rsync -a --delete /var/lib/ansekai/storage/ you@backup:ansekai/storage/
@@ -414,13 +446,47 @@ pg_restore -h 127.0.0.1 -U ansekai -d ansekai --no-owner --exit-on-error /var/ba
 systemctl start ansekai-backend
 ```
 
+A main notices that this database is older than what it did with money. It charges nobody, asks Paddle and the other servers what happened since, and goes on once everything is written down. The Network page shows how far it is. That works as long as `/var/lib/ansekai/office.json` is there, so leave that file alone.
+
+**On another machine there is no such file.** [`restore.sh`](#when-a-server-is-gone) looks after that. When you put a backup there by hand, tell the server before its first start, or a main charges the weeks since the backup once more. In place of the last line above:
+
+```sh
+install -d -o root -g ansekai -m 750 /etc/ansekai/restoring
+name=$(psql -h 127.0.0.1 -U ansekai -d ansekai -Atc "SELECT node_name FROM site_settings")
+printf '{"kind": "main", "name": "%s", "copyAt": %s}\n' "$name" "$(date -d '2026-12-20 04:00' +%s)" >/etc/ansekai/restoring/restore.json     # when the backup was made
+chown root:ansekai /etc/ansekai/restoring/restore.json && chmod 640 /etc/ansekai/restoring/restore.json
+runuser -u ansekai -- /opt/ansekai/src/Ansekai/backend/build/ansekai --after-restore && rm -r /etc/ansekai/restoring && systemctl start ansekai-backend
+```
+
+For a node it is `"kind": "node"`. A main with a `root.pub` needs its [paper](#which-machine-is-the-main) as well: add `"network"` with the `network_id` of that table, take `restore.json` to your computer, run `deploy/paper.sh make restore.json 1` and put the three files it makes beside it, with the same owner and mode. Instead of 1 write the highest number a server that lives says with `ansekai --office`.
+
 The files go back the same way, into `/var/lib/ansekai/storage` while the server is stopped, they belong to the user `ansekai`. The server compares files and database ten minutes after its start and once a day: files whose bytes are missing are an alert to the admins, and bytes no row names go after six days. When the wrong backup was put back there is time to put the right one there.
 
 The secrets in the backup open only with the `/etc/ansekai/secret.key` they were locked with. Don't keep that file beside a plain backup, a backup that leaks with its key gives both. In a locked copy they lie together, because only your backup key opens it.
 
+### Taking back a mistake
+
+A backup is from last night. For a wrong `DELETE` or `UPDATE` in the database of the main there is something closer: the server keeps what changed in accounts, plans, payments and settings for seven days, and puts single rows back while everything goes on. As root on the main:
+
+```sh
+ansekai=/opt/ansekai/src/Ansekai/backend/build/ansekai
+$ansekai --undo users                                                 # what happened to the table lately, in UTC
+$ansekai --undo users "2026-12-31 14:05:00" "2026-12-31 14:06:00"     # shows what it would do, then asks
+```
+
+Take the moments close around the mistake. It shows what comes back, what changes back and what it leaves alone, and does nothing before you typed yes. Of many rows that went or changed in one go it shows the first 50 and counts the others. What somebody else did in the same minute is always on the screen: **look through those**. Somebody who bought a plan, lowered a limit or was banned is among them, and a yes takes that back as well. New rows and rows that changed again since stay as they are. A plan that goes back to what it was goes out of the history of plans too, so nobody has the use of the wrong one for the rest of the month. Accounts take their games and payments along when they go, so afterwards it names the other tables in the order to take them back in. Payments only come back after you typed the name of their table. `$ansekai --undo` lists the tables.
+
+It can't bring back what was inside a game: players, saves and files are only in the backup of the night. An account that comes back isn't an admin any more, `runuser -u postgres -- psql ansekai -c "UPDATE users SET is_admin = true WHERE email = '...'"` makes it one again.
+
+**An owner closes the account.** After you deleted it, take it out of this log too: `$ansekai --forget <id of the account>`. Without that the log forgets it within seven days. The backups from before have it for fourteen days, the locked copies on other servers for four weeks. The privacy text of the site says so.
+
+The log takes 1 GB at most (`ANSEKAI_LOG_MEGABYTES`, 0 keeps none) and turns itself off when less than 2 GB of the disk are left (`ANSEKAI_LOG_SPARE_MEGABYTES`). The admins hear of it, of a line that couldn't be written, and of a table that isn't what the log says when the two are compared at three at night. `--undo` says for which time the log was off or lacks something. A backup has none of its lines. A release from before it writes nothing into it: when you go back to one and stay there, empty it with `runuser -u postgres -- psql ansekai -c "TRUNCATE office.log_fresh, office.log_lines, office.log_shadow"`.
+
 ## Copies on other servers
 
-With two servers or more each one can keep copies of the others. Every night, after its backup, a server packs its database, `secret.key`, `ansekai.env`, its other settings and its certificates into one file, locks it for a key that only you have, and signs it. Two other servers fetch it. They can't open it, and no server can delete or read what another one keeps. The key that signs releases is never in a copy, and neither are the files of players.
+With two servers or more each one can keep copies of the others. Every night, after its backup, a server packs its database, `secret.key`, `ansekai.env`, its other settings and its certificates into one file, locks it for a key that only you have, and signs it. Two other servers fetch it. They can't open it, and no server can delete or read what another one keeps. The key that signs releases is never in a copy.
+
+The files of players go along in packs of 32 MB at most. A file never changes, so it is locked once, under a key of its own, and only what is new travels each night. The keys and the names of the files are inside the locked copy: a server that keeps the packs sees how many there are and nothing of what is in them. A file that a player or a developer deleted is in no new copy, and once the last copy from before is gone nobody can open it any more.
 
 Without a backup key nothing of this happens and nothing leaves a server.
 
@@ -434,6 +500,8 @@ Ansekai/deploy/restore.sh keys --second /media/stick root@play.example.com admin
 
 It needs SSH as root, or as a user with sudo, `python3` and OpenSSL 3. It makes two backup keys, each with a password of its own, and either of them opens every copy. Then it tells each server whose copies it keeps, lets every server make its first one and shows where they are. When one of them is missing it says so and doesn't end with Done. **Write both passwords down, apart from the keys.** When both keys are lost every copy is worth nothing, and nobody can help with that.
 
+The second key is for the day your computer is gone as well. Beside it lie `servers`, the list of your servers with what proves their copies, and `backup.pub`, neither is secret. `restore.sh keys` writes both there as long as it finds that folder, and tells you to copy them when it doesn't. On a new computer `restore.sh try --key /media/stick/second.key.age` takes the list from there. With keys from before this, run `restore.sh keys --second /media/stick` once more.
+
 Name all of your servers, the main first. The copy of each goes to the first two of them that aren't it, so the first three should have room on their disks and stand at different providers. Run it again:
 
 - after a new server joined. Name only that one, `restore.sh keys admin@us-1.example.com`: the others stay in the list and are asked as well.
@@ -441,7 +509,7 @@ Name all of your servers, the main first. The copy of each goes to the first two
 - when a server is gone for good, `restore.sh keys --gone asia-1.example.com`. It isn't asked anymore, another server keeps from now on what it kept of others, and the copies of it that are there stay in the list and open like before. Only its line in `~/.ansekai/backup/servers` knows the key that proves them, so leave that one there as long as you need them.
 - with all of them in another order, when other servers should keep the copies.
 
-With a single server there is nobody else to keep its copies. `restore.sh try` brings the newest one to your computer then, run it often.
+With a single server there is nobody else to keep its copies. `restore.sh try` brings the newest one to your computer then, run it often. It brings the database and the settings and **not the files of players**: copy `/var/lib/ansekai/storage` yourself, like in [Backups](#backups).
 
 ### An alarm from outside
 
@@ -457,41 +525,115 @@ A copy that nobody ever opened is no backup. Every week or two:
 Ansekai/deploy/restore.sh try
 ```
 
-It fetches the newest copy of the main and of one node, another one each time, asks for the password of the backup key, opens the copy in memory, starts PostgreSQL on it without a network, counts the accounts, games and players, and shows what it counted the last time. Then everything open is gone again. The locked files stay in `~/.ansekai/backup/copies`, the last eight of each server: your computer is the one place no server reaches. It uses Docker or Podman where there is one, else PostgreSQL of the same version or newer. `--key /media/stick/second.key.age` opens with the second key. macOS has no folder in memory, and a big database may not fit into one: `--folder` names a folder instead, on a disk that is encrypted.
+It fetches the newest copy of the main and of one node, another one each time, asks for the password of the backup key, opens the copy in memory, starts PostgreSQL on it without a network, counts the accounts, games and players, and shows what it counted the last time. Then everything open is gone again. The locked files stay in `~/.ansekai/backup/copies`, the last eight of each server and none older than four weeks but the newest three: your computer is the one place no server reaches. When no server is left, `try` opens the ones that lie there. It uses Docker or Podman where there is one, else PostgreSQL of the same version or newer. `--key /media/stick/second.key.age` opens with the second key. macOS has no folder in memory, and a big database may not fit into one: `--folder` names a folder instead, on a disk that is encrypted.
 
-`restore.sh list` shows which copies are where, how old they are, and what machine each server ran on. The number in front of a copy is what `restore.sh try <server> --copy <number>` takes. A server that doesn't answer within two minutes, or says something that can't be read, is named and keeps you from nothing: the copies of the others are listed and open.
+It fetches one of the packs with files of players as well, another one each time, and looks whether the files in it are the ones they were.
+
+`restore.sh list` shows which copies are where, on your computer too, how old they are, of which release, whether all files of players are with them, and what machine each server ran on. The number in front of a copy is what `restore.sh try <server> --copy <number>` takes. A server that doesn't answer within two minutes, or says something that can't be read, is named and keeps you from nothing: the copies of the others are listed and open.
 
 ### What is kept, and how much
 
-A server keeps the newest three, the first one of each of the last 14 days and the first one of each of the last 8 weeks. Copies leave by their age and by nothing else, so a server that sends rubbish can't push the good ones out. For the copies of one server there are 2 GB or a tenth of the disk, whichever is less. Above that the old ones stay and the new ones share two places, and you hear of it. A line `limit <MB>` in `/etc/ansekai/copy-takes` on the server that keeps them gives more room. No copy is taken when less than 3 GB or a tenth of the disk would stay free, or when it is bigger than a quarter of the limit.
+A server keeps the newest three, the first one of each of the last 14 days and the first one of each of the last 4 weeks. So what somebody deleted is in no copy after four weeks, like the privacy text says. Copies leave by their age and by nothing else, so a server that sends rubbish can't push the good ones out. For the copies of one server there are 2 GB or a tenth of the disk, whichever is less. Above that the old ones stay and the new ones share two places, and you hear of it. A line `limit <MB>` in `/etc/ansekai/copy-takes` on the server that keeps them gives more room. No copy is taken when less than 3 GB or a tenth of the disk would stay free, or when it is bigger than a quarter of the limit.
+
+For the files of players of one server there are 5 GB or a tenth of the disk, whichever is less, on the server itself and on each one that keeps them. What doesn't fit is left out of the copy, or not fetched, and the admins hear how much. `ANSEKAI_COPY_FILES_MB` in `/etc/ansekai/ansekai.env` of a server says how many megabytes it may be there. The server that makes the packs needs that room beside the files themselves. One account can't fill it for all: in four weeks it gets in what it has and a tenth of that room on top. Who deletes all files and uploads others every day is over that soon, the newest ones wait then, and the alert names the account.
 
 A server is asked on 443, and on 4443 when that doesn't answer, like behind [Cloudflare](#floods-and-cloudflare), or when something else answers there, like with `--game-domain`.
 
 A copy isn't taken either when its signature doesn't hold, when it is older than the last one or from the future, when it is locked for other keys than yours, or when its file isn't exactly the one that was signed. `ansekai-copies status` on a server shows what it keeps and what is wrong.
 
-A server that goes back to a release from before this makes no new copies, and the alarm rings after a day. The ones there are stay.
+A server that goes back to a release from before 1.27.0 goes on making copies, without the files of players: that release doesn't give them. The admins hear it once. One that goes back to a release before 1.26.0 makes none, and the alarm rings after a day. The ones there are stay. A copy that came without all of its files of players doesn't count as one for the alarm.
 
-Copies of a server that isn't in your list any more, or that got another name, stay where they are until you delete their folder in `/var/backups/ansekai-copies` yourself.
+Copies of a server that isn't in your list any more, or that got another name, stay where they are until you delete their folder in `/var/backups/ansekai-copies` yourself. Do that once you don't need them, within four weeks: accounts and players that were deleted are in them. The same goes for its folder in `~/.ansekai/backup/copies` on your computer.
 
 ### When a server is gone
 
-Rooms that ran, logs, the files of players and what happened since the last night are lost with it. The rest comes back by hand:
+What happened since the last night is lost with it, and so are rooms that ran and logs. Everything else comes back, on a new and empty machine with Debian 13 or Ubuntu 26.04:
 
-1. Make sure the old machine is off and stays off, at its provider.
-2. `restore.sh list` says what machine it was. Get one with the same system.
-3. `restore.sh try <name of the server> --keep` opens the newest copy and leaves its files in memory, in a folder it names: `ansekai.dump`, `certificates.tar`, and `etc` with the settings. `--copy <number>` takes an older one, like from before a break in, the numbers stand in `restore.sh list`.
-4. Look through `etc/install.conf` and `etc/ansekai.env` before you use them: when somebody else was on the old server, what stands there is theirs. Put `secret.key`, `ansekai.env` and `backup-sign.key` into `/etc/ansekai` of the new machine as root. For a main that takes payments take the lines with `ANSEKAI_PADDLE_` out of that `ansekai.env` first, before any server starts with them, see step 6. For a main also put `root.pub`, `release-keys.json`, `release-keys.json.sig` and `release.sequence` there: the nodes take no release with a lower number than the last one they saw. When a release went out after the copy was made, write the number of `/var/lib/ansekai-release/release` on a node into `release.sequence`. Then set it up with `push.sh` or `ship.sh --new` and the options that stand in `install.conf`.
-   The key that signs releases is in no copy. Before the first release of a new main make another one there and sign the list with your root key, like when a [release key leaks](#when-the-release-key-leaks). `certificates.tar` goes into the folder of Caddy, so the site answers over HTTPS the moment its name leads there: `tar -xf certificates.tar -C /var/lib/caddy/.local/share/caddy && chown -R caddy:caddy /var/lib/caddy/.local/share/caddy`, then `systemctl restart caddy`. Without it Caddy gets new ones once the name leads there.
-5. Stop the server and put `ansekai.dump` back like any [backup](#backups), without the last line there: the server starts in step 7. In the copy of a main every server that was taken out after it was made is a member again, with the keys it knows. Take each of them out before the start, in the same shell:
+```sh
+Ansekai/deploy/restore.sh list                                                # which copies there are, and what machine it was
+Ansekai/deploy/restore.sh node asia-1.example.com admin@203.0.113.30          # a node comes back on that machine
+Ansekai/deploy/restore.sh main root@203.0.113.40                              # the main does
+```
 
-   ```sh
-   psql -h 127.0.0.1 -U ansekai -d ansekai -c "WITH gone AS (DELETE FROM network_members WHERE name IN ('asia-1.example.com') AND role = 'node' RETURNING name, member_key)
-     INSERT INTO network_removed (name, member_key) SELECT name, member_key FROM gone ON CONFLICT DO NOTHING"
-   ```
+You need your computer, or the second backup key with the list beside it, the password of that key, and your login where the DNS of your domain is. The public half of the root key of `release-keys.sh` has to be there as well, and for a main the root key itself with its password: only that key makes another machine the main, so nobody who got hold of a copy can do it. `ANSEKAI_KEYS` names its folder when it lies on a stick.
 
-6. A main that takes payments starts without the lines with `ANSEKAI_PADDLE_`. Its database knows nothing of what Paddle did since the copy was made and would charge that once more: compare the two first, put the lines back after that and restart the server.
-7. Let the name of the server lead to the new machine, start the server, and run `restore.sh keys` again, with its address when that is another one now. After a main press **Make new keys** on its Network page at once: the ones in the copy are old, and a server that was taken out since knows them. Then look through that page: a server that joined after the copy was made comes back into the list by itself and takes no new games until you turn its switch on.
-8. Delete the opened folder: every password and every key of that server lies in it.
+Take a machine with the same system and the same kind of processor as the old one, `restore.sh list` says which. **Give it an address that stays**, like a static IP at Amazon Lightsail or an Elastic IP at EC2: without one it gets another address when it is switched off and on again, and the name leads to nobody. Put your SSH key there, with `ssh-copy-id` when the provider gives you a password. And open 80/tcp, 443/tcp and udp, 4443/tcp and udp, 4001/tcp and 4002/udp for everybody in the firewall of its provider. For the other servers open 4004/udp, 4006/tcp and 4006/udp.
+
+The tool asks before it does something that can't be undone, and says what it needs from you:
+
+1. It looks at the machine: its system, its room, its clock, whether anything of Ansekai is on it.
+2. It asks every other server whether it still hears the old one, and you whether that machine is switched off. **Two machines that are the same server take the saves of players from each other**, so this is the one answer that has to be true. A single server that says it hears the old one can be left out by its name. When somebody else plays your server on a machine you can't reach, `--throw-out` goes on all the same.
+3. It fetches the newest copy, opens it in the memory of your computer and shows the settings in it. **Look through them** when somebody else was on the old server: a mail server that isn't yours would get the codes of everybody who signs in. Only settings that are known come along, each with a value it can have.
+4. It tries from your computer and from another server whether the ports are open.
+5. It takes the newest release that one of your servers has, checked with your root key, and installs it. Then the database and the files of players go in, and the server starts.
+6. It tells you which records to change at your DNS, waits until the name leads to the new machine, and lets the other servers fetch the first new copy. A name [behind Cloudflare](#floods-and-cloudflare) is told apart: change its address there and leave it proxied.
+
+At the end it says how long each step took. **When it is cut anywhere, run the same command again**, it goes on where it was: the new machine works without your computer, and it starts no server before everything is there. Right before that it looks once more whether the old machine is back.
+
+- `--copy <number>` takes an older copy, with the database, the files and the settings of that night. A key you changed since at your mail server or at Paddle has to be typed again into `/etc/ansekai/ansekai.env`. A copy from before the last update also helps when no other server has the release of the newest one: a server never comes back on an older release than its database is of.
+- `--sign-out` is for a server somebody else was in: everybody with an account is signed out, and the server gets a new certificate and a new key for its copies. Players stay signed in to their games. Take a copy from before he came, and change the passwords that stand in its settings. A node gives up its keys of the network as well, because whoever took them along is that node for all others. At the end the tool asks for a code: on the Network page of the main, under **Add a server**, type the name of the node and press that it joins again. From then on the old keys open nothing, and its games are still its own.
+- A pack with files that no server has any more is told before the install, everything else comes back without it.
+
+**After a main** some things are left for you:
+
+- The card **After the restore** on the Network page says what the main asks Paddle and the other servers, and what only you can decide. Nobody is charged before that is done, see [Which machine is the main](#which-machine-is-the-main).
+- The key that signs releases is in no copy. Make a new one before your next release, like when a [release key leaks](#when-the-release-key-leaks).
+- An account you deleted for its owner after the copy was made is there again. No other server knows which ones: look through the mails of that time, the tool says how old the copy is. Delete them once more, and run `ansekai --forget` for each.
+- What happened on the old machine after the copy, see below.
+
+#### What only the old machine has
+
+**Keep the old machine switched off, and don't delete it at once.** Its disk is the only place with what happened after the copy. For a main these are accounts without a payment or a game on another server, the games of the main itself with their players, balance from a game jam, and limits somebody lowered. When its provider can switch it on again, the old main tells you what it is. It asks the other servers first, hears that there is a new one and stays closed, so it charges nobody and mails nobody. Switch it on, wait a minute, and as root there:
+
+```sh
+/opt/ansekai/src/Ansekai/backend/build/ansekai --office                  # says "closed": true
+/opt/ansekai/src/Ansekai/backend/build/ansekai --gap >/root/gap.json     # what it has from after the copy
+```
+
+Bring that file to the new main, `scp root@<old address>:gap.json .` and `scp gap.json root@<new address>:` on your computer, and as root there:
+
+```sh
+ansekai=/opt/ansekai/src/Ansekai/backend/build/ansekai
+$ansekai --gap /root/gap.json          # a line for each thing that isn't here, with its number
+$ansekai --gap /root/gap.json 1,4      # takes over the accounts, games and lower limits of these lines
+```
+
+Accounts come without their password, a mail makes a new one. Games come without their players and files. Holds, plans and balance are only named, you give them again in the admin side. It also names accounts that aren't on the old machine any more: their owners may have closed them, then delete them here too.
+
+Of a node there is no list. Its disk has what players saved after the copy, for as long as you keep it.
+
+**Then delete the old machine** at its provider with every snapshot, its disk holds every secret. A node must not start beside the new one meanwhile. When it does all the same, a server asks its own name who is there now: the later one of the two answers, signed with the key both have or with your root key, and the machine of before stops by itself within a minute. `ansekai-release` starts no older release there either.
+
+With no other server left there is nobody who has your release. Open a copy with `restore.sh try <name of the server> --keep`, it takes the one on your computer then and says in which folder the files lie. Set the machine up with `push.sh` and the options in `etc/install.conf`, stop the server, put `etc/secret.key` into `/etc/ansekai` and `ansekai.dump` back like any [backup](#backups) on another machine, and delete the opened folder: every password and every key of the server lies in it.
+
+## Moving a server to another machine
+
+A node that lives goes to another machine, at the same provider or at another one, with everything it has and under its own name:
+
+```sh
+Ansekai/deploy/restore.sh move asia-1.example.com admin@203.0.113.30
+```
+
+It needs the [copies](#copies-on-other-servers) to be set up, a new and empty machine with an address that stays as in the part before, and that machine and the old one within reach over SSH. Set the TTL of the name to a minute before you begin.
+
+1. The server runs on while the new machine gets the release and nearly all files of players. That takes most of the time.
+2. After your yes no new rooms open and the ones there are end, in 24 hours at most. `--hours 2` gives them two, `--now` ends them at once, also in a second run while they still end. **Your computer has to stay on and connected until the end**: only it can bring the last copy over. When nobody looks on for five minutes after the last room ended, the server takes rooms again and stays where it is.
+3. The server stops for good, one last copy is made of it, and the new machine starts with exactly that. It stands still for a minute or two, and for players until the name leads to the new machine.
+
+When something goes wrong before the server has left, it starts again where it was. After that both machines stand still until the new one starts, and the tool says how to go on or back. A run that was cut goes on with the same command. The settings of the last copy are compared with the ones you saw at the beginning, and you are asked when they changed. The old machine keeps everything and starts nothing, also after a restart, an update or a power cut. Until you are sure:
+
+```sh
+Ansekai/deploy/restore.sh move asia-1.example.com --back      # it runs on the old machine again
+Ansekai/deploy/restore.sh move asia-1.example.com --done      # all is well, the old machine is emptied
+```
+
+`--back` works at any time, also while the rooms still end. What players saved on the new machine doesn't go back with it, the tool says so before. The main tells the old machine everything anew then, and its Network page names games that were made on the new one. `--done` looks first whether the server runs on the new machine and the others hear it there. Then delete the old machine at its provider, with its snapshots.
+
+When the server kept [copies](#copies-on-other-servers) of others, it begins anew with the newest one of each. The older ones stay on the old machine and go with it, the second server that keeps them still has them.
+
+Where a firewall in front of your other servers knows their addresses one by one, like a security group of Amazon EC2, put the new address in place of the old one for 4004/udp, 4006/tcp and 4006/udp. The firewall of the servers themselves follows the name.
+
+A main that lives can't be moved like this yet: switch it off and bring it back with `restore.sh main` right after a backup (`ansekai-backup` on it, then `ansekai-copies` on a server that keeps its copies).
 
 ## Usage in a network
 

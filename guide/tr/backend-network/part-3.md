@@ -1,4 +1,4 @@
-# backend-network — bölüm 3: quic_client.cpp, releases.cpp, copies.cpp, rollouts.cpp, updating.cpp
+# backend-network — bölüm 3: quic_client.cpp, releases.cpp, copies.cpp, life.cpp, rollouts.cpp, updating.cpp
 
 ## Bu bölüm ne anlatıyor
 
@@ -265,9 +265,23 @@ Route `GET /api/network/release/take`. Yalnızca main'den (aksi halde 404). `upd
 `ansekai-backup` her gece bu sunucunun sahibinin anahtarı için kilitlenmiş bir kopyasını `config.copies_path` içine bırakır: `<numara>.age`, hakkında söylenen `<numara>.json` ve imzası. Kopya saklayan sunucular her saat burada sorar (`ansekai-copies`). Bu sunucu bir kopyayı açamaz, değiştiremez, yapamaz ve söylediğine inanılmaz: soran, imzayı sahibinden aldığı bir anahtarla kontrol eder.
 
 - `is_number(text)`: on rakam, başka hiçbir şey. Yalnızca rakamlardan oluşan bir ad klasörden çıkamaz.
-- `refused(request, what, rule)`: ağ anahtarı olmadan 403 `wrong_key`, bir üyenin ihtiyacından sık soran adrese `retryAfter` ile 429. Anahtar her üyededir, içine girilmiş olan böyle tutulur.
+- `is_pack(text)`: hex yazılmış bir hash'in 64 harfi, bir paketin adı.
+- `refused(request, what, rules)`: ağ anahtarı olmadan 403 `wrong_key`, bir üyenin ihtiyacından sık soran adrese `retryAfter` ile 429. Anahtar her üyededir, içine girilmiş olan böyle tutulur.
 - `list(request, folder)`: `GET /api/network/copies`, `{"copies": [{"copy": "<metin>", "signature": "<hex>"}]}`, en yeni önce. Metin bayt bayt gider, imza tam onun üzerindedir. 4 KB'ı aşan, imzası olmayan ya da JSON olmayan etiket atlanır. Kopyası olmayan sunucu boş liste verir.
-- `file(request, context, folder)`: `GET /api/network/copies/file?number=`, kilitli dosya stream olarak (`http::stream_file`). Sayı olmayan her şey için 400 `invalid_copy`, 404 `no_copy`, ve adres ya da herkes birlikte izin verilen kadarını alırken `busy`; yer, cevap bitince ya da bağlantı gidince geri verilir.
+- `file(request, context, folder, ending)`: `GET /api/network/copies/file?number=`, kilitli dosya, ve `GET /api/network/copies/files?number=`, oyuncu dosyalarını taşıyan paketlerinin listesi. Sayı olmayan her şey için 400 `invalid_copy`.
+- `pack(request, context, folder)`: `GET /api/network/copies/pack?name=`, o paketlerden biri. Birçok kopya aynısını anar, bu yüzden bir üye her birini bir kez alır.
+- `give(request, context, path)`: bunların herhangi biri stream olarak (`http::stream_file`). 404 `no_copy`, ve adres ya da herkes birlikte izin verilen kadarını alırken `busy`; yer, cevap bitince ya da bağlantı gidince geri verilir.
+
+### `backend/src/network/life.cpp` — bu makine hâlâ sunucu mu
+
+Kopyasından geri getirilmiş ya da taşınmış bir sunucu, eski makineye elektrik dönünce iki makinede birden vardır. İkisinde de adı ve anahtarları vardır ve her biri oyuncuların kayıtlarını alırdı. `ansekai --after-restore` bunun olduğu saniyeyi yenisinin `site_settings.life` alanına yazar. Yani daha sonraki ömür sunucudur.
+
+- `set_aside(config)`: `config.root_path` içinde `restoring` ya da `moved` klasörü var mı. `main` içinde her şeyden önce sorulur; varsa süreç `kOver` (78) ile biter ve veritabanına dokunulmaz.
+- `life_at(url, settings)`: tek bir adrese `GET /api/network/life` sorar, en çok 5 saniye ve 8 KB, yönlendirme izlemeden. Ömür yalnızca bu sunucunun kendi anahtarıyla imzalıysa sayılır (`signed_text`: ağ, ad ve ömür), yoksa 0'dır. Cevaptaki kağıt `office::papers::hear`'a gider: kopyadan geri gelen bir main'in anahtarları önceki makineninkilerden farklıdır.
+- `moved_on()`: bu sunucunun adına, Cloudflare arkasındaki bir site için 4443 portuna da sorar. Kendisinden sonraki bir ömür log'a tek cümleyle yazılır. Bir kağıt bu main'i kapattıysa da doğru döner.
+- `over(database)`: kendi ömrünü okur ve bir kez sorar. `main` onu ağ yüklendikten sonra, faturalama, mailler ve portlardan önce çağırır.
+- `run(stop, every)`: tekrar tekrar sorar ve bu sürece bir SIGTERM gönderir; böylece her durdurmada olduğu gibi odalar biter ve bekleyen yazılır. systemd onu bir kez daha başlatır, o başlangıç da `over` içinde biter.
+- `add_routes`: soran herkese cevap, bu sunucunun bildiği en yüksek kağıtla birlikte. Hiçbiri sır değildir ve imza ömürden başka bir şey söylemez.
 
 ### `backend/src/network/rollouts.cpp` — main'in bir sürümü node'lara taşıyan döngüsü
 
@@ -427,6 +441,9 @@ Deadline'ı daha erkene çeker. `network.cpp` içindeki admin route'ları taraf�
 | `kKeyHeader` | `X-Ansekai-Network-Key` | release route'ları için ağ anahtarını taşıyan header |
 | `kPieceBytes` (`http/file_stream.cpp`) | 256 KiB | bir paketin ya da kopyanın tek okuması |
 | `kListsOfAddress`, `kFilesOfAddress` | saatte 240, 30 | bir adresin kilitli kopyalardan istediği |
+| `kPacksOfAddress`, `kPacksOfAll` | günde 600, 2000 | bir adres ve herkes için oyuncu dosyalarını taşıyan paketler |
+| `ANSEKAI_LIFE_CHECK` | 60 sn | bir sunucunun kendi adına ömrünü ne sıklıkla sorduğu |
+| `ANSEKAI_ROOT_PATH` | `/etc/ansekai` | root'un `restoring` ve `moved` klasörlerini bıraktığı yer |
 | `kDownloadsOfAddress`, `kDownloads` | 2, 16 | aynı anda giden kopyalar, bir adrese ve herkese |
 | `ANSEKAI_COPIES_PATH` | `/var/backups/ansekai-out` | `config.copies_path` |
 | `kSteadyChecks` | 30 | bir node'un bitmiş sayılması için gossip'in onu üst üste kaç kontrolde bu sürümde gösterdiği |

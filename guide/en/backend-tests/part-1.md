@@ -17,7 +17,7 @@ A "unit test" checks one function. An "e2e test" starts the real `ansekai` binar
 ```
 ctest
  |- http_test, auth_test, critical_test, limits_test, tokens_test, realtime_test,
- |  rooms_test, billing_test, prices_test, plans_test, plan_store_test, thread_pool_test, link_test, shares_test, cache_test,
+ |  rooms_test, billing_test, prices_test, plans_test, plan_store_test, office_log_test, thread_pool_test, link_test, shares_test, cache_test,
  |  members_test, code_test, game_mail_test, mail_pictures_test, docs_search_test, crashes_test   (each is one C++ executable, plain main())
  '- e2e  =  python3 tests/e2e <path to ansekai binary> [names...]
         |
@@ -138,10 +138,14 @@ One test of the run. Constructor `Step(suite, test, gives=None, needs=None, name
 #### `PLAN` (list of `Step`)
 The order of a whole run. The order matters: it starts with `website.test_setup` (the setup wizard, which creates the admin account and gives `"admin"`), then accounts, games, connections, players, native SDK tests, usage, billing, server code (plugins, loops, physics), rooms, storage, content, mails of games (`game_mail` and `ready_mail`, their tests with a node run beside the network tests), kumi, website, more billing, metrics, network (nodes, releases, rollouts), alerts, operations, security, worlds, sync, more security, faults, the named-only heavy tests, remote tests (shutdown, crash, hang, move), disk full, and finally `faults.test_main_crash` ("Last, the main of the run is another process after it"). Comments in the source explain two orderings: the network tests go last because their setup changes what every request sees, and `metrics.test_metrics` goes before the network tests because they leave members that new games could be placed on. In this part, the steps of `accounts`, `billing` and `alerts` are listed in `PLAN`.
 
+#### `groups.py`
+The tests of `PLAN` in groups that work on their own (`GROUPS`), and which groups a job at GitHub plays (`PARTS`). `main` asks `groups.missing` first of all: a test in no group, a name that isn't in the plan and a group no job plays end every run at once, so a new test can't be forgotten. `python3 tests/e2e --part 2/3` prints the groups of a part for `backend-ci.sh`, and fails when the workflow counts other parts than this file.
+
 #### `pick(names)`
 Returns the steps to run, in the order of `PLAN`.
 - No names: every step that is not `named`.
 - With names: for each name it first looks for a suite with that name (`site` is an alias for `website`); a suite wins over a test with the same name (`players` is a suite and `test_players` a test). If none, it looks for a test whose name equals the given name or the given name with `test_` added. If nothing is found it prints the list of suite names and exits with code 2.
+- `group:<name>`: the tests of a group of `groups.py`, with the ones every group has (`ALWAYS`).
 - Then it adds the steps that provide what the wanted steps need (`gives` equal to a `needs`). So running `alerts` also runs `website.test_setup` first.
 Called by `main`.
 

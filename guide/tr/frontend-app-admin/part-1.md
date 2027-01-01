@@ -168,7 +168,7 @@ Bağlam menüsünü pencere içinde tutan piksel cinsinden kenar boşluğu.
 Bir kullanıcı satırının sağ tık / "more" menüsü. Konum: `useLayoutEffect` kutuyu ölçer, `left`/`top` değerlerini `menuEdge` ile pencere boyutu eksi kutu arasında sınırlar ve ilk düğmeye odaklanır. Kapatma: `useEffect`, `pointerdown` (kutunun dışında), `scroll` (capture), `resize` ve `Escape` için window dinleyicileri ekler; temizlemede kaldırılırlar. Öğeler: Gift plan (her zaman); Cancel plan (yalnızca `account.plan !== "solo"` ise, kırmızı); Copy id (`navigator.clipboard.writeText`, hatalar yutulur); Suspend ve Ban (yalnızca hesap admin değilse ve aktifse); Lift (yalnızca hesap askıdaysa, yani status `active` değilse). Her tıklama önce `onClose()`, sonra eylemi çağırır. Bir admin bu menüden asla askıya alınamaz ya da yasaklanamaz.
 
 #### `type UserPage`
-`{ users, total, perPage, stats? }`, `/api/admin/users` cevabı. `stats`: accounts, held, newThisWeek, games.
+`{ users, total, perPage, cameFrom?, stats? }`, `/api/admin/users` cevabı. `cameFrom`: en çok hesabı olan bağlantı etiketleri, `{ from, accounts }`. `stats`: accounts, held, newThisWeek, games.
 
 #### `holdDays` = `[1, 7, 30, null]`
 Bir askının ne kadar süreceği seçenekleri; `null` süresiz demektir.
@@ -202,7 +202,7 @@ Bir değerin aynı şekle sahip boş bir kopyasını yapar: string'ler `""` olur
 Dikkat: bir katılım kodu yalnızca onu yapan cevapta bulunur (`AddServer`); 3 saniyelik yenileme açık kodların listesini getirir, bir kodu asla.
 
 #### `Users({ words, language })`
-"users" sekmesi: dört istatistik kutusu, bir arama kutusu, sayfalanmış bir liste ve iki diyalog (hold ve gift).
+"users" sekmesi: dört istatistik kutusu, bir arama kutusu, hesapların geldiği bağlantılar (birine basınca o bağlantının hesapları listelenir), sayfalanmış bir liste ve iki diyalog (hold ve gift).
 - State: `search`, `page`, `list`, `version` (değiştiğinde listenin yeniden yüklenmesini sağlayan sayaç), `holding`, `days` (varsayılan 7), `reason`, `failed`, `cancelFailed`, `gifting`, `giftPlanId` (hesabın planının bir üstündeki), `giftAmount` (1), `giftUnit` (`month`/`year`), `giftProblem`, `menu` ve iki `<dialog>` ref'i.
 - `openMenu(event, account)`: tarayıcının varsayılan menüsünü durdurur ve `AccountActions`'ı imlecin olduğu yerde açar. Bir satırda sağ tıkla ve "more" düğmesiyle kullanılır.
 - Effect (`admin, search, page, version`'a bağlı): 200 ms debounce'tan sonra `GET /api/admin/users?search=..&page=..`; her değişiklikte bir `AbortController` eski isteği iptal eder.
@@ -263,6 +263,13 @@ Main bir sürümü imzaladığında bu sürüm node'lara kendiliğinden gider. B
 `othersAt` = biten üyelerin en erken `finishedAt` değeri artı canary dakikaları. Uç durum: biten üye yoksa boş listenin `Math.min` değeri Infinity'dir ve `Number.isFinite` bunu 0'a çevirir.
 `admin-panel.tsx` içindeki `Network` tarafından kullanılır.
 
+### `Ansekai/frontend/src/app/[admin]/admin-office.tsx` — geri yüklemeden sonra
+
+Ağ sekmesinin "Geri yüklemeden sonra" kartı. Hiç kopyadan gelmemiş bir main'de hiçbir şey çizmez.
+
+#### `OfficeCard({ words, language })`
+`GET /api/admin/network/office`'i hemen ve 10 sn'de bir okur. Her parça için bir satır: durumu, neden beklediği (`words.office.problems` ya da Paddle'ın sözleri) ve satırları (`words.office.lines`, `kind`'a göre; sayfanın bilmediği çizilmez). `apart`, iki sunucunun iki farklı şekilde bildiği hesapları `theirs` ve `ours` ile gösterir; bir sunucunun beşten fazlası hepsi için tek bir düğme alır. `change(body)` bir `action` gönderir; `charge`, `send`, `ours` ve `theirs` kritik işlerdir. "Ücretleri şimdi al" yalnızca Paddle'a sorulduktan sonra, "Bunu kaldır" yalnızca bekleyen bir şey yokken görünür.
+
 ### `Ansekai/frontend/src/app/[admin]/admin-use.tsx` — hesapların sunucularda ne kullandığı
 
 Ağ sekmesindeki "Hesapların sunuculardaki kullanımı" kartı. Onu `admin-panel.tsx` içindeki `Network` çizer ve her üyenin sürümünü verir.
@@ -291,7 +298,7 @@ Kodu bu sunucuda dinlenen her oyun ya da hesap için veritabanlarının altında
 
 #### `AddServer({ invites, words, language })`
 "Sunucu ekle" kartı. İsteğe bağlı bir adres (en çok 253 harf) alan bir form.
-- `make(event)`: POST `/api/admin/network/invite` `{ name }`. Kodu bir kopyala düğmesiyle ve ne zamana kadar çalıştığıyla gösterir; kod yalnızca bu cevaptadır. Bir hata `words.codeErrors` üzerinden, yoksa genel failed metniyle gösterilir.
+- `make(server, again)`: POST `/api/admin/network/invite` `{ name }`. Kodu bir kopyala düğmesiyle ve ne zamana kadar çalıştığıyla gösterir; kod yalnızca bu cevaptadır. Bir hata `words.codeErrors` üzerinden, yoksa genel failed metniyle gösterilir. Alınmış bir ad için (`taken`) "Yeniden katılıyor"un ne yaptığını yazar ve onu sunar: aynı çağrı `again: true` ile; onayı eski anahtarların biteceğini söyler.
 - `takeBack(id)`: POST `/api/admin/network/uninvite` `{ id }`. Satır listeden hemen çıkar (`gone`) ve ekrandaki kod kapanır.
 - Liste, `invites` içindeki açık kodları gösterir: kimin için ve ne zamana kadar.
 

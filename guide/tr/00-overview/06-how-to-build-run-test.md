@@ -99,13 +99,14 @@ ANSEKAI_FRONTEND_SECRET=... npm run dev     # http://localhost:3000 üzerinde a�
 ctest --test-dir backend/build --output-on-failure
 ```
 
-Bu yirmi bir birim programı (`http_test`, `auth_test`, `critical_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `prices_test`, `plans_test`, veritabanı olmadan hiçbir şey yapmayan `plan_store_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test` ve sanitizer yoksa `crashes_test`) ve `e2e`'yi çalıştırır (`backend/tests/CMakeLists.txt`).
+Bu yirmi üç birim programı (`http_test`, `auth_test`, `critical_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `office_test`, `prices_test`, `plans_test`, veritabanı olmadan hiçbir şey yapmayan `plan_store_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test` ve sanitizer yoksa `crashes_test`) ve `e2e`'yi çalıştırır (`backend/tests/CMakeLists.txt`).
 
 **e2e** testi `ansekai_test` adında bir veritabanı oluşturur ve siler, gerçek `ansekai`'yi, sahte bir Google'ı, sahte bir mail sunucusunu ve başka sahte servisleri başlatır ve gerçek istemcileri oynatır. Sadece bir kısmını çalıştırabilirsin (`backend/tests/e2e/__main__.py`):
 
 ```sh
 python3 backend/tests/e2e backend/build/ansekai            # hepsi
 python3 backend/tests/e2e backend/build/ansekai rooms      # adıyla tek bir suite
+python3 backend/tests/e2e backend/build/ansekai group:rooms       # kendi başına çalışan gruplardan biri, adları backend/tests/e2e/groups.py içinde
 E2E_ONLY=test_x python3 backend/tests/e2e backend/build/ansekai   # tek bir test
 E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai        # başka bir koşunun yanında ikincisi, kendi portları ve veritabanlarıyla
 ```
@@ -114,7 +115,7 @@ E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai        # başka bir k
 
 ### Robot sürümü: sanitizer'lar ve fuzzer'lar
 
-`.github/scripts/backend-ci.sh` bir Debian 13 konteynerinin içinde çalışır (sunucunun ihtiyaç duyduğu OpenSSL 3.5 onda var) ve dört kipi vardır: `e2e`, `tsan` (ThreadSanitizer: bir veri yarışı koşuyu düşürür), `asan` (Address ve Undefined Behavior sanitizer'ları: kötü bir bellek erişimi, sızıntı ya da tanımsız davranış koşuyu düşürür) ve `fuzz` (fuzzer'ları derler ve `FUZZ_SECONDS` süresince çalıştırır). Fuzzer'lar `-DANSEKAI_FUZZ=ON` ile derlenir ve adları `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz` ve `picture_fuzz`.
+`.github/scripts/backend-ci.sh` bir Debian 13 konteynerinin içinde çalışır (sunucunun ihtiyaç duyduğu OpenSSL 3.5 onda var) ve dört kipi vardır: `e2e`, `tsan` (ThreadSanitizer: bir veri yarışı koşuyu düşürür), `asan` (Address ve Undefined Behavior sanitizer'ları: kötü bir bellek erişimi, sızıntı ya da tanımsız davranış koşuyu düşürür) ve `fuzz` (fuzzer'ları derler ve `FUZZ_SECONDS` süresince çalıştırır). İlk üçünün testleri, her birinde grupların bir kısmı olan üç işte yan yana koşar. Fuzzer'lar `-DANSEKAI_FUZZ=ON` ile derlenir ve adları `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz` ve `picture_fuzz`.
 
 ### Deploy testi
 

@@ -16,9 +16,9 @@ push / PR / schedule / manual
         v
  backend.yml  --- job panel  (node 24: npm ci, next typegen, tsc, eslint)
         |
-        +------- job e2e     (checkout 6 repos, start Postgres + Scylla, docker debian:13 -> backend-ci.sh e2e)
+        +------- job e2e     (in three parts: checkout 6 repos, start Postgres + Scylla, docker debian:13 -> backend-ci.sh e2e)
         +------- job fuzz    (nightly: docker debian:13 -> backend-ci.sh fuzz)
-        +------- job sanitizers (Sundays, matrix tsan + asan: backend-ci.sh tsan|asan)
+        +------- job sanitizers (Sundays, matrix tsan + asan, each in three parts: backend-ci.sh tsan|asan)
 
  sdks.yml     --- job cli    (node 22: npm test in SDKs/cli)
 
@@ -77,7 +77,7 @@ Header comment: the server builds in Debian 13 and runs e2e against PostgreSQL a
 #### `name: Backend`
 
 #### `on:` triggers
-- `push` to `main` when `backend/**`, `frontend/**`, `deploy/install.sh`, the files of `deploy` that the tests read (`release.sh`, `README.md`, `scripts/copies.py`), the workflow itself, `.github/scripts/backend-ci.sh` or `.github/scripts/e2e-requirements.txt` change.
+- `push` to `main` when `backend/**`, `frontend/**`, `deploy/install.sh`, the files of `deploy` that the tests read (`release.sh`, `paper.sh`, `scripts/backup.sh`, `scripts/copies.py`), the workflow itself, `.github/scripts/backend-ci.sh` or `.github/scripts/e2e-requirements.txt` change.
 - `pull_request` only for `frontend/**` or the workflow file (so PRs run just the panel job; see the `if` on e2e below).
 - `schedule`: `23 2 * * *` (every night: tests and fuzzers) and `41 3 * * 0` (every Sunday: sanitizers).
 - `workflow_dispatch` for manual runs. Its input `tests` takes names of end to end tests (`test_setup test_worlds`): only these run, without the fuzzers and the sanitizers, and beside a run of a push instead of ending it. A test that needs what an earlier one made needs that one in the list too.
@@ -92,18 +92,18 @@ Same read-only default.
 Ubuntu 24.04, 15 minute limit. Checkout, Node 24 with npm cache keyed on `frontend/package-lock.json`. One step in `frontend`: `npm ci --no-audit --no-fund`, `npx next typegen` (route types such as `PageProps` come from Next and live in `.next`, which a fresh checkout does not have), `npx tsc --noEmit -p .`, `npx eslint .`. Runs on every trigger, including pull requests.
 
 #### job `e2e` ("Server and end to end tests")
-Condition: `github.event_name != 'pull_request' && github.event.schedule != '41 3 * * 0'`, so it runs on push, nightly and manual, never on PRs and never on the Sunday schedule. 120 minute limit. Steps:
+Condition: `github.event_name != 'pull_request' && github.event.schedule != '41 3 * * 0'`, so it runs on push, nightly and manual, never on PRs and never on the Sunday schedule. 90 minute limit. All tests in one job took longer than an hour and a half, so three jobs run side by side (`matrix.part`: `1/3`, `2/3`, `3/3`), each builds the server and plays the groups of its part. `backend/tests/e2e/groups.py` says which tests a group has and which groups a part. A run by hand with names of tests is one job. `fail-fast: false`: a part that fails lets the others go on. Steps:
 1. Check out six repos (six checkout steps) in the workspace: Ansekai (path `Ansekai`), `ansekaihq/Tsunagi` (`Tsunagi`), `ansekaihq/Kura` (`Kura`), `ansekaihq/Ansekai-Native` (into `Ansekai/SDKs/native`, public, no token), `ansekaihq/Ansekai-Godot` (`Ansekai/SDKs/godot`) and `ansekaihq/Ansekai-Web` (`Ansekai/SDKs/web`).
-2. `actions/cache@v6` on path `.ci` with key `backend-e2e-<hash of deploy/install.sh and backend/CMakeLists.txt>-<run_id>` and a restore-key without the run id. So libraries, Node.js and ccache are reused until those two files change.
+2. `actions/cache@v6` on path `.ci` with key `backend-e2e-<hash of deploy/install.sh and backend/CMakeLists.txt>-<run_id>` and a restore-key without the run id. So libraries, Node.js and ccache are reused until those two files change. The three parts build the same and share the key, the first one that is done saves it.
 3. Start `$POSTGRES_IMAGE`, `postgres:17` (host network, trust auth, `max_connections=300`, container `ansekai-postgres`) and `$SCYLLA_IMAGE`, `scylladb/scylla:2025.1` (container `ansekai-scylla-dev`, host port 9142 mapped to 9042 on 127.0.0.1, `--smp 1 --memory 1G --overprovisioned 1 --developer-mode 1`). The images are named once, in `env` at the top of the workflow, with their digest: a tag that moves changes nothing here.
-4. "Build and test": `docker run --rm --network host --security-opt seccomp=unconfined` with the workspace mounted at `/work` and the docker socket mounted, image `$DEBIAN_IMAGE` (`debian:13` with the digest `deploy/release.sh` names), running `backend-ci.sh e2e`. `seccomp=unconfined` is needed because io_uring is blocked by Docker's default profile. The docker socket lets the tests call `docker exec` on the Scylla container.
+4. "Build and test": `docker run --rm --network host --security-opt seccomp=unconfined` with the workspace mounted at `/work` and the docker socket mounted, image `$DEBIAN_IMAGE` (`debian:13` with the digest `deploy/release.sh` names), running `backend-ci.sh e2e` with `E2E_PART` or `E2E_TESTS`. `seccomp=unconfined` is needed because io_uring is blocked by Docker's default profile. The docker socket lets the tests call `docker exec` on the Scylla container.
 5. On failure, print the last 100 lines of the Scylla log.
 
 #### job `fuzz` ("Fuzzers")
 Condition: nightly schedule `23 2 * * *` or manual dispatch. 90 minute limit. Checks out Ansekai, Tsunagi, Kura only. Cache key `backend-fuzz-<run_id>` restoring `backend-fuzz-`, so the corpus (the saved interesting inputs) grows night after night. Runs the container with `--security-opt seccomp=unconfined`, `-e FUZZ_SECONDS=300` and mode `fuzz` (no databases, no host network, no docker socket). On failure, uploads `findings/` as artifact `fuzz-findings`.
 
 #### job `sanitizers` ("End to end tests under ...")
-Condition: Sunday schedule `41 3 * * 0` or manual dispatch. 180 minute limit. `strategy.fail-fast: false` so one sanitizer failing does not cancel the other. Matrix: `{mode: tsan, name: ThreadSanitizer}` and `{mode: asan, name: AddressSanitizer and UndefinedBehaviorSanitizer}`. Checks out Ansekai, Tsunagi, Kura and Ansekai-Web (the tests play rooms and files through the Web SDK; the Godot plugin is not checked out because sanitizer builds skip it). Cache key `backend-<mode>-<hash>-<run_id>`. A step runs `sudo sysctl -w vm.mmap_rnd_bits=28` because ThreadSanitizer cannot map its shadow memory with the 32 random address bits newer kernels use. Then the same databases, the same container run with `${{ matrix.mode }}`, and on failure uploads `findings/` as `<mode>-findings`.
+Condition: Sunday schedule `41 3 * * 0` or manual dispatch. 180 minute limit. `strategy.fail-fast: false` so one sanitizer failing does not cancel the other. Matrix: `sanitizer` is `{mode: tsan, name: ThreadSanitizer}` or `{mode: asan, name: AddressSanitizer and UndefinedBehaviorSanitizer}`, and `part` as in the job before. Checks out Ansekai, Tsunagi, Kura and Ansekai-Web (the tests play rooms and files through the Web SDK; the Godot plugin is not checked out because sanitizer builds skip it). Cache key `backend-<mode>-<hash>-<run_id>`. A step runs `sudo sysctl -w vm.mmap_rnd_bits=28` because ThreadSanitizer cannot map its shadow memory with the 32 random address bits newer kernels use. Then the same databases, the same container run with `${{ matrix.sanitizer.mode }}`, and on failure uploads `findings/` as `<mode>-findings-<number of the job>`.
 
 ### `.github/scripts/backend-ci.sh` — the script that runs inside the Debian 13 container
 
@@ -165,7 +165,7 @@ After that, if the log contains `runtime error:`, `UndefinedBehaviorSanitizer`, 
 | Postgres `max_connections` | 300 | Allows many test connections |
 | Scylla port | 127.0.0.1:9142 -> 9042 | Host port used by tests |
 | Panel job Node / CLI job Node | 24 / 22 | Node versions of those jobs |
-| Timeouts | panel 15, cli 10, fuzz 90, e2e 120, sanitizers 180 minutes | Job limits |
+| Timeouts | panel 15, cli 10, fuzz 90, e2e 90, sanitizers 180 minutes | Job limits |
 | Cron nightly | `23 2 * * *` | Tests + fuzzers |
 | Cron Sunday | `41 3 * * 0` | TSan and ASan/UBSan |
 | `vm.mmap_rnd_bits` | 28 | Needed for TSan |

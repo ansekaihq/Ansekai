@@ -99,13 +99,14 @@ Open `http://localhost:3000` on the machine itself. The setup asks for the langu
 ctest --test-dir backend/build --output-on-failure
 ```
 
-That runs twenty-one unit programs (`http_test`, `auth_test`, `critical_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `prices_test`, `plans_test`, `plan_store_test`, which does nothing without a database, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test`, and `crashes_test` without a sanitizer) and `e2e` (`backend/tests/CMakeLists.txt`).
+That runs twenty-three unit programs (`http_test`, `auth_test`, `critical_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `office_test`, `prices_test`, `plans_test`, `plan_store_test` and `office_log_test`, which do nothing without a database, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, `docs_search_test`, and `crashes_test` without a sanitizer) and `e2e` (`backend/tests/CMakeLists.txt`).
 
 The **e2e** test creates and drops a database named `ansekai_test`, starts the real `ansekai`, a fake Google, a fake mail server and other services that are only pretended, and plays real clients. You can run only part of it (`backend/tests/e2e/__main__.py`):
 
 ```sh
 python3 backend/tests/e2e backend/build/ansekai            # everything
 python3 backend/tests/e2e backend/build/ansekai rooms      # one suite by name
+python3 backend/tests/e2e backend/build/ansekai group:rooms       # one of the groups that work on their own, backend/tests/e2e/groups.py names them
 E2E_ONLY=test_x python3 backend/tests/e2e backend/build/ansekai   # one test
 E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai        # a second run beside another one, with ports and databases of its own
 ```
@@ -114,7 +115,7 @@ E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai        # a second run
 
 ### The robot version: sanitizers and fuzzers
 
-`.github/scripts/backend-ci.sh` runs inside a Debian 13 container (its OpenSSL 3.5 is what the server needs) and has four modes: `e2e`, `tsan` (ThreadSanitizer: a data race fails the run), `asan` (Address and Undefined Behavior sanitizers: a bad memory access, a leak, undefined behavior fails the run) and `fuzz` (builds and runs the fuzzers for `FUZZ_SECONDS`). The fuzzers are built with `-DANSEKAI_FUZZ=ON` and are named `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz` and `picture_fuzz`.
+`.github/scripts/backend-ci.sh` runs inside a Debian 13 container (its OpenSSL 3.5 is what the server needs) and has four modes: `e2e`, `tsan` (ThreadSanitizer: a data race fails the run), `asan` (Address and Undefined Behavior sanitizers: a bad memory access, a leak, undefined behavior fails the run) and `fuzz` (builds and runs the fuzzers for `FUZZ_SECONDS`). The tests of the first three run in three jobs beside each other, each with some of the groups. The fuzzers are built with `-DANSEKAI_FUZZ=ON` and are named `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz` and `picture_fuzz`.
 
 ### The deploy test
 

@@ -52,6 +52,7 @@ What it calls: the database layer, Kura, `players` (game access, sessions, token
 | `include/ansekai/storage/routes.hpp` | `add_routes`, `open_tunnel`, `file_road`, `client_call`, `server_call` | [part-1](part-1.md#includeansekaistoragerouteshpp--public-interface-of-the-http-side) |
 | `src/storage/storage.cpp` | open the store, disk reservations, validation, SQL queries, signed links, sweep, comparison with the database | [part-1](part-1.md#srcstoragestoragecpp--the-logic-store-reservations-validation-queries-links-sweep) |
 | `src/storage/routes.cpp` | JSON calls, streamed upload and download, panel routes, tunnel | [part-1](part-1.md#srcstorageroutescpp--the-http-side) |
+| `include/ansekai/storage/objects.hpp`, `src/storage/objects.cpp` | every file of the store for the locked copies of root, and back | [part-1](part-1.md#srcstorageobjectscpp--every-file-for-the-locked-copies) |
 | constants and limits table | every number in one place | [part-1](part-1.md#settings-constants-and-limits) |
 | gotchas | what to be careful about | [part-1](part-1.md#things-that-bite) |
 | recipes | how to add a call, field, setting | [part-1](part-1.md#how-to-change-it) |

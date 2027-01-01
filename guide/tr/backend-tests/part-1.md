@@ -17,7 +17,7 @@ Ansekai oyun backend'idir (sunucu programı, adı `ansekai`). Tsunagi onun io_ur
 ```
 ctest
  |- http_test, auth_test, critical_test, limits_test, tokens_test, realtime_test,
- |  rooms_test, billing_test, prices_test, plans_test, plan_store_test, thread_pool_test, link_test, shares_test, cache_test,
+ |  rooms_test, billing_test, prices_test, plans_test, plan_store_test, office_log_test, thread_pool_test, link_test, shares_test, cache_test,
  |  members_test, code_test, game_mail_test, mail_pictures_test, docs_search_test, crashes_test   (her biri tek bir C++ çalıştırılabilir dosyası, düz main())
  '- e2e  =  python3 tests/e2e <ansekai ikili dosyasının yolu> [names...]
         |
@@ -138,10 +138,14 @@ e2e takımının giriş noktasıdır (`python3 tests/e2e path/to/ansekai [suite 
 #### `PLAN` (`Step` listesi)
 Tüm çalışmanın sırası. Sıra önemlidir: `website.test_setup` ile başlar (admin hesabını oluşturan ve `"admin"` veren kurulum sihirbazı), sonra hesaplar, oyunlar, bağlantılar, oyuncular, native SDK testleri, kullanım, faturalama, sunucu kodu (eklentiler, döngüler, fizik), odalar, depolama, içerik, oyunların mailleri (`game_mail` ve `ready_mail`, node'lu testleri ağ testlerinin yanında çalışır), kumi, website, daha fazla faturalama, metrikler, ağ (node'lar, sürümler, kademeli dağıtımlar (rollout)), uyarılar, operations, güvenlik, worlds, sync, daha fazla güvenlik, hatalar (faults), yalnızca adıyla çalışan ağır testler, uzak testler (kapatma, çökme, takılma, taşıma), disk dolu ve en sonunda `faults.test_main_crash` ("Last, the main of the run is another process after it"). Kaynaktaki yorumlar iki sıralamayı açıklar: ağ testleri sona konur çünkü kurulumları her isteğin gördüğü şeyi değiştirir, ve `metrics.test_metrics` ağ testlerinden önce gelir çünkü onlar yeni oyunların yerleştirilebileceği üyeler bırakır. Bu bölümde `accounts`, `billing` ve `alerts` adımları `PLAN` içinde listelenir.
 
+#### `groups.py`
+`PLAN` testleri, kendi başına çalışan gruplar halinde (`GROUPS`) ve GitHub'daki bir işin hangi grupları oynattığı (`PARTS`). `main` her şeyden önce `groups.missing`'e sorar: hiçbir grupta olmayan bir test, planda olmayan bir ad ve hiçbir işin oynatmadığı bir grup her koşuyu hemen bitirir; böylece yeni bir test unutulamaz. `python3 tests/e2e --part 2/3`, `backend-ci.sh` için bir parçanın gruplarını yazar ve iş akışı bu dosyadan başka sayıda parça sayıyorsa hata verir.
+
 #### `pick(names)`
 Çalışacak adımları `PLAN` sırasıyla döndürür.
 - Ad yoksa: `named` olmayan her adım.
 - Adlarla: her ad için önce o adda bir takım arar (`site`, `website` için takma addır); aynı adlı bir test varsa takım kazanır (`players` bir takım, `test_players` bir testtir). Hiçbiri yoksa, adı verilen ada eşit ya da başına `test_` eklenmiş ada eşit bir test arar. Hiçbir şey bulunamazsa takım adlarının listesini yazar ve 2 koduyla çıkar.
+- `group:<ad>`: `groups.py` içindeki bir grubun testleri, her grupta olanlarla birlikte (`ALWAYS`).
 - Sonra, istenen adımların ihtiyaç duyduğunu sağlayan adımları ekler (`gives` bir `needs`'e eşit). Yani `alerts` çalıştırmak önce `website.test_setup`'ı da çalıştırır.
 `main` tarafından çağrılır.
 

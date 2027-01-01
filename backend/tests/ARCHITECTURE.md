@@ -10,7 +10,7 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-21 unit programs           e2e runner  <--------------+
+23 unit programs           e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -24,6 +24,8 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  critical_test, prices_test, |
  plans_test,                 |
  plan_store_test,            |
+ office_test,                |
+ office_log_test,            |
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
@@ -31,7 +33,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  (the server library)        +--> faultproxy.py  FaultProxy (up | down | hang)
                              +--> mailserver.py  a mail server of a customer with bad habits
                              +--> amazon.py    an Amazon SES of the tests, with its queue
-                             +--> 34 suite files  accounts, billing, connections, rooms, sync, network, ...
+                             +--> 39 suite files  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Node scripts that play the Web SDK
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -41,6 +43,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
 - **`harness.py`** is the toolbox. Every suite does `from harness import *`. It defines the ports, a hundred per slot (`E2E_SLOT`, 0 by default; the numbers are those of slot 0: `PORT` 4100 main HTTP, `GOOGLE_PORT` 4101, `TLS_PORT` 4102, `TCP_PORT` 4103, `UDP_PORT` 4104, `GOSSIP_PORT` 4105, `SMTP_PORT` 4106, `PEER_PORT` 4107, `PADDLE_PORT` 4108, `DATABASE_PROXY_PORT` 4117, `SCYLLA_PROXY_PORT` 4118), the HTTP caller `call`, `check`, the account helpers (`new_account`, `give_plan`, `create_game`, `game_detail`), the SQL helpers (`sql`, `main_sql`, `node_sql`, `cql`, `scylla_rows`) and the node starters (`start_node`, `stop_node`, `start_node_again`, `forget_member`). Reading: [part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2eharnesspy--shared-base-for-every-e2e-file).
 - **`clients.py`** holds the test clients. They are tools, not tests. Reading: [part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestse2eclientspy--test-clients-sealed-tcp-and-udp-links-websocket-client-ml-kem-helper-limit-helpers).
 - **Suites** are the files with `test_*` functions. Their order and dependencies are in `PLAN`.
+- **Groups** are the tests that work on their own on a new server, in `e2e/groups.py`. CI plays them in three jobs (`PARTS`).
 - **Node scripts** (`*.mjs`) are started by a suite as child processes (for example `sdk_room.mjs` by `rooms.py`, `sdk_sync.mjs` by `sync.py`, `sdk_files.mjs` by `storage.py`, `load_room.mjs` by `load.py`, `kumi.mjs` by `kumi.py`). The Python test checks what they print or their exit code.
 - **Fuzzers** are separate programs built only with clang and `-DANSEKAI_FUZZ=ON` (`fuzz/CMakeLists.txt`, function `ansekai_add_fuzzer`). They share `FUZZ_CHECK` (`check.hpp`) and, for the code fuzzers, `fuzz::run_loop` (`machine.hpp`). Reading: [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzcmakeliststxt--how-the-fuzzers-are-built).
 
@@ -151,8 +154,8 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `critical_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `plan_store_test.cpp` (needs a database, `e2e/plans.py` runs it), `plans_test.cpp`, `prices_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `admin_gate`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `plans`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `critical_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `office_log_test.cpp` (needs a database, `e2e/office_log.py` runs it), `office_test.cpp`, `plan_store_test.cpp` (needs a database, `e2e/plans.py` runs it), `plans_test.cpp`, `prices_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `admin_gate`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `new_games`, `oauth`, `office`, `office_log`, `operations`, `plans`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `shares`, `soak`, `storage`, `stress`, `sync`, `usage`, `way_back`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
 
@@ -160,7 +163,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 **Add a C++ unit test.** (1) Put a `static void my_check()` in the right `*_test.cpp` (or a new file) and call it from `main()`. (2) Use `ANSEKAI_CHECK(...)`. (3) For a new file add `ansekai_add_test(my_test my_test.cpp)` to `CMakeLists.txt`. (4) Build and run `ctest -R my_test`. Remember: no server, no database; link only against `ansekai_core`.
 
-**Add an e2e test to an existing suite.** (1) Write `def test_my_thing():` in the suite file. Use `new_account`, `give_plan`, `create_game`, `game_detail`, `call`, `check("...")`. Give every `check` a name that says what it proves, because that name is printed on failure. (2) Register it in `PLAN` in `e2e/__main__.py` as `Step(suite, suite.test_my_thing)`. Add `needs="admin"` if it needs the admin cookie and hidden path (`test_setup` gives them). Put it before the network tests (the network setup changes what every request sees). (3) Heavy or slow? Add `named=True`. (4) Run only it: `python3 tests/e2e build/ansekai my_thing`.
+**Add an e2e test to an existing suite.** (1) Write `def test_my_thing():` in the suite file. Use `new_account`, `give_plan`, `create_game`, `game_detail`, `call`, `check("...")`. Give every `check` a name that says what it proves, because that name is printed on failure. (2) Register it in `PLAN` in `e2e/__main__.py` as `Step(suite, suite.test_my_thing)`. Add `needs="admin"` if it needs the admin cookie and hidden path (`test_setup` gives them). Put it before the network tests (the network setup changes what every request sees). (3) Heavy or slow? Add `named=True`. (4) Put it into a group of `e2e/groups.py`, beside the tests it builds on: GitHub plays the groups in jobs beside each other, and every run stops at once when a test is in none. (5) Run only it: `python3 tests/e2e build/ansekai my_thing`, then its group: `python3 tests/e2e build/ansekai group:money`.
 
 **Add a new suite file.** Create `e2e/my_suite.py` with `from harness import *` (and `clients`/`wire` if needed), `import my_suite` in `__main__.py`, add `Step`s. If it needs a fake outside service, copy the pattern of `alerts.py` (`start_receiver`, `environment`) or `billing.py` (`start_paddle`, `environment`): the fake starts a daemon `ThreadingHTTPServer`, `environment()` returns extra server env pointing to it, and `main()` merges it.
 
@@ -178,7 +181,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 ## 10. Open points
 
-- (unclear: whether CI runs the C++ unit tests through `ctest`; `backend-ci.sh` calls `tests/e2e` directly in its test step and has no `ctest` call.)
+- CI doesn't run the C++ unit tests by themselves: `backend-ci.sh` builds the server with `office_log_test` and `plan_store_test`, which the end to end tests run, and has no `ctest` call. Run the others before a push.
 - (unclear: which of the star-imported names in each suite file are unused; the part files note this for `accounts.py`.)
 
 ## Test catalog
@@ -348,6 +351,19 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2ejamspy--game-jams)
 
+### `e2e/office_log.py`
+
+- `test_came_from`: Where an account came from: the label of a link with a password, over Google and with pre-registration, and that nobody writes anything else into it or reads it.
+- `test_log_steps`: Runs `office_log_test`: the list of the tables, every step of the log of changes, every accident, then writers, cuts and stops beside each other.
+- `test_undo`: A wrong `DELETE` and a wrong `UPDATE` on the living main are taken back row by row, and nothing else is touched.
+- `test_undo_shown`: A wrong `UPDATE` of 130 accounts, with a plan, a limit and a ban of the same minute among them: those are on the screen, also a plan somebody bought while a mistake changed the plans. A plan for everybody that is taken back leaves the history of plans as well.
+- `test_undo_harm`: What must not come back, and who must not bring anything back.
+- `test_slow_log`: A step of the log takes longer than any request may: nobody else notices.
+- `test_log_server`: The server around the log: a backup, a kill, a migration, an older release, a line that can't be written and isn't compared, no room, no log, a node.
+- `test_log_of_the_run`: Everything the run did stands in the log of its main, and nothing was missing at any time.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2eoffice_logpy--the-log-of-changes-and-the-label-of-a-link)
+
 ### `e2e/plans.py`
 
 - `test_plan_store`: Every change of the plan table with every word it refuses with, and changes at the same moment.
@@ -469,6 +485,30 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_new_games`: Which servers take new games: the answer of the setup, the switch and who may turn it, a region and a network without an open server, for the panel, jams, programs and assistants, a game that is made in the moment its server is switched off, and a server the network brings back by itself.
 
 [part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enew_gamespy--which-servers-take-new-games)
+
+### `e2e/office.py`
+
+A network of its own with a root key, a main and nodes on databases the tests copy, drop and put back.
+
+- `test_office_papers`: who may say that another machine is the main. Papers with every other key, of another network or main, changed or older ones count for nothing; the right one closes the main, also after a start, and a node takes orders only with the key in it.
+- `test_office_restore`: a main dies and comes back out of a copy that is older. A wrong or missing paper changes nothing, a second run neither. Paddle is away first and nothing is charged; then no week is paid twice, and the customers, games, holds and deletes since the copy are known again. An account that was closed before the copy stays closed, although a node and Paddle still know it. The old machine stays closed, and its list brings back one named account and no password, a lower limit, and names balance and an account that was closed since.
+- `test_office_late_events`: a payment from hours before the copy that Paddle could tell only after it, webhooks that come again while the main waits for the list, and somebody who bought, was lost and signed up again: nothing is lost and nothing counts twice. A key that may read no events is told, and that it may a round later.
+- `test_office_own_name`: every other server is gone too, so nobody could tell the old machine. It hears the paper at its own name, which leads to the new one, and ends.
+- `test_office_cut_off`: a main that hears nobody, or half of its network, charges nobody; two machines with one disk neither; and one that was only cut off ends once a node knows the new main.
+- `test_office_alone`: one server without a root key. A database put back by hand is noticed, and no week is paid twice. On another machine it becomes a later life of the server, and the machine of before stops.
+- `test_office_late_server`: a server that joined after the copy is named and gets no key by itself; with a code it joins again and its games come back.
+- `test_office_node`: a node out of a copy, and with `E2E_OLDER_NODE` a real one of an older release beside a main that comes back.
+- `test_office_signed_out`: somebody took the keys of a node along. They are good until the admin makes a code for its name once more, and worth nothing from then on. The node joins with that code and has its games.
+- `test_office_slow_node`: somebody in the place of a node says that it came back and tells its games one by one, or slowly in full pages. The main asks everybody in time all the same.
+
+[part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2eofficepy--a-main-that-comes-back-out-of-a-copy)
+
+### `e2e/way_back.py`
+
+- `test_files_in_copies`: The files of players on their way into a locked copy and back into an empty store, with the real `deploy/scripts/copies.py` and the real program: nobody but root reads them, a pack tells nothing about them, a deleted one loses its key, another server takes only what was signed and as much as has room, an account that writes everything anew each night fills the room for nobody else, an index can't name more than its packs have, and a wrong file or line keeps the others not away.
+- `test_two_of_one_server`: Two machines that are one server. The later life goes on and the other one stops, nobody without the key of the server can stop it, and nothing starts where root says that the server isn't there.
+
+[part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2eway_backpy--what-a-server-needs-to-come-back-on-another-machine)
 
 ### `e2e/oauth.py`
 
@@ -654,7 +694,7 @@ What accounts use on the servers of a network without ScyllaDB. When the run has
 - `test_use_that_waited`: A server that tells nothing is missed also without payments. What waits from while they were off, or from the sandbox, is free when it is let through, use of now is charged.
 - `test_first_day`: A member of an older release tells nothing, the alert names it and what is missing. After its update what it used until then is free, what comes later has a price.
 - `test_made_up_use`: A member in wrong hands: accounts without a game there, rows of others, from the future, old ones, too much of it, a flood, regions that don't exist. What the admin decides about what waits. Until when it told everything goes neither back nor ahead, what it takes back makes no room, and one that comes under its name starts from nothing.
-- `test_main_out_of_a_copy`: The SQL of `deploy/README.md` for a main out of a copy keeps a server out that was taken out after the copy was made.
+- `test_main_out_of_a_copy`: A server that was taken out after the copy of a main was made is a member again in it. Written down as taken out before the first start it stays out.
 - `test_back_to_before`: The SQL of `release.sh` that hands the use of the main to a release that knows it under no name, and the way forward again.
 - `test_new_name`: The main gets another name and back, from rows the release before left. Nothing counts twice.
 
@@ -746,6 +786,10 @@ What accounts use on the servers of a network without ScyllaDB. When the run has
 - `a_value_keeps_the_time`: Turning a value of the code into JSON ends with the time of the code.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestscode_testcpp--code-bodies-and-steps-that-end-in-time)
+
+### `office_test.cpp`
+
+The rules of `office/rules` and which payment is which charge (`billing/catch_up`): what is no paper, two machines with one disk, that two halves of a network never both charge, games two servers claim, the month in the words of a line.
 
 ### `crashes_test.cpp`
 

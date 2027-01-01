@@ -26,10 +26,14 @@ The module keeps the files of a game: rows in PostgreSQL, bytes in Kura. Headers
           PostgreSQL   Kura     usage / players / auth (plans, token secret, saves_fit, meter)
 
  main.cpp, a thread of its own --> storage::run      main.cpp start --> storage::open, add_routes
+
+ ansekai-backup (root) --127.0.0.1 with a token--> objects.cpp (list, bytes) --> Kura
+ ansekai --objects, ansekai --put-objects --------> objects.cpp, without a server
 ```
 
 - `storage.cpp` has no HTTP. It knows the database, Kura, disk space and signatures.
 - `routes.cpp` has the HTTP side and the rules of who may do what. It calls `storage.cpp`.
+- `objects.cpp` gives every file of the store to root of this machine and takes them back. It knows Kura and nothing of games.
 - `routes.cpp` also depends on `players` (game access, sessions), `site::gate`, `games` (find a game), `auth` (panel user), `usage` (metering, CPU scope).
 
 ## 2. Main data flows
@@ -89,6 +93,18 @@ A body that brings more than the size its head named ends with 413 `file_too_lar
            objects of the store no row names -> trash; rows whose bytes are missing -> log and alert
 ```
 
+### Files for a locked copy
+
+```
+ ansekai-copies pack: writes 256 random bits into /run/ansekai-copy.token (root:ansekai 640), takes the file away at its end
+   GET /objects?bucket=files|site&after=<key>  -> 1000 at most: key, size, type, sha256, account (whose game the key names)
+   GET /objects/bytes?bucket=&key=             -> the bytes as they are
+ on a new machine, without a server:  ansekai-copies unpack ... | ansekai --put-objects
+   a line of JSON (bucket, key, type, size, sha256), its bytes, the next line
+```
+
+The routes answer 404 to everyone else: without the file of the token, with another token, over TLS or from another address. They aren't below `/api`, so Caddy never leads here. `ansekai --objects` opens the store and serves these two alone, for the last copy of a server that was stopped to be moved. `--put-objects` skips what is there with the same hash, and leaves out a file whose bytes aren't the ones its line names.
+
 - Deleted bytes wait two days so that a backup of the database from the night before still finds them.
 - `take_out` asks the database before it removes anything (`kNamed`): bytes that a file or a version of a world names stay, whatever the trash says.
 - "Short of space" is a tenth of the disk above the space uploads leave free.
@@ -103,7 +119,8 @@ A body that brings more than the size its head named ends with 413 `file_too_lar
 | Space counters | `users.file_bytes`, `game_storage.file_bytes` | kept by the triggers `storage_files_added`, `storage_files_changed` and `storage_files_removed`, once for each statement |
 | Monthly traffic | `storage_usage` table and the `usage` meter | download bytes cost money |
 | File bytes | Kura bucket `files`, key `<gameId>/<fileId>/<random>` | on disk under `config.storage_path` |
-| Opened store and path | process globals `opened_store`, `opened_path` | set once by `open` |
+| Opened store and path | process globals `opened_store`, `opened_path` | set once by `open`, which locks the folder (`flock`) until the process ends: two programs on one store would write over each other |
+| Token for the files of the store | `/run/ansekai-copy.token` (`ANSEKAI_COPY_TOKEN`) | written by root for each run, read anew for each request |
 | Reserved bytes | process memory: `reserved_total`, `reserved_of` (by account) | lost on restart, which is fine: reservations only live while an upload runs |
 | Refused uploads | process memory: `refused` | a restart leaves them to their row in the trash, due after a day |
 | Sweep counter | a `static int` in `sweep` | decides when to compact |
@@ -139,7 +156,7 @@ Rules: a file exists only if its `storage_files` row exists. A key in Kura witho
 | Kura found a broken place in its log at the open | a log line and an alert; the store goes on with what it read and compacts nothing until the next start |
 | A backup of the database or of the files is put back | the comparison sends bytes no row names to the trash, they leave six days later (three times `ANSEKAI_KEEP_DELETED`), and tells the admins about files without their bytes |
 | Disk cannot be asked | `has_room` says yes; the write then tells the truth |
-| Store cannot open at start | `open` throws `std::runtime_error`, the server does not start |
+| Store cannot open at start, or another program has it open | `open` throws `std::runtime_error`, the server does not start |
 | Replace while a download runs | the Kura reader keeps its bytes; the old object goes to trash |
 | Delete of a file | row goes; a trigger puts the object in trash due now; the sweep removes the bytes two days later, sooner when the disk is short of space |
 
@@ -158,7 +175,7 @@ What is checked:
 - Response safety: `shown_inline` allows only types that cannot run script; `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 - Links: HMAC-SHA256 of `id.expires.etag.access` with the game's token secret, compared in constant time (`CRYPTO_memcmp`), at most 7 days.
 - Private files in lists: `shared_only` filters in SQL before paging, so cursors leak nothing.
-- Object names are never sent to clients.
+- Object names are never sent to clients, only to root of this machine (`objects.cpp`).
 
 ## 7. Performance limits
 
@@ -174,6 +191,7 @@ What is checked:
 ## 8. How it is tested
 
 - [`backend/tests/e2e/storage.py`](../../tests/e2e/storage.py): `test_storage` (settings defaults, upload, replace, access, folders, links, limits) and `test_file_tunnels` (upload and download over the non-HTTP transports, sizes no disk has, many files in one session) and `test_file_check` (bytes no row names go, bytes a row names stay). `faults.py` has `test_refused_upload`: the database goes away between the bytes and the file. The tests run with `ANSEKAI_KEEP_DELETED=0` and `ANSEKAI_FILE_CHECK=5`. This file also has `test_cache`, which is not about storage files.
+- [`backend/tests/e2e/way_back.py`](../../tests/e2e/way_back.py): `test_files_in_copies`, the routes for root with every wrong way to ask, and the way of every file into a pack and back into an empty store.
 - Unit tests for `valid_name`, `clean_folder` or `shown_inline`: (unclear: none found in `backend/tests/*.cpp`).
 - The e2e run needs the live server, PostgreSQL and `psql` (the test writes SQL directly).
 

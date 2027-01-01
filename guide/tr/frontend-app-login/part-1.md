@@ -69,7 +69,7 @@ Bir istemci bileşenidir. Durum (state) React `useState` içinde tutulur. Tek bi
 - `step === "code"` veya `"reset"`: e-postayla gelen kodu yaz (reset ayrıca yeni parolayı da ister).
 - diğer durumlar (`"form"`): sekmeler, Google düğmesi ve e-posta/parola formu.
 
-Bilinmesi gereken importlar: `LegalLinks` (bir metindeki adları yasal sayfalara bağlantıya çevirir), `irisNavigate` (sayfa geçişi), `@/lib/return-to` içinden `returnKey`, `safeReturn`, `takeReturn`, `Image` (maskot), `useSearchParams` ve `./second-step` içinden `CodeBoxes`, `CodeWindow`.
+Bilinmesi gereken importlar: `LegalLinks` (bir metindeki adları yasal sayfalara bağlantıya çevirir), `irisNavigate` (sayfa geçişi), `@/lib/return-to` içinden `returnKey`, `safeReturn`, `takeReturn`, `@/lib/came-from` içinden `cameFrom` (bağlantının etiketi, kayıtla ve Google'a birlikte gider), `Image` (maskot), `useSearchParams` ve `./second-step` içinden `CodeBoxes`, `CodeWindow`.
 
 #### `type Mode`
 `"signin" | "signup"`. İlk adımda hangi sekmenin etkin olduğu.

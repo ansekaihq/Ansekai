@@ -43,6 +43,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `rewind-shot.tsx` | Pixel art killcam that explains room rewind | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiterewind-shottsx--a-pixel-art-killcam-showing-how-a-room-rewinds-time-to-check-a-hit) |
 | `save-slots.tsx` | Save-slot cards showing the file store | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitesave-slotstsx--a-game-load-screen-showing-files-kept-in-the-store-as-save-slots) |
 | `server-browser.tsx` | Region list with pings measured in the browser | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteserver-browsertsx--a-multiplayer-menu-style-region-list-with-pings-measured-from-the-visitors-browser) |
+| `remember-link.tsx` | Looks at the address the site was opened with, so the label of a link isn't lost with the first click. Draws nothing | [`came-from.ts`](../frontend-lib/part-2.md#frontendsrclibcame-fromts--which-link-somebody-came-with) |
 | `start-link.tsx` | Start button that becomes open-dashboard when signed in | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestart-linktsx--the-start-button-that-becomes-open-dashboard-for-signed-in-people) |
 | `stat-strip.tsx` | Four live numbers from `/api/site/numbers` | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestat-striptsx--the-four-live-numbers-of-the-landing-online-matches-games-uptime) |
 | `stories.tsx` | Customer quote cards | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestoriestsx--the-customer-quote-cards) |

@@ -60,6 +60,7 @@ Billing neyi çağırıyor: Paddle (libcurl), veritabanı (`db::Database`, `db::
 | `backend/src/billing/paddle.cpp` | Paddle için libcurl istemcisi ve webhook imza kontrolü | [bölüm 3](part-3.md#backendsrcbillingpaddlecpp--paddle-http-istemcisi-ve-webhook-imza-kontrolü) |
 | `backend/include/ansekai/billing/prices.hpp`, `backend/src/billing/prices.cpp` | planların ne karşılığında satıldığı: Paddle kodları, satılan ve eski, ve env dosyasından alınması | [bölüm 3](part-3.md#backendsrcbillingpricescpp--planların-ne-karşılığında-satıldığı) |
 | `backend/include/ansekai/billing/payment_link.hpp`, `backend/src/billing/payment_link.cpp` | Paddle'ın bir ödeme bağlantısının sayfası ne bilebilir | [bölüm 3](part-3.md#backendsrcbillingpayment_linkcpp--bir-ödeme-bağlantısının-sayfası-ne-bilebilir) |
+| `backend/include/ansekai/billing/catch_up.hpp`, `backend/src/billing/catch_up.cpp` | bir main'in geldiği kopyadan beri ne ödendiği | [backend-office](../backend-office/part-1.md#billingcatch_upcpp-para) |
 | `backend/include/ansekai/billing/plan_routes.hpp`, `backend/src/billing/plan_routes.cpp` | admin tarafının Planlar sayfası ve kritik işlerinin sözleri | [bölüm 3](part-3.md#backendsrcbillingplan_routescpp--admin-tarafının-planlar-sayfası) |
 | `backend/src/billing/ARCHITECTURE.tr.md` | parçalar nasıl birleşir, akışlar, durum, thread'ler, hatalar, testler, tarifler | [ARCHITECTURE.tr.md](../../../backend/src/billing/ARCHITECTURE.tr.md) |
 

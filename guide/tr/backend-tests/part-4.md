@@ -42,7 +42,7 @@ __main__.py
   |      |   -> test_peer_strangers -> test_quotas -> test_delete_games
   |      |   -> test_holds -> test_updates -> test_member_keys
   |      |   -> test_gossip_attacks   (called from inside)
-  |-- Step test_releases, test_copies, test_rollouts
+  |-- Step test_releases, test_copies, test_files_in_copies, test_rollouts, test_two_of_one_server
   |-- Step test_operations
 ```
 
@@ -122,7 +122,7 @@ Main bir yolculuk ve bir beat alır ve yeniden başlar. Aynıları, üstlerinde 
 Main'i, veritabanında bir ay ilerideki bir gossip numarasıyla yeniden başlatır. Üye tam o numarada main'in suspect olduğunu söyler ve main onun bir üstüne çıkar. Sonra veritabanı numarayı unutur: tek başına iddia ve yanlış imzalı daha yüksek bir numara hiçbir şeyi değiştirmez, main'in kendi attığı imzayla gelen iddia onu yeniden o numaranın üstüne çıkarır.
 
 #### `test_forgotten_member(admin, path)`
-Bir `psql` oturumu üyenin satırını tutar. Admin üyeyi unutur ve satırı bekler, sonra üye susar; main onun yeni durumunu yazmak ister ve arkada bekler. Oturum bitince satır gitmiş olmalı ve geri gelmemelidir; temiz bir sunucu aynı adla katılır.
+Bir `psql` oturumu üyenin satırını tutar. Admin üyeyi unutur ve satırı bekler, sonra üye susar; main onun yeni durumunu yazmak ister ve arkada bekler. Orada bekleyen kimse sunucunun ayarlarını tutmaz. Oturum bitince satır gitmiş olmalı ve geri gelmemelidir; temiz bir sunucu aynı adla katılır.
 
 #### `test_member_addresses(admin, path)`
 Makinenin başka bir adresindeki biri (`Elsewhere`, `127.0.0.66`) bir üyenin taze paketlerini yeniden gönderir. Main ona birkaç kez kim olduğunu sorar ve üyeye bulunduğu yerde sormaya devam eder. Sonra üyenin anahtarıyla cevap verir, paketleri aktaran biri gibi: üye kendi yerinden de cevap verir ve orada kalır. Ancak gerçek üye susunca onun adresi olur, adresi bir dakika içinde firewall dosyasına girer ve üye yeniden ayakta sayılır. Başka bir üyeye, şimdiki gossip anahtarı altında onun adresini taşıyan bir not yazılır. Admin ilkini çıkarır, anahtar değişir ve not hâlâ dururken adres dosyadan gider.
@@ -131,6 +131,13 @@ Makinenin başka bir adresindeki biri (`Elsewhere`, `127.0.0.66`) bir üyenin ta
 
 #### `test_new_games(admin, path)`
 `Member` ile üç sunucu oynar, ilki kurulumunda hayır demiştir. Açık sunucusu olmayan bir bölge sunulmaz ve açık olanlarla birlikte 409 `region_closed` verir. Yalnızca admin, ağın bir sunucusu ve bir evet ya da hayırla değiştirir; ağın hiçbir haberi anahtarı çevirmez. Ağın kendiliğinden geri getirdiği bir satırın anahtarı kapalıdır. Kapalı bir sunucunun oyunları sürer. Main kapalıyken bölge söylemeyen bir çağrı açık olana gider; hepsi kapalıyken bir oyun yapmanın her yolu 409 `new_games_closed` verir: panel, bir jam (yeri boş kalır), bir program ve MCP üzerinden bir asistan. Sonda yarışlar: `psql`, oyunu yapılırken bir hesabın satırını tutar ve admin o sırada seçilen sunucuyu kapatır, oyun başka birine ya da hiçbir yere gider; ve anahtar, yazılmakta olan bir oyunu bekler.
+
+### `Ansekai/backend/tests/e2e/office.py` — kopyadan geri gelen bir main
+
+`RootKey` sahibin bilgisayarıdır: parolasız bir kök anahtar ve gerçek `deploy/paper.sh`. `Network`, node'ların veritabanlarında bir main ve node'lar başlatır, kurar; hesaplar, oyunlar ve abonelikler için yardımcıları vardır. `copy_of` ve `put_back`, `pg_dump` ve `pg_restore`'dur; `restoring` bir geri yüklemenin yeni makinede bıraktığı klasörü yazar; `command` programı `--after-restore` gibi bir seçenekle çalıştırır. `start_on`, zaten var olan bir veritabanında sunucu başlatır: eski portlarında aynı makinedir, başkalarında kendi dosyaları olan ikinci bir makine.
+
+#### `test_office_papers`, `test_office_restore`, `test_office_own_name`, `test_office_cut_off`, `test_office_alone`, `test_office_late_server`, `test_office_node`, `test_office_late_events`, `test_office_signed_out`, `test_office_slow_node`
+Her birinin neyi kanıtladığı [ARCHITECTURE](../../../backend/tests/ARCHITECTURE.tr.md#e2eofficepy) içindedir. Ağın sunucularını bir sinyalle durdururlar (`SIGSTOP` kesik bir hattır: bağlantı açılır ve kimse cevap vermez) ve testlerin Paddle'ından ne kadar ücret istendiğini sayarlar (`charged`). Testlerde `ANSEKAI_OFFICE_CHECK` bir saniyedir, başka yerde dakikalar süren burada saniyeler sürer.
 
 ### `Ansekai/backend/tests/e2e/network.py` — üyeler, gossip, sunucular arası odalar, kotalar, hold'lar, sürümler, rollout'lar
 
@@ -257,6 +264,16 @@ Node'lar için sürüm indirme rotalarını kanıtlar. `/api/network/release`, `
 
 #### `test_copies(admin, path)`
 Önce `keeps_a_copy`, `deploy/scripts/copies.py` içindeki gerçek programı klasörleri testin bir klasöründe olacak şekilde bu sunucuya karşı çalıştırır: veritabanındaki ağ anahtarını açar, en yeni kopyayı bütün alır ve başkasının imzaladığını bırakır. Sonra test `ansekai-backup` rolünü oynar ve `ANSEKAI_COPIES_PATH` içine beş kilitli kopya koyar; yanlarında imzasız bir etiket, çok uzun bir etiket, JSON olmayan bir etiket ve başka adlı dosyalar vardır. Ağ anahtarı olmadan hiçbir şey gelmez, admin için de. Listede beşi vardır, en yeni önce, imzalarıyla bayt bayt. Birden çok parçalık bir kopya bütün gelir. `..` içeren, uzantılı, null baytlı ya da sayı olmayan adlar 400 alır, `DELETE` hiçbir şeyi değiştirmez, ve kopya üstüne kopya alan bir adres `retryAfter` ile 429 alır ama listeyi yine sorabilir.
+
+### `Ansekai/backend/tests/e2e/way_back.py` — bir sunucunun başka bir makinede geri gelmesi için gerekenler
+
+`copies_program(files)`, `deploy/scripts/copies.py`'yi klasörleri testin bir klasöründe ve küçük paketlerle yükler. `only_objects`, `ansekai --objects`'i başlatır, `store_of` bütün bir depoyu onun üzerinden okur, `unpacked` da `ansekai-copies unpack`'in yazdığıdır.
+
+#### `test_files_in_copies(admin, path)`
+Bir oyuncu küçük dosyalar, boş bir dosya ve iki paketten büyük bir dosya yükler. Root'un yolları, o anki token olmadan herkese 404 cevabı verir: admine, yarım bir token'a, TLS'e, başka bir bucket'a, bir yola. Sonra gerçek sunucuya karşı `ansekai-copies pack`: her dosya indekstedir, hiçbir pakette okunabilir bir şey ya da bir şey söyleyen bir boyut yoktur, yeni bir şeyin olmadığı gece hiçbir şeyi değiştirmez, silinen bir dosya anahtarını kaybeder, bir paketten çıkan başka anahtar alır, paketler onları anan son kopyayla gider, diskin değiştirdiği bir paket yeniden yapılır, uzakta olan bir sunucu ya da bir sınır kopya sürerken söylenir. `keeps_the_packs`, onları gerçek yollardan alan başka bir sunucudur: değiştirilmiş bir paket ad almaz, eksik olan bir gün sonra çalar ve önce çalmaz, bir sınır hiçbir şeyi dışarı itmez ve sığanı içeri alır, o sınırdan uzun bir liste okunmaz, içinde yol, yanlış boyut ya da sonu olmayan listeler alınmaz. `rewrites`, her gece dosyalarını silip başkalarını yükleyen bir hesaptır: üçüncü gece adıyla bekletilir, başka birinin dosyası içeri girer. En sonunda her dosya `ansekai --put-objects` ile boş bir depoya girer, bir kez ortasında kesilir, bir kez daha denenir ve geri okunur. Yanlış hash'li bir indeks yalnızca o dosyayı kaybeder, satır olmayan ya da tek bir parçayı çok kez adlandıran satırlar onu bitirir, ve kimse çalışan bir sunucunun deposuna yazamaz.
+
+#### `test_two_of_one_server(admin, path)`
+Bir node ve veritabanının bir kopyası üzerinde, aynı ad ve anahtarlarla ikinci bir süreç. O adda kimse yokken, ya da orada akla gelen her yanlış cevabı veren biri varken ikincisi çalışır. İlkinin daha sonraki bir ömrü olunca ikincisi kendiliğinden durur, sonraki başlangıcı 78 ile biter, daha da sonraki bir ömürle yeniden çalışır. Root'un klasöründe `restoring` ya da `moved` varken hiçbir şey başlamaz ve veritabanı boş kalır.
 
 #### `test_rollouts(admin, path)`
 

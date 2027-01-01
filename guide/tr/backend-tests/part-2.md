@@ -567,7 +567,7 @@ Tek bir grafik düğümü (node) sözlüğü kurar. Ek anahtar kelime argümanla
 |---|---|---|
 | `E2E_SLOT` | 0 | harness'ın `SLOT`'u: aşağıdaki her port slot başına 100 artar, veritabanları, keyspace ve anahtar dosyası numarasını alır |
 | `E2E_NODE_BINARY` | | `start_node`'un başlattığı node'lar için başka bir derleme; iki sürümün sunucularını yan yana çalıştırmak için |
-| `E2E_OLDER_NODE`, `E2E_OLDER_NODE_DIR` | | `test_older_node` için eski bir sürümün derlemesi ve onun geldiği backend klasörü |
+| `E2E_OLDER_NODE`, `E2E_OLDER_NODE_DIR` | | `test_older_node`, `test_plans_older_node`, `test_office_node` ve `test_log_server` için eski bir sürümün derlemesi ve onun geldiği backend klasörü |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, sahte Google, HTTPS, TCP, UDP, gossip, sahte SMTP, peer |
 | `PADDLE_PORT` | 4108 | sahte Paddle |
 | `AMAZON_PORT` | 4149 | sahte Amazon SES |

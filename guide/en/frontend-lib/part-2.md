@@ -365,6 +365,11 @@ The cheapest first; the name of a plan, or its id when no plan has it; the plan 
 #### `numberText`, `sizeText`, `dollarsText`, `runsText`
 Numbers, sizes (a gigabyte is a thousand megabytes), dollars and plugin runs as people read them, in both languages.
 
+### `frontend/src/lib/came-from.ts` — which link somebody came with
+
+#### `export function cameFrom(): string`
+The label in the address the site was opened with, like `news` of `/?from=news`: 1 to 32 letters a to z, digits and minus, else empty. The first one counts and stays in a variable of the page, so it survives a click to another page of the site and is gone with the tab. Nothing is written into the browser. A page that opened in a tab of its own finds it in `document.referrer` when that is a page of the same site. `components/site/remember-link.tsx` in the root layout asks for it once at the start, `auth-form.tsx` sends it along with a sign up and with the way to Google. `proxy.ts` keeps it when `/` leads to `/login`. Test: `came-from.test.ts`.
+
 ### `frontend/src/lib/return-to.ts` — where a sign in goes on to
 
 After sign-in, the site may send a person on to the consent page of a program (OAuth, see `/connect`), to the page of a game jam or to the game jams of the panel. Only these are allowed, otherwise a link could send people to any page.

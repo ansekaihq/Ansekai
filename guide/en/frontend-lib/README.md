@@ -73,6 +73,7 @@ Part 1 is [part-1.md](part-1.md), part 2 is [part-2.md](part-2.md).
 | `plan-cards.ts` | `cardsOf`, `editableWords`: the cards of the plans on the landing and the words of the admin on them | [part-2](part-2.md#frontendsrclibplan-cardsts--the-cards-of-the-landing) |
 | `plans.ts` | `Plan`, `OwnPlan`, `perksOf`, `statsOf`, `ownPlan` and the texts of numbers; `plans.test.ts` tests it | [part-2](part-2.md#frontendsrclibplansts--plans-and-their-texts-written-from-the-limits) |
 | `app-code.ts` | Remembers the code of the authenticator app that was used last in this tab | [the gate of the admin side](../frontend-app-admin/part-3.md#libapp-codets--a-code-of-the-app-that-was-used) |
+| `came-from.ts` | `cameFrom` | [part-2](part-2.md#frontendsrclibcame-fromts--which-link-somebody-came-with) |
 | `return-to.ts` | `safeReturn`, `invitation`, `keptReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--where-a-sign-in-goes-on-to) |
 | `site-data.ts` | `siteDescription`, `pictureAlt`, demo pictures, chart numbers, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--pictures-chart-numbers-code-samples) |
 | `site-fetch.ts` | `Site`, `fetchSite`, `adminState`, `adminNetwork`, `backendHeaders`, `fallbackSite` | [part-2](part-2.md#frontendsrclibsite-fetchts--ask-the-backend-about-the-site-and-the-admin-state) |

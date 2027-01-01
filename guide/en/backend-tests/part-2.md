@@ -567,7 +567,7 @@ Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and 
 |---|---|---|
 | `E2E_SLOT` | 0 | `SLOT` of the harness: every port below moves up by 100 per slot, databases, keyspace and key file get its number |
 | `E2E_NODE_BINARY` | | Another build for the nodes that `start_node` starts, to run servers of two versions side by side |
-| `E2E_OLDER_NODE`, `E2E_OLDER_NODE_DIR` | | A build of an older release and the backend folder it came from, for `test_older_node` |
+| `E2E_OLDER_NODE`, `E2E_OLDER_NODE_DIR` | | A build of an older release and the backend folder it came from, for `test_older_node`, `test_plans_older_node`, `test_office_node` and `test_log_server` |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, fake Google, HTTPS, TCP, UDP, gossip, fake SMTP, peer |
 | `PADDLE_PORT` | 4108 | fake Paddle |
 | `AMAZON_PORT` | 4149 | fake Amazon SES |

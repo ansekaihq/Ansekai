@@ -23,6 +23,7 @@ cd frontend && npm ci && ANSEKAI_FRONTEND_SECRET=... npm run dev   # the panel
 ```sh
 python3 backend/tests/e2e backend/build/ansekai            # every end to end test (creates and drops ansekai_test)
 python3 backend/tests/e2e backend/build/ansekai rooms      # one suite or one test by name
+python3 backend/tests/e2e backend/build/ansekai group:rooms # one of the groups CI plays beside each other
 E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai # beside another run, with ports and databases of its own
 cd frontend && npx next typegen && npx tsc --noEmit -p . && npx eslint . && npm test
 ```
@@ -34,7 +35,7 @@ C++ Google C++ Style Guide'ı projenin adlandırmasıyla izler: tipler `PascalCa
 
 ## Yeni özellik nasıl eklenir
 
-Sunucu kodu `backend/src/<modül>` altındaki modüle gider (başlık `backend/include/ansekai/<modül>`), şema değişikliği `backend/migrations` içinde yeni bir dosyadır (var olanı asla düzenleme, sıradaki numarayı kullan), panel sayfası `frontend/src/app` altına girer. Oyuncunun veya geliştiricinin gördüğü her şey için `backend/tests/e2e` içine uçtan uca test, saf mantık için yanına birim test ekle. Admin tarafının bir POST route'unun `backend/src/site/critical.cpp` tablosunda da bir satırı olmalıdır, kritikse sözleriyle birlikte, panel de onu `useAdmin()` ile çağırır: biri olmadan sunucu başlamaz, diğeri olmadan `npm test` başarısız olur. Tel biçimi değişirse Docs deposundaki sayfayı ve SDK'ları güncelle.
+Sunucu kodu `backend/src/<modül>` altındaki modüle gider (başlık `backend/include/ansekai/<modül>`), şema değişikliği `backend/migrations` içinde yeni bir dosyadır (var olanı asla düzenleme, sıradaki numarayı kullan), yeni bir tablo ayrıca `backend/src/office/tables.cpp` içinde kimin olduğunu ve nesinin değişiklik kaydına girdiğini söyleyen bir satır ister, panel sayfası `frontend/src/app` altına girer. Oyuncunun veya geliştiricinin gördüğü her şey için `backend/tests/e2e` içine uçtan uca test ve adını `groups.py` içinde bir gruba, saf mantık için yanına birim test ekle. Admin tarafının bir POST route'unun `backend/src/site/critical.cpp` tablosunda da bir satırı olmalıdır, kritikse sözleriyle birlikte, panel de onu `useAdmin()` ile çağırır: biri olmadan sunucu başlamaz, diğeri olmadan `npm test` başarısız olur. Tel biçimi değişirse Docs deposundaki sayfayı ve SDK'ları güncelle.
 
 ## Commit mesajları
 

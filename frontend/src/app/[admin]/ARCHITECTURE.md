@@ -16,7 +16,7 @@ proxy.ts (middleware) ---> [admin]/<tab>/page.tsx (server component)
       +----------+-----------+--------+---------+----------+----------+
       |          |           |        |         |          |          |
    setup cards  Network     Users   Observe   AdminMetrics  part-2 tabs  StoresBehind
- (alerts,email, +AdminServers                                (docs, incidents, operations
+ (alerts,email, +AdminServers, OfficeCard                    (docs, incidents, operations
   legal,payments, +AdminRollout                               +Revenue, plan-requests, plans,
   security)                                                   pre-registrations, Jams, Mail, GamePicker)
    landing tab: AdminHero (video-file.ts) + section editor + PlanCards
@@ -71,7 +71,7 @@ file -> readVideo: does this browser play it, size, length, first frame -> pictu
                   -> the scene stands in the list, nobody else sees it
 "save"            -> POST /api/admin/hero {order, scenes} -> the landing shows it, files no scene has any more are deleted
 ```
-Polling: `Network`/`AdminRollout` every 3 s, `Observe` 5 s, `useDatabases` (which databases every server reaches) and `ServerUseCard` (`admin-use.tsx`, what accounts use on the servers) 15 s, `AdminMetrics` 60 s, each with an `active` flag or `AbortController`. `AdminMail` asks every 2 s, but only while a check runs, and goes on after an answer that got lost.
+Polling: `Network`/`AdminRollout` every 3 s, `Observe` 5 s, `useDatabases` (which databases every server reaches) and `ServerUseCard` (`admin-use.tsx`, what accounts use on the servers) 15 s, `OfficeCard` (`admin-office.tsx`, what a main looks up after a restore and what the admin decides there) 10 s, `AdminMetrics` 60 s, each with an `active` flag or `AbortController`. `AdminMail` asks every 2 s, but only while a check runs, and goes on after an answer that got lost.
 
 Addresses of ours for the mails of games (`admin-mail.tsx`):
 ```

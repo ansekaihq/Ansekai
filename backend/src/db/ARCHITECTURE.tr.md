@@ -56,7 +56,7 @@ Migration'lar:
 ```
 schema_migrations'ta olmayan sıralı *.sql dosyaları -> hiç yok: bitti, kilit yok
 pg_try_advisory_lock(7262341), 2 sn'de bir yeniden -> CREATE TABLE IF NOT EXISTS schema_migrations -> liste yeniden
- -> BEGIN; execute(dosya); INSERT ad; COMMIT   (istisna olursa: ROLLBACK, tekrar fırlat)
+ -> BEGIN; execute(dosya); yeni sütunlar için değişiklik kaydının trigger'ları; INSERT ad; COMMIT   (istisna olursa: ROLLBACK, tekrar fırlat)
  -> pg_advisory_unlock
 ```
 
@@ -97,6 +97,7 @@ Modül başka dosya yazmaz.
 - `commit()`, transaction'ın bir ifadesi daha önce başarısız olduysa fırlatır (`25P02`), kod o hatayı yakalamış olsa bile.
 - Başarısız migration dosyasını geri alır, tekrar fırlatır ve advisory lock bağlantı kapanana kadar kalır.
 - Başkasının, örneğin gece yedeğinin tuttuğu bir tabloya ihtiyaç duyan migration onu 3 sn bekler (`lock_timeout`), diğerlerine yol verir ve yeniden dener; sunucu başlangıcında 24 saat, bir sürümün adımı olarak yarım saat boyunca. PostgreSQL, giden bir sunucunun ifadesini 5 sn içinde bitirir.
+- [Değişiklik kaydının](../office/ARCHITECTURE.tr.md) bir trigger'ı bir sütunun adını söylerken onu silen ya da türünü değiştiren dosya (`2BP01`, `0A000`), o trigger'lar yoldan çekilmiş olarak bir kez daha çalışır. Trigger'lar aynı transaction'da yeniden kurulur. İzleyemeyen bir kayıt, migration'ı durdurmak için sebep değildir.
 - Çalıştıracak bir şeyi olmayan sunucu hiçbir kilidi beklemez; böylece önceki sürüm, daha yenisi veritabanını değiştirirken ya da değiştirdikten sonra da açılır.
 
 ## Güvenlik sınırları

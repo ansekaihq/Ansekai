@@ -391,6 +391,17 @@ Registers:
 #### `storage::file_road(access)`
 `file_road(parse_settings(access.settings), access.mode)`.
 
+### `src/storage/objects.cpp` — every file for the locked copies
+
+`ansekai-backup` runs as root and can't open the store, because only one program may have it open. So the server gives it the bytes.
+
+- `of_root(request, path)`: is it the run of root. The request comes from this machine, not over TLS, and has the token as a bearer that stands in `config.copy_token_path` right now. The file is read for each request, it is there only while the backup runs. Compared in constant time.
+- `list(request, token, alone)`: `GET /objects?bucket=&after=`, 1000 files in the order of their keys with size, type and SHA-256, and with `account`, the owner of the game in the key (`name_accounts`): `ansekai-copies` lets no account fill the room of all. `ansekai --objects` has no database and leaves it out. The buckets are `files` and `site`, a bucket this server never made is empty.
+- `Download`: `GET /objects/bytes?bucket=&key=`, the bytes in pieces of 256 KB.
+- `add_routes(router, config)`: both. The gate of the site lets the two paths through on every role, whoever isn't root gets 404.
+- `serve(config)`: `ansekai --objects`, a server on 127.0.0.1 with these two routes and nothing else, without a database.
+- `put(config)`: `ansekai --put-objects`. Reads a line (`said_in`), looks whether the store has that file with that hash, and else writes it (`put_one`): the hash is counted on the way and the file only shows when it fits. A file that doesn't fit, or whose name the store refuses, is counted as `wrong` and the next one comes. A line that isn't one, or an end in the middle, ends it with 1. The last line on stdout says how many were written, there before, and wrong.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |

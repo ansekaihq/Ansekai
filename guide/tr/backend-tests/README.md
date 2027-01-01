@@ -28,7 +28,7 @@ Bu modülde geçen kelimeler (etrafta aramayasın diye kısaca):
 
 ```
 geliştirici / CI                     (testleri kim çağırır)
-  |  ctest                           -> 21 birim programı + "e2e" testi
+  |  ctest                           -> 23 birim programı + "e2e" testi
   |  python3 tests/e2e <program>     -> e2e çalıştırıcı (CI bunu doğrudan çalıştırır)
   |  .github/scripts/backend-ci.sh   -> modlar e2e, tsan, asan, fuzz
   v
@@ -54,9 +54,12 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `auth_test.cpp` | parolalar, token'lar, e-postalar, cookie'ler ve env dosyası için birim testleri | [part 1](part-1.md#ansekaibackendtestsauth_testcpp--parolalar-tokenlar-e-postalar-cookieler-ve-env-dosyası-için-birim-testleri) |
 | `plans_test.cpp` | bellekteki planların birim testleri: sıra, adlar, limitlerin aralıkları | [part 1](part-1.md#ansekaibackendtestsplans_testcpp-ve-plan_store_testcpp--planların-testleri) |
 | `plan_store_test.cpp` | plan tablosunun gerçek bir veritabanındaki değişiklikleri, `e2e/plans.py` çalıştırır | [part 1](part-1.md#ansekaibackendtestsplans_testcpp-ve-plan_store_testcpp--planların-testleri) |
+| `office_log_test.cpp` | değişiklik kaydı, kendi veritabanında adım adım; yazarlar, kesintiler ve durmalarla, `e2e/office_log.py` çalıştırır | [part 7](part-7.md#ansekaibackendtestse2eoffice_logpy--değişiklik-kaydı-ve-bir-bağlantının-etiketi) |
 | `billing_test.cpp` | faturalamanın para kuralları için birim testleri | [part 1](part-1.md#ansekaibackendtestsbilling_testcpp--faturalamanın-para-kuralları-için-birim-testleri) |
+| `office_test.cpp` | main'in hangi makine olduğu ve hangi ödemenin hangi ücret olduğu için birim testleri | [backend-office](../backend-office/README.md) |
 | `prices_test.cpp` | planların fiyatlarının birim testleri: defter, bir kodun kimin olduğu, env dosyasındaki liste | [part 1](part-1.md#ansekaibackendtestsprices_testcpp--planların-fiyatlarının-birim-testleri) |
 | `e2e/__main__.py` | e2e çalıştırıcı: plan, ad seçimi, ortam, sunucu başlatma ve durdurma | [part 1](part-1.md#ansekaibackendtestse2e__main__py--e2e-çalıştırıcı-plan-ad-seçimi-ortam-sunucu-başlatma-ve-durdurma) |
+| `e2e/groups.py` | GitHub'da hangi testlerin birlikte koştuğu ve hiçbirinin unutulmadığının denetimi | [part 1](part-1.md#groupspy) |
 | `e2e/accounts.py` | panel hesaplarının e2e testleri: kayıt, mailler, kodlar, CORS, SQL enjeksiyonu, Google, sıralama, profil | [part 1](part-1.md#ansekaibackendtestse2eaccountspy--panel-hesaplarının-e2e-testleri-kayıt-mailler-kodlar-cors-sql-enjeksiyonu-google-sıralama-profil) |
 | `e2e/alerts.py` | /api/health, uyarı kanalları (Discord, Telegram, e-posta), node bekçisi (watchdog) ve Telegram bağlama için e2e testleri | [part 1](part-1.md#ansekaibackendtestse2ealertspy--apihealth-uyarı-kanalları-discord-telegram-e-posta-node-bekçisi-watchdog-ve-telegram-bağlama-için-e2e-testleri) |
 | `e2e/billing.py` | sahte bir Paddle ile ödenen planların e2e testleri: ödeme (checkout), webhook, iptal, aşım tahsilatları, bakiye, denemeler (trial), fiyatlar | [part 1](part-1.md#ansekaibackendtestse2ebillingpy--sahte-bir-paddle-ile-ödenen-planların-e2e-testleri-ödeme-checkout-webhook-iptal-aşım-tahsilatları-bakiye-denemeler-trial-fiyatlar) |
@@ -75,6 +78,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/jams.py` | game jam'ler: kodlar, yerler, limitler ve bitişleri, kodla kayıt, hediyeler, node'lar | [part 7](part-7.md#ansekaibackendtestse2ejamspy--game-jamler) |
 | `e2e/plans.py` | adminin planları: Planlar sayfası, Paddle kodları, checkout'lar, içe alma, main'de ve node'larda limitleri, herkes sınırsız | [part 7](part-7.md#ansekaibackendtestse2eplanspy--adminin-planları) |
 | `e2e/kumi.mjs` | panelin Kumi derleyicisine Node köprüsü | [part 2](part-2.md#ansekaibackendtestse2ekumimjs--panelin-kumi-derleyicisine-node-köprüsü) |
+| `e2e/office_log.py` | değişiklik kaydı: geri alma, geri gelmemesi gerekenler, eski bir sürüm, dolu disk, yedek; bir de hesabın nereden geldiği | [part 7](part-7.md#ansekaibackendtestse2eoffice_logpy--değişiklik-kaydı-ve-bir-bağlantının-etiketi) |
 | `e2e/kumi.py` | kaydedilen, yayınlanan ve çalıştırılan Kumi grafikleri | [part 2](part-2.md#ansekaibackendtestse2ekumipy--kaydedilen-yayınlanan-ve-çalıştırılan-kumi-grafikleri) |
 | `e2e/latency.py` | yavaş ağda uzak node'lardaki odalar ve node arızaları | [part 3](part-3.md#ansekaibackendtestse2elatencypy--yavaş-ağda-uzak-nodelardaki-odalar-ve-node-arızaları) |
 | `e2e/load.py` | oda yük testi sürücüsü | [part 3](part-3.md#ansekaibackendtestse2eloadpy--oda-yük-testi-sürücüsü) |
@@ -83,7 +87,9 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/metrics.py` | grafikler ve Prometheus `/metrics` | [part 3](part-3.md#ansekaibackendtestse2emetricspy--grafikler-ve-prometheus-metrics) |
 | `e2e/native.py` | native SDK, Godot ve Unity uçtan uca testleri | [part 3](part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-ve-unity-uçtan-uca-testleri) |
 | `e2e/network.py` | üyeler, gossip, sunucular arası odalar, kotalar, hold'lar, sürümler, rollout'lar | [part 4](part-4.md#ansekaibackendtestse2enetworkpy--üyeler-gossip-sunucular-arası-odalar-kotalar-holdlar-sürümler-rolloutlar) |
+| `e2e/way_back.py` | kilitli kopyalardaki oyuncu dosyaları, ve tek bir sunucu olan iki makine | [part 4](part-4.md#ansekaibackendtestse2eway_backpy--bir-sunucunun-başka-bir-makinede-geri-gelmesi-için-gerekenler) |
 | `e2e/new_games.py` | hangi sunucuların yeni oyun kabul ettiği ve biri kapatılırken oluşturulan bir oyun | [part 4](part-4.md#ansekaibackendtestse2enew_gamespy--hangi-sunucular-yeni-oyun-kabul-eder) |
+| `e2e/office.py` | kopyadan geri gelen bir main ve uyanan eskisi | [part 4](part-4.md#ansekaibackendtestse2eofficepy--kopyadan-geri-gelen-bir-main) |
 | `e2e/oauth.py` | OAuth 2.1 ve MCP sunucusu | [part 4](part-4.md#ansekaibackendtestse2eoauthpy--oauth-21-ve-mcp-sunucusu) |
 | `e2e/operations.py` | sahte bir dış dünyayla yönetici Operations sayfası | [part 4](part-4.md#ansekaibackendtestse2eoperationspy--sahte-bir-dış-dünyayla-yönetici-operations-sayfası) |
 | `e2e/players.py` | token'lar, misafirler, Google, misafir temizliği, oyuncu listesi ve eylemleri, Player Data | [part 4](part-4.md#ansekaibackendtestse2eplayerspy--tokenlar-misafirler-google-misafir-temizliği-oyuncu-listesi-ve-eylemleri-player-data) |

@@ -60,6 +60,7 @@ What billing calls: Paddle (libcurl), the database (`db::Database`, `db::Transac
 | `backend/src/billing/paddle.cpp` | libcurl client for Paddle and the webhook signature check | [part 3](part-3.md#backendsrcbillingpaddlecpp--the-paddle-http-client-and-the-webhook-signature-check) |
 | `backend/include/ansekai/billing/prices.hpp`, `backend/src/billing/prices.cpp` | what the plans are sold for: the codes of Paddle, sold and old, and the import from the env file | [part 3](part-3.md#backendsrcbillingpricescpp--what-the-plans-are-sold-for) |
 | `backend/include/ansekai/billing/payment_link.hpp`, `backend/src/billing/payment_link.cpp` | what the page of a payment link of Paddle may know | [part 3](part-3.md#backendsrcbillingpayment_linkcpp--what-the-page-of-a-payment-link-may-know) |
+| `backend/include/ansekai/billing/catch_up.hpp`, `backend/src/billing/catch_up.cpp` | what was paid since the copy a main came out of | [backend-office](../backend-office/part-1.md#billingcatch_upcpp-the-money) |
 | `backend/include/ansekai/billing/plan_routes.hpp`, `backend/src/billing/plan_routes.cpp` | the page Plans of the admin side and the words of its critical actions | [part 3](part-3.md#backendsrcbillingplan_routescpp--the-page-plans-of-the-admin-side) |
 | `backend/src/billing/ARCHITECTURE.md` | how the parts fit, flows, state, threads, failures, tests, recipes | [ARCHITECTURE.md](../../../backend/src/billing/ARCHITECTURE.md) |
 

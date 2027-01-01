@@ -44,10 +44,12 @@ AWS CloudShell: ses.sh  --- six lines, by hand ---> ansekai.env of the main
 | `install.sh` | Sets up or updates one server in four modes (source, release, package, build) | [part-1](part-1.md#ansekaideployinstallsh--sets-up-or-updates-one-server) |
 | `push.sh` | Copies code from your computer, runs `install.sh` over SSH | [part-1](part-1.md#ansekaideploypushsh--copy-code-from-your-computer-to-a-server-and-run-installsh) |
 | `release-keys.sh` | Root key tool: `init`, `sign`, `show` | [part-1](part-1.md#ansekaideployrelease-keyssh--the-root-key-tool-runs-on-the-owners-computer-never-on-a-server) |
+| `paper.sh` | Signs which machine is the main after a restore: `make` | [backend-office](../backend-office/part-1.md#deploypapersh) |
 | `release.sh` | Build, sign, verify, apply, drain, rollback, find and take releases | [part-1](part-1.md#ansekaideployreleasesh--build-sign-verify-install-roll-back-and-roll-out-releases) |
 | `scripts/backup.sh` | Nightly PostgreSQL dump, 14 days kept | [part-1](part-1.md#ansekaideployscriptsbackupsh--nightly-postgresql-dump-keeps-14-days) |
 | `scripts/copies.py` | `ansekai-copies`: takes the locked copies of other servers and keeps them | [part-1](part-1.md#ansekaideployscriptscopiespy--keeps-the-locked-copies-of-other-servers) |
-| `restore.sh`, `age.sha256` | The backup keys, who keeps whose copies, opening one (`keys`, `list`, `try`); the sums of age | [part-1](part-1.md#ansekaideployrestoresh--the-locked-copies-from-the-owners-computer) |
+| `scripts/restore-here.sh` | The half of the way back that runs on a new machine, and on the old one of a server that moves | [part-1](part-1.md#ansekaideployscriptsrestore-heresh--the-half-of-the-way-back-that-runs-on-a-server) |
+| `restore.sh`, `age.sha256` | The backup keys, who keeps whose copies, opening one (`keys`, `list`, `try`), bringing a server back (`main`, `node`) and moving one (`move`); the sums of age | [part-1](part-1.md#ansekaideployrestoresh--the-locked-copies-from-the-owners-computer) |
 | `scripts/migrate.sh` | Runs the migrations of a release before anything switches to it | [part-1](part-1.md#ansekaideployscriptsmigratesh--the-migrations-of-a-release-before-anything-switches-to-it) |
 | `scripts/firewall.sh` | Opens gossip and peer ports to members | [part-1](part-1.md#ansekaideployscriptsfirewallsh--open-gossip-and-member-call-ports-to-the-other-servers) |
 | `scripts/os-check.sh` | Counts waiting security updates | [part-1](part-1.md#ansekaideployscriptsos-checksh--counts-waiting-security-updates) |
@@ -55,7 +57,8 @@ AWS CloudShell: ses.sh  --- six lines, by hand ---> ansekai.env of the main
 | `ses.sh` | Makes the domain, the queue and the key for the addresses of games in Amazon SES | [part-1](part-1.md#ansekaideploysessh--what-the-addresses-for-games-need-in-amazon-ses) |
 | `ship.sh` | Sends the main's latest release to other servers (canary, then waves) | [part-1](part-1.md#ansekaideployshipsh--send-the-mains-latest-release-to-other-servers) |
 | `uninstall.sh` | Takes Ansekai off a server (`--purge` removes data too) | [part-1](part-1.md#ansekaideployuninstallsh--take-ansekai-off-a-server) |
-| `test/run.sh` | End-to-end test in two Debian containers (52 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
+| `test/way-back.sh` | Bringing servers back and moving them, the last part of `test/run.sh` | [part-1](part-1.md#ansekaideploytestway-backsh--bringing-servers-back-and-moving-them) |
+| `test/run.sh` | End-to-end test in two Debian containers (53 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
 | `test/stub/main.py` | Fake main that serves `/api/network/release` | [part-1](part-1.md#ansekaideployteststubmainpy--fake-main-for-the-rollout-test) |
 | `test/stub/server.mjs` | Fake panel (answers "panel") | [part-1](part-1.md#ansekaideployteststubservermjs--fake-panel) |
 | `test/stub/docs.mjs` | Fake docs (ask the server for their pages) | [part-1](part-1.md#ansekaideployteststubdocsmjs--fake-docs) |

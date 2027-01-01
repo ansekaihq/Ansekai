@@ -23,6 +23,7 @@ cd frontend && npm ci && ANSEKAI_FRONTEND_SECRET=... npm run dev   # the panel
 ```sh
 python3 backend/tests/e2e backend/build/ansekai            # every end to end test (creates and drops ansekai_test)
 python3 backend/tests/e2e backend/build/ansekai rooms      # one suite or one test by name
+python3 backend/tests/e2e backend/build/ansekai group:rooms # one of the groups CI plays beside each other
 E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai # beside another run, with ports and databases of its own
 cd frontend && npx next typegen && npx tsc --noEmit -p . && npx eslint . && npm test
 ```
@@ -34,7 +35,7 @@ C++ follows the Google C++ Style Guide with the names of the project: `PascalCas
 
 ## How to add a feature
 
-Put server code in the module under `backend/src/<module>` (header in `backend/include/ansekai/<module>`), a schema change is a new file in `backend/migrations` (never edit one that exists, use the next number), a panel page goes under `frontend/src/app`. Add an end to end test in `backend/tests/e2e` for anything a player or a developer sees, a unit test next to it for pure logic. A POST route of the admin side also needs a line in the table of `backend/src/site/critical.cpp`, with words when it is critical, and the panel calls it with `useAdmin()`: the server doesn't start without the one, `npm test` fails without the other. Update the docs page in the Docs repo and the SDKs if the wire changes.
+Put server code in the module under `backend/src/<module>` (header in `backend/include/ansekai/<module>`), a schema change is a new file in `backend/migrations` (never edit one that exists, use the next number), a new table also needs a line in `backend/src/office/tables.cpp` that says whose it is and what of it goes into the log of changes, a panel page goes under `frontend/src/app`. Add an end to end test in `backend/tests/e2e` for anything a player or a developer sees, with its name in a group of `groups.py`, a unit test next to it for pure logic. A POST route of the admin side also needs a line in the table of `backend/src/site/critical.cpp`, with words when it is critical, and the panel calls it with `useAdmin()`: the server doesn't start without the one, `npm test` fails without the other. Update the docs page in the Docs repo and the SDKs if the wire changes.
 
 ## Commit messages
 

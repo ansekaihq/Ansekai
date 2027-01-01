@@ -53,7 +53,7 @@ Her modül için iki tür rehber dosyası vardır:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | Derleme tarifi. `ansekai_core` ve `ansekai` çalıştırılabilir dosyasını derler. `cmake/luau-saturate.cmake` ve `cmake/luau-time.cmake` Luau'yu, `cmake/box2d-pairs.cmake` ve `cmake/box2d-hits.cmake` Box2D'yi, `cmake/jolt-trees.cmake` Jolt'u indirildikten sonra yamalar |
 | `src/` ve `include/ansekai/` | Kaynak (`.cpp`) ve başlıklar (`.hpp`), modül başına bir klasör |
-| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 219 dosya, sonuncusu `219_network_docs.sql`). [rehber](../backend-migrations/README.md) |
+| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 227 dosya, sonuncusu `227_log_docs.sql`). [rehber](../backend-migrations/README.md) |
 | `cql/` | ScyllaDB için dört CQL dosyası: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Birim testler, Python'da uçtan uca testler ve fuzzer'lar. [rehber](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Yerel geliştirme dosyaları: test sertifikaları, mail logosu ve Kura'nın dosyaları ile disk cache'ini tuttuğu varsayılan klasörler |
@@ -92,6 +92,7 @@ Her satır: modül, tek satırda ne yaptığı, sonra rehberi ve mimari dosyası
 | `jams` | Bu sunucunun desteklediği game jam'ler: katılımcılara yüksek limitli bir oyun daha | [backend-jams](../backend-jams/README.md) | [dosya](../../../backend/src/jams/ARCHITECTURE.tr.md) |
 | `kumi` | Görsel betik grafiklerini kontrol eder ve geri okur; Luau'yu panel üretir | [backend-kumi](../backend-kumi/README.md) | [dosya](../../../backend/src/kumi/ARCHITECTURE.tr.md) |
 | `network` | Çok sunucu: katılma, gossip, home'lar, imzalı üye çağrıları, sürümler | [backend-network](../backend-network/README.md) | [dosya](../../../backend/src/network/ARCHITECTURE.tr.md) |
+| `office` | Main hangi makine, kopyadan geri gelen bir main ve bir hatayı geri almak için değişiklik kaydı | [backend-office](../backend-office/README.md) | [dosya](../../../backend/src/office/ARCHITECTURE.tr.md) |
 | `site` | Site ayarları, kurulum, admin tarafı verisi, uyarılar | [backend-site](../backend-site/README.md) | [dosya](../../../backend/src/site/ARCHITECTURE.tr.md) |
 | `billing` | Ödemeler, planlar, hesapları doğru planda tutmak | [backend-billing](../backend-billing/README.md) | [dosya](../../../backend/src/billing/ARCHITECTURE.tr.md) |
 | `usage` | Her oyunun ne kullandığını sayıp fiyatlamak | [backend-usage](../backend-usage/README.md) | [dosya](../../../backend/src/usage/ARCHITECTURE.tr.md) |
@@ -128,8 +129,8 @@ Her satır: modül, tek satırda ne yaptığı, sonra rehberi ve mimari dosyası
 | `ses.sh` | Oyunların adreslerinin bir AWS hesabında istediği her şeyi oluşturur, AWS CloudShell'de çalışır |
 | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template` | Sunucuya yazılan şablonlar |
 | `systemd/` | Servisler ve zamanlayıcılar (backend, panel, docs, güvenlik duvarı, sertifikalar, yedek, OS kontrolü, sürüm kontrolü...) |
-| `restore.sh` | Yedek anahtarları ve kilitli kopyalar, sahibin bilgisayarında |
-| `scripts/` | `backup.sh`, `copies.py`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` |
+| `restore.sh` | Yedek anahtarları ve kilitli kopyalar, bir sunucuyu geri getirmek ve taşımak, sahibin bilgisayarında |
+| `scripts/` | `backup.sh`, `copies.py`, `restore-here.sh`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` |
 | `guard/` | Bir güvenlik duvarı şablonu ve çekirdek ayarları |
 | `errors/` | Statik hata sayfaları |
 | `watch/` | Sunucuları dışarıdan kontrol eden ve seni uyaran bir Cloudflare Worker'ı |

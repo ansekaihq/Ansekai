@@ -245,14 +245,14 @@ SQL: `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, appli
 #### `class Patience`
 A deadline for all waiting of one run. `wait(why)` sleeps `kTryAgain` and tells `why` now and then, false when the time is up. `left()` is what remains.
 
-#### `waiting_files(database, folder)`, `text_of(path)`, `run_file(database, name, sql)`
-`waiting_files`: the `.sql` files of the folder that aren't in `schema_migrations`, sorted by name (a database without that table has them all to run); it only reads. `text_of`: the text of a file; one that can't be read or is empty throws, it would count as done otherwise. `run_file`: `kBegin`, the file, its row in `schema_migrations`, `COMMIT`; on any exception a `ROLLBACK`, whose own failure is ignored so the first error is the one that is told.
+#### `waiting_files(database, folder)`, `text_of(path)`, `follow_with_the_log(database, name)`, `run_file(database, name, sql, log_aside)`
+`waiting_files`: the `.sql` files of the folder that aren't in `schema_migrations`, sorted by name (a database without that table has them all to run); it only reads. `text_of`: the text of a file; one that can't be read or is empty throws, it would count as done otherwise. `follow_with_the_log`: makes the triggers of the [log of changes](../backend-office/README.md) again for tables that got other columns, in a savepoint, a failure is only printed. `run_file`: `kBegin`, the triggers that name columns out of the way with `log_aside`, the file, `follow_with_the_log`, its row in `schema_migrations`, `COMMIT`; on any exception a `ROLLBACK`, whose own failure is ignored so the first error is the one that is told.
 
 #### `void ansekai::db::run_migrations(...)`
 1. `waiting_files`: none, and it returns. No lock is taken, so a server without anything to run starts while another one runs the files of a newer release.
 2. Sets `kStayWithUs` (a system where PostgreSQL can't do it goes on without), takes the lock, waiting as long as the patience lasts.
 3. Creates `schema_migrations` if missing and reads the list again: the other server may have run them.
-4. Runs each file with `run_file`. A table somebody else holds (`too_slow`) or a deadlock is waited for and tried again; when the time is up, or on any other error, it names the file and throws. Then it prints `migration applied: <name>`.
+4. Runs each file with `run_file`. One that PostgreSQL refuses with `kDependents` or `kNotSupported` runs once more with `log_aside`: a trigger of the log may name a column it takes away. A table somebody else holds (`too_slow`) or a deadlock is waited for and tried again; when the time is up, or on any other error, it names the file and throws. Then it prints `migration applied: <name>`.
 5. Releases the lock.
 
 A file runs whole or not at all (PostgreSQL DDL is transactional). A migration file with its own `COMMIT` or `BEGIN` would break that. Callers: `src/main.cpp` (24 hours, a start without its migrations is no start) and `migrate`.

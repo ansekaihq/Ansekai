@@ -11,6 +11,7 @@ Detailed per-function reading: [part 1](../../../guide/en/backend-billing/part-1
    billing.hpp   money.hpp   paddle.hpp   prices.hpp   plan_routes.hpp   payment_link.hpp
  sources (this folder)
    billing.cpp  ------------> money.cpp     pure sums, no database, no clock
+                ------------> catch_up.cpp  what was paid since a copy, asked for at Paddle
         |  \---------------> paddle.cpp     libcurl client + webhook signature check
         |                        |
         |                        +--> auth (hmac_sha256_hex, same_text), site::settings (environment)
@@ -101,15 +102,19 @@ A plan is **sold** while `stopped_at` is empty. It can be **bought** for an inte
     owed():  used_above (month_range, plan_of_month, owed_for_month, overage_floors, counted::priced) minus what was charged
     pay_from_balance (pay_oldest_first) -> balance_entries kind 'use'
     add_charge   -> row in overage_charges (user row locked, nothing sent)
-    send_charge  -> takes the row ('unsure'), then POST /subscriptions/{id}/charge
+    send_charge  -> nothing while catch_up::held() or the other servers don't say that this is the main (office::papers::may_charge)
+                    takes the row ('unsure', with the number of the office), then POST /subscriptions/{id}/charge, each line with the number and the month of the charge
         charge_outcome(status): Charged -> 'charged'
                                 Refused -> 'failed' (retry, max 6)
                                 Unknown -> stays 'unsure' (never resent blindly)
     refresh_rules: refused twice -> nothing above the plan until it is paid
     later: webhook transaction.completed -> take_transaction matches the row by subscription + amount
-           settle_unsure lists Paddle transactions to resolve 'unsure'
+             a charge nobody here knows was sent by the main before this one: catch_up::write_down keeps it as paid
+           settle_unsure lists Paddle transactions to resolve 'unsure'; one from before a restore that isn't there waits for the admin
            POST /api/billing/retry -> retry_charges sends refused charges again (the developer fixed the card)
 ```
+
+`catch_up.cpp` is what a main does once it came back out of a copy: it reads the events and charges of Paddle since then, and until that is done nothing is charged and no checkout opens. [office](../office/ARCHITECTURE.md) calls it.
 
 On the last day before a cancel the last charge is made, and from then on nothing above the plan is allowed. An account that lowers its limit keeps owing what it used under the higher one: `keep_used` writes it to `overage_floors` first.
 
@@ -210,7 +215,8 @@ The plans themselves are in `plans`, see [auth](../auth/ARCHITECTURE.md). The ta
 ## How it fails and recovers
 
 - **Webhook handler throws**: the transaction rolls back, including the "event seen" row. The response is not 2xx, so Paddle sends it again. Nothing is half done.
-- **Webhook arrives twice or out of order**: `billing_events` (once), upserts guarded by `updated_at`, unique `source` in `balance_entries`. A refund that comes before its payment is taken off when the payment comes, and two at the same moment stand in one line (`line_up_transaction`).
+- **Webhook arrives twice or out of order**: `billing_events` (once), upserts guarded by `updated_at`, unique `source` in `balance_entries`. A refund that comes before its payment is taken off when the payment comes, and two at the same moment stand in one line (`line_up_transaction`). An event that comes late changes the plan from when it happened on, not only from when it was heard: `plan_history` has a row for both.
+- **A webhook while a main that came back out of a copy still waits for the list of events**: 503. It comes again, and the list brings the account back first. See [office](../office/ARCHITECTURE.md).
 - **Two checkouts open at once**: both subscriptions are kept, the better plan counts, the admin is told, the Plans page shows both. A cancel ends every one that runs, taking it back keeps one.
 - **Server stops while payments are switched**: the switch is one short transaction, and the first round of measuring is done again from its start.
 - **ScyllaDB away when payments start**: nothing is charged or held back until it answers, use until then is free. After 20 minutes the admins hear it.

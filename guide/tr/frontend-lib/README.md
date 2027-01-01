@@ -73,6 +73,7 @@ Bölüm 1 [part-1.md](part-1.md), bölüm 2 [part-2.md](part-2.md). Başlıklar�
 | `plan-cards.ts` | `cardsOf`, `editableWords`: açılış sayfasındaki plan kartları ve adminin onlardaki sözleri | [part-2](part-2.md#frontendsrclibplan-cardsts--açılış-sayfasının-kartları) |
 | `plans.ts` | `Plan`, `OwnPlan`, `perksOf`, `statsOf`, `ownPlan` ve sayıların metinleri; `plans.test.ts` onu sınar | [part-2](part-2.md#frontendsrclibplansts--planlar-ve-limitlerinden-yazılan-metinleri) |
 | `app-code.ts` | Authenticator uygulamasının bu sekmede en son kullanılan kodunu hatırlar | [admin tarafının kapısı](../frontend-app-admin/part-3.md#libapp-codets--uygulamanın-kullanılmış-bir-kodu) |
+| `came-from.ts` | `cameFrom` | [part-2](part-2.md#frontendsrclibcame-fromts--birinin-hangi-bağlantıyla-geldiği) |
 | `return-to.ts` | `safeReturn`, `invitation`, `keptReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--bir-oturum-açmanın-devam-ettiği-yer) |
 | `site-data.ts` | `siteDescription`, `pictureAlt`, demo resimler, grafik sayıları, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--resimler-grafik-sayıları-kod-örnekleri) |
 | `site-fetch.ts` | `Site`, `fetchSite`, `adminState`, `adminNetwork`, `backendHeaders`, `fallbackSite` | [part-2](part-2.md#frontendsrclibsite-fetchts--backende-site-ve-yönetici-durumunu-sorar) |

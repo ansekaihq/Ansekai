@@ -193,7 +193,7 @@ Bir main ve iki node, her birinde oyunu olan bir hesap. 180 milyon çalıştırm
 Bir üyenin anahtarıyla yapabilecekleri. Her kötü satır veritabanını olduğu gibi bırakır. Bir kerede 500 dolar bekler; zaman ve küçük adımlar bunu değiştirmez, ötekiler bunu duymaz ve admin onu atar ya da geçirir: gördüğünden başka bir miktar için verilen karar reddedilir. Her şeyi ne zamana kadar söylediği ne çok eski ne de yarına ait bir an olabilir, ardına bir kerede bütün aylar sığmaz. Atılan ve geri alınan yer açmaz ve kullanım gizlemez: main'deki otuz dolar yirmi dolarlık bir planın üstünde kalır ve gerçek sayıların üstüne gelenin fiyatı vardır. Bir kez daha atılınca sunucu oradan saymaya devam eder. Aynı adla katılan başka bir üye, öncekinin söylediğini kullanamaz. Aynı anda kırk çağrı birer birer cevap alır ve bir kez sayılır. Yalnız kendi hesaplarını duyar.
 
 #### `test_main_out_of_a_copy(admin, path)`
-Bir kopyadan dönen main'in ilk başlatmadan önce aldığı SQL'i `deploy/README.md` içinden alır ve main dururken bir üye için çalıştırır. Üye ilk andan itibaren duyulmaz, main'in kendisi bununla çıkarılamaz.
+Bir sunucu çıkarılmadan önceki kopyada o sunucu yine üyedir. Main dururken üye, çıkarılmış diye yazılır; bir geri yükleme, öteki sunucuların söyledikleriyle aynısını yapar. İlk andan itibaren duyulmaz, gossip onu geri getirmez ve önceden imzaladıkları yine kontrol edilebilir.
 
 #### `test_back_to_before(admin, path)`
 `hand_back`'in SQL'ini `deploy/release.sh` içinden alır ve durmuş bir main'in satırlarında çalıştırır: her şey fiyatıyla adsız satırda durur, ikinci çalıştırma hiçbir şeyi değiştirmez, iki satır sayı sayı birleşir ve şimdiki sunucu oradan devam eder.
@@ -251,7 +251,38 @@ Main'i bir sunucunun olabileceği her durumla başlatır: fiyat yok, bir kez env
 Başka bir sunucudaki oyun: plan hesapla birlikte, aynı sayılarla oradadır ve limitleri tutar. Başka bir plan ve herkes sınırsız da oraya ulaşır. Test, main gibi imzaladığı bir ticket ile bir sunucunun tutamayacağı sayılarda planlar gönderir: 409, hesap olduğu gibi kalır.
 
 #### `test_plans_older_node(admin, path)`
-`E2E_OLDER_NODE` ister, planlar tablosundan önceki bir sürümün sunucusu. Bilmediği bir plan orada Live olur, hiçbir şey durmaz ve hesap teslim edilmemiş sayılır.
+`E2E_OLDER_NODE` ister, planlar tablosundan önceki bir sürümün (1.24.1 ya da daha eski) sunucusu, daha yenisini atlar. Bilmediği bir plan orada Live olur, hiçbir şey durmaz ve hesap teslim edilmemiş sayılır.
+
+### `Ansekai/backend/tests/e2e/office_log.py` — değişiklik kaydı ve bir bağlantının etiketi
+
+Bütün koşunun main'i kaydı tutar, iki saniyede bir kendine bakar ve tablolarını beş saniyede bir karşılaştırır (`environment()`). Böylece sonuncudan önceki her test, kaydın da testidir.
+
+#### `settled(database)`, `undo(*words, answer, database)`, `shell(*words)`
+`settled`, her satır numarasını ve her tablo gölgesini alana kadar bekler. `undo`, `ansekai --undo` komutunu root gibi çalıştırır; `answer` yazılan cevaptır.
+
+#### `test_came_from(admin, path)`
+Etiket; şifreyle, Google üzerinden ve ön kayıtla. Her türlü çöpten ne etiket ne hata çıkar, hiçbir çerezde yoktur, Google okuyamaz ve ne hesap ne de adminden başka biri görür.
+
+#### `test_log_steps()`
+`office_log_test`'i, `ansekai --migrate`'in yaptığı bir veritabanında çalıştırır. `E2E_LOG_SECONDS` rastgele bölümünün süresi (10), `E2E_LOG_SEED` tohumudur. Derlenmemişse atlanır.
+
+#### `test_undo(admin, path)`
+Üç hesabı silen bir `DELETE` ve `WHERE`'i unutulmuş bir `UPDATE`, iyi değişiklikler sürerken geri alınır. İkinci kez hiçbir şey yapmaz, evet denmezse hiçbir şey değişmez.
+
+#### `test_undo_shown(admin, path)`
+130 hesaplık bir `UPDATE`; üçü aynı dakikada başka bir şey yapmıştır: yalnızca ilk 50 satır ekranda olsa da bu üçü oradadır, diğerleri değişen sütunla sayılır. Sonra herkese verilen bir plan ve o iki saniyede başka bir plan alan biri: aynı sütundur, o satır da ekrandadır. Geri alınınca `plan_history` içinde hatadan bir şey kalmaz. Son olarak birlikte giden 59 docs sayfası ve tek başına giden bir sayfa.
+
+#### `test_undo_harm(admin, path)`
+Geri gelmemesi gerekenler, her biri için bir check: oturumlar ve anahtarlar, sahibinin kapattığı hesap, değiştirilmiş şifre, admin işareti, silinmiş oyun, hiç ödenmemiş tahsilat, bakışla evet arasında değişen satır, birinin değiştirdiği kayıt satırı. Kontrol karakterleriyle dolu bir ad terminale ulaşmaz.
+
+#### `test_slow_log(admin, path)`
+Bir trigger, kaydın bir adımını bir isteğin veritabanını bekleyebileceğinden uzun uyutur. Bu sırada her hesap değişikliği geçer: sunucunun vazgeçtiği bir bağlantı, bütün thread'lere gitmiş bir veritabanı gibi görünürdü.
+
+#### `test_log_server(admin, path)`
+Yedeğinin yaptığı gibi bir main kopyası; sonra üzerinde yazmalar sürerken dört kez öldürülen bir sunucu, sütun silen sonraki bir sürüm, geri dönen eski bir sürüm (`E2E_OLDER_NODE`), `overage_use`'un yazılamayan, adminlerin duyduğu ve `--undo`'nun zamanıyla söylediği bir satırı, yer kalmayan disk, kayıt istenmemesi ve bir node.
+
+#### `test_log_of_the_run()`
+Koşunun sonunda: hiçbir an bir şey eksik değildi ve hiçbir satır kaybolmadı.
 
 ### `Ansekai/backend/tests/e2e/website.py` — site: kurulum, yönetici tarafı, dokümanlar, durum, ön kayıt, sayılar
 

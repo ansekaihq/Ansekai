@@ -549,15 +549,15 @@ Registers `GET /api/site/status`, `GET /api/admin/incidents`, and POST `save`, `
 
 #### Constants and macros
 
-`kUsersPerPage = 50`, `kMaxHoldDays = 3650`, `kMaxReason = 300`. Macro `ANSEKAI_ISO(column)` makes a UTC ISO time string in SQL. Macro `ANSEKAI_USER_ROW` is the column list of one user row: id, email (empty if null), display name, username, plan, is_admin, created, effective status (a hold that already ended shows as `active`), status_until, status_reason, count of live games, count of deleted games, and the running gift (`plan` + space + end time) or empty. The query must alias `users u`.
+`kUsersPerPage = 50`, `kMaxHoldDays = 3650`, `kMaxReason = 300`. Macro `ANSEKAI_ISO(column)` makes a UTC ISO time string in SQL. Macro `ANSEKAI_USER_ROW` is the column list of one user row: id, email (empty if null), display name, username, plan, is_admin, created, effective status (a hold that already ended shows as `active`), status_until, status_reason, count of live games, count of deleted games, and the running gift (`plan` + space + end time) or empty, and the label of the link it came with (`came_from`). The query must alias `users u`.
 
 #### `user_row(row)`
 
-Turns the 13 columns into JSON: `id, email, displayName, username, plan, isAdmin, createdAt, status, statusUntil` (null when active or no end), `statusReason` (empty when active), `games`, `deletedGames`, `gift` (`{plan, endsAt}` or null).
+Turns the 14 columns into JSON: `id, email, displayName, username, plan, isAdmin, createdAt, status, statusUntil` (null when active or no end), `statusReason` (empty when active), `games`, `deletedGames`, `gift` (`{plan, endsAt}` or null), `from` (empty without a label).
 
 #### `list(request)`
 
-`GET /api/admin/users?search=&page=`. Admin only. Case-insensitive search in email, display name and username (the word is passed as a parameter, so no SQL injection; `%` and `_` typed by the admin are not escaped, so they act as wildcards), 50 per page, newest first. Returns `users`, `total` (for the search), `perPage` and `stats` (`accounts`, `held`, `newThisWeek`, `games`) over all accounts regardless of search.
+`GET /api/admin/users?search=&page=`. Admin only. Case-insensitive search in email, display name and username, and a label that is exactly the word (the word is passed as a parameter, so no SQL injection; `%` and `_` typed by the admin are not escaped, so they act as wildcards), 50 per page, newest first. Returns `users`, `total` (for the search), `perPage` and `stats` (`accounts`, `held`, `newThisWeek`, `games`) over all accounts regardless of search. `cameFrom` has the 20 labels with the most accounts (`{from, accounts}`).
 
 #### `hold(request)`
 

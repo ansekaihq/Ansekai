@@ -10,7 +10,7 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-21 birim programı          e2e çalıştırıcı <----------+
+23 birim programı          e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -24,6 +24,8 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  critical_test, prices_test, |
  plans_test,                 |
  plan_store_test,            |
+ office_test,                |
+ office_log_test,            |
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
@@ -31,7 +33,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  (sunucu kütüphanesi)        +--> faultproxy.py  FaultProxy (up | down | hang)
                              +--> mailserver.py  kötü alışkanlıkları olan bir müşteri mail sunucusu
                              +--> amazon.py    testlerin Amazon SES'i, kuyruğuyla birlikte
-                             +--> 34 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
+                             +--> 39 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Web SDK'yı oynayan Node betikleri
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -41,6 +43,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
 - **`harness.py`** alet çantasıdır. Her takım `from harness import *` yapar. Portları tanımlar, slot başına yüz tane (`E2E_SLOT`, varsayılan 0; sayılar slot 0'ındır: `PORT` 4100 main HTTP, `GOOGLE_PORT` 4101, `TLS_PORT` 4102, `TCP_PORT` 4103, `UDP_PORT` 4104, `GOSSIP_PORT` 4105, `SMTP_PORT` 4106, `PEER_PORT` 4107, `PADDLE_PORT` 4108, `DATABASE_PROXY_PORT` 4117, `SCYLLA_PROXY_PORT` 4118), HTTP çağırıcı `call`'u, `check`'i, hesap yardımcılarını (`new_account`, `give_plan`, `create_game`, `game_detail`), SQL yardımcılarını (`sql`, `main_sql`, `node_sql`, `cql`, `scylla_rows`) ve node başlatıcıları (`start_node`, `stop_node`, `start_node_again`, `forget_member`). Okuma: [part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2eharnesspy--her-e2e-dosyasının-ortak-tabanı).
 - **`clients.py`** test istemcilerini tutar. Bunlar araçtır, test değildir. Okuma: [part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestse2eclientspy--test-istemcileri-mühürlü-tcp-ve-udp-linkleri-websocket-istemcisi-ml-kem-yardımcısı-limit-yardımcıları).
 - **Takımlar** `test_*` fonksiyonları olan dosyalardır. Sıraları ve bağımlılıkları `PLAN` içindedir.
+- **Gruplar** yeni bir sunucuda kendi başına çalışan testlerdir, `e2e/groups.py` içinde. CI onları üç işte oynatır (`PARTS`).
 - **Node betikleri** (`*.mjs`) bir takım tarafından alt süreç olarak başlatılır (örneğin `sdk_room.mjs`'i `rooms.py`, `sdk_sync.mjs`'i `sync.py`, `sdk_files.mjs`'i `storage.py`, `load_room.mjs`'i `load.py`, `kumi.mjs`'i `kumi.py`). Python testi, bastıklarını ya da çıkış kodunu kontrol eder.
 - **Fuzzer'lar** sadece clang ve `-DANSEKAI_FUZZ=ON` ile derlenen ayrı programlardır (`fuzz/CMakeLists.txt`, `ansekai_add_fuzzer` fonksiyonu). `FUZZ_CHECK`'i (`check.hpp`) ve kod fuzzer'ları için `fuzz::run_loop`'u (`machine.hpp`) paylaşırlar. Okuma: [part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzcmakeliststxt--fuzzerlar-nasıl-derlenir).
 
@@ -151,8 +154,8 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `critical_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `plan_store_test.cpp` (veritabanı ister, `e2e/plans.py` çalıştırır), `plans_test.cpp`, `prices_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `admin_gate`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `plans`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `critical_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `docs_search_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `office_log_test.cpp` (veritabanı ister, `e2e/office_log.py` çalıştırır), `office_test.cpp`, `plan_store_test.cpp` (veritabanı ister, `e2e/plans.py` çalıştırır), `plans_test.cpp`, `prices_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `admin_gate`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `jams`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `new_games`, `oauth`, `office`, `office_log`, `operations`, `plans`, `players`, `ready_mail`, `realtime`, `rooms`, `security`, `server_code`, `shares`, `soak`, `storage`, `stress`, `sync`, `usage`, `way_back`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
 
@@ -160,7 +163,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 **C++ birim testi ekleme.** (1) Uygun `*_test.cpp` içine bir `static void my_check()` koyun (ya da yeni dosya açın) ve `main()` içinden çağırın. (2) `ANSEKAI_CHECK(...)` kullanın. (3) Yeni dosya için `CMakeLists.txt`'e `ansekai_add_test(my_test my_test.cpp)` ekleyin. (4) Derleyin ve `ctest -R my_test` çalıştırın. Unutmayın: sunucu yok, veritabanı yok; sadece `ansekai_core` ile bağlanın.
 
-**Var olan bir e2e takımına test ekleme.** (1) Takım dosyasına `def test_my_thing():` yazın. `new_account`, `give_plan`, `create_game`, `game_detail`, `call`, `check("...")` kullanın. Her `check`'e neyi kanıtladığını söyleyen bir ad verin, çünkü hata olunca bu ad basılır. (2) `e2e/__main__.py` içindeki `PLAN`'a `Step(suite, suite.test_my_thing)` olarak kaydedin. Admin cookie'si ve gizli yol gerekiyorsa `needs="admin"` ekleyin (`test_setup` bunları verir). Network testlerinden önce koyun (network kurulumu her isteğin gördüğünü değiştirir). (3) Ağır ya da yavaşsa `named=True` ekleyin. (4) Sadece onu koşun: `python3 tests/e2e build/ansekai my_thing`.
+**Var olan bir e2e takımına test ekleme.** (1) Takım dosyasına `def test_my_thing():` yazın. `new_account`, `give_plan`, `create_game`, `game_detail`, `call`, `check("...")` kullanın. Her `check`'e neyi kanıtladığını söyleyen bir ad verin, çünkü hata olunca bu ad basılır. (2) `e2e/__main__.py` içindeki `PLAN`'a `Step(suite, suite.test_my_thing)` olarak kaydedin. Admin cookie'si ve gizli yol gerekiyorsa `needs="admin"` ekleyin (`test_setup` bunları verir). Network testlerinden önce koyun (network kurulumu her isteğin gördüğünü değiştirir). (3) Ağır ya da yavaşsa `named=True` ekleyin. (4) `e2e/groups.py` içinde bir gruba, üzerine kurulduğu testlerin yanına koyun: GitHub grupları yan yana işlerde oynatır ve bir test hiçbirinde değilse her koşu hemen durur. (5) Önce sadece onu koşun: `python3 tests/e2e build/ansekai my_thing`, sonra grubunu: `python3 tests/e2e build/ansekai group:money`.
 
 **Yeni takım dosyası ekleme.** `from harness import *` ile (gerekirse `clients`/`wire` ile) `e2e/my_suite.py` yazın, `__main__.py` içinde `import my_suite` yapın, `Step`'leri ekleyin. Sahte bir dış servis gerekiyorsa `alerts.py` (`start_receiver`, `environment`) ya da `billing.py` (`start_paddle`, `environment`) kalıbını kopyalayın: sahte bir daemon `ThreadingHTTPServer` başlatır, `environment()` ona işaret eden ek sunucu env'i döner, `main()` bunu birleştirir.
 
@@ -178,7 +181,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 ## 10. Açık noktalar
 
-- (unclear: CI'nın C++ birim testlerini `ctest` ile koşup koşmadığı; `backend-ci.sh` test adımında doğrudan `tests/e2e` çağırır ve `ctest` çağrısı yoktur.)
+- CI, C++ birim testlerini kendi başına koşmaz: `backend-ci.sh` sunucuyu, uçtan uca testlerin çalıştırdığı `office_log_test` ve `plan_store_test` ile birlikte derler ve `ctest` çağrısı yoktur. Diğerlerini push'tan önce sen koş.
 - (unclear: her takım dosyasında yıldızla içe aktarılan adlardan hangilerinin kullanılmadığı; part dosyaları bunu `accounts.py` için not eder.)
 
 ## Test kataloğu
@@ -348,6 +351,19 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 [bölüm 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2ejamspy--game-jamler)
 
+### `e2e/office_log.py`
+
+- `test_came_from`: Bir hesabın nereden geldiği: bağlantının etiketi şifreyle, Google üzerinden ve ön kayıtla; içine başka bir şey yazılamadığı ve başkasının okuyamadığı.
+- `test_log_steps`: `office_log_test`'i çalıştırır: tabloların listesi, değişiklik kaydının her adımı, her kaza, sonra yan yana yazarlar, kesintiler ve durmalar.
+- `test_undo`: Yanlış bir `DELETE` ve yanlış bir `UPDATE`, çalışan main'de satır satır geri alınır ve başka hiçbir şeye dokunulmaz.
+- `test_undo_shown`: 130 hesabı yanlış değiştiren bir `UPDATE`; aralarında aynı dakikada alınmış bir plan, bir limit ve bir yasak: bunlar ekrandadır; bir hata planları değiştirirken alınan bir plan da öyle. Herkese verilip geri alınan bir plan, planların geçmişinden de çıkar.
+- `test_undo_harm`: Geri gelmemesi gerekenler ve hiçbir şeyi geri getirememesi gerekenler.
+- `test_slow_log`: Kaydın bir adımı, bir isteğin sürebileceğinden uzun sürer: başka kimse bunu fark etmez.
+- `test_log_server`: Kaydın çevresindeki sunucu: yedek, öldürülme, migration, eski sürüm, yazılamayan ve karşılaştırılmayan bir satır, yer kalmaması, kayıt istenmemesi, node.
+- `test_log_of_the_run`: Koşunun yaptığı her şey main'inin kaydındadır ve hiçbir an bir şey eksik değildi.
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2eoffice_logpy--değişiklik-kaydı-ve-bir-bağlantının-etiketi)
+
 ### `e2e/plans.py`
 
 - `test_plan_store`: Plan tablosunun her değişikliği, reddettiği her kelime ve aynı andaki değişiklikler.
@@ -469,6 +485,30 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_new_games`: Hangi sunucular yeni oyun kabul eder: kurulumun cevabı, anahtar ve onu kimin çevirebileceği, açık sunucusu olmayan bir bölge ve ağ; panel, jam'ler, programlar ve asistanlar için; sunucusu tam kapatılırken yapılan bir oyun ve ağın kendiliğinden geri getirdiği bir sunucu.
 
 [part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2enew_gamespy--hangi-sunucular-yeni-oyun-kabul-eder)
+
+### `e2e/office.py`
+
+Kök anahtarı, bir main'i ve node'ları olan, veritabanlarını testlerin kopyaladığı, sildiği ve geri koyduğu ayrı bir ağ.
+
+- `test_office_papers`: main'in başka bir makine olduğunu kim söyleyebilir. Başka her anahtarla yapılan, başka bir ağın ya da main'in olan, değiştirilmiş ya da daha eski kağıtlar hiçbir şeydir; doğrusu main'i kapatır, yeniden başlayınca da kapalı kalır ve bir node yalnızca ondaki anahtarla emir alır.
+- `test_office_restore`: bir main ölür ve daha eski bir kopyadan geri gelir. Yanlış ya da eksik bir kağıt hiçbir şeyi değiştirmez, ikinci bir çalışma da. Paddle önce yoktur ve hiçbir ücret alınmaz; sonra hiçbir hafta iki kez ödenmez, kopyadan beri gelen müşteriler, oyunlar, engeller ve silmeler yeniden bilinir. Kopyadan önce kapatılmış bir hesap, bir node ve Paddle onu hâlâ bilse de kapalı kalır. Eski makine kapalı kalır, listesi adı verilen tek bir hesabı şifresiz ve daha düşük bir limiti geri getirir, bakiyeyi ve o zamandan beri kapatılmış bir hesabı adıyla söyler.
+- `test_office_late_events`: kopyadan saatler önce yapılmış ama Paddle'ın ancak sonra söyleyebildiği bir ödeme, main listeyi beklerken yeniden gelen webhook'lar, satın alıp kaybolan ve yeniden kaydolan biri: hiçbir şey kaybolmaz, hiçbir şey iki kez sayılmaz. Olayları okuyamayan bir anahtar söylenir, artık okuyabildiği de bir tur sonra.
+- `test_office_own_name`: diğer bütün sunucular da gitmiştir, yani eski makineye söyleyebilecek kimse yoktur. Kağıdı, yeni makineye götüren kendi adında duyar ve biter.
+- `test_office_cut_off`: kimseyi ya da ağının yarısını duymayan bir main kimseden ücret almaz; aynı diske sahip iki makine de almaz; yalnızca bağlantısı kopmuş olan, bir node yeni main'i bilince biter.
+- `test_office_alone`: kök anahtarı olmayan tek bir sunucu. Elle geri konan veritabanı fark edilir ve hiçbir hafta iki kez ödenmez. Başka bir makinede sunucunun daha sonraki ömrü olur ve önceki makine durur.
+- `test_office_late_server`: kopyadan sonra katılmış bir sunucunun adı yazılır ve kendiliğinden anahtar almaz; bir kodla yeniden katılır ve oyunları geri gelir.
+- `test_office_node`: kopyadan gelen bir node ve `E2E_OLDER_NODE` varsa geri gelen bir main'in yanında daha eski sürümden gerçek bir node.
+- `test_office_signed_out`: biri bir node'un anahtarlarını götürmüştür. Admin o ad için yeni bir kod yapana kadar geçerlidirler, ondan sonra hiçbir işe yaramazlar. Node o kodla katılır ve oyunları üzerindedir.
+- `test_office_slow_node`: bir node'un yerindeki biri kopyadan geldiğini söyler ve oyunlarını tek tek ya da dolu sayfalarla yavaşça anlatır. Main yine de herkese zamanında sorar.
+
+[part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2eofficepy--kopyadan-geri-gelen-bir-main)
+
+### `e2e/way_back.py`
+
+- `test_files_in_copies`: Oyuncu dosyalarının kilitli bir kopyaya giden ve boş bir depoya dönen yolu, gerçek `deploy/scripts/copies.py` ve gerçek programla: onları root'tan başka kimse okumaz, bir paket onlar hakkında bir şey söylemez, silinen biri anahtarını kaybeder, başka bir sunucu yalnızca imzalananı ve sığanı alır, her gece her şeyi yeniden yazan bir hesap başkasının yerini doldurmaz, bir indeks paketlerinde olandan çoğunu adlandıramaz, yanlış bir dosya ya da satır diğerlerini engellemez.
+- `test_two_of_one_server`: Tek bir sunucu olan iki makine. Daha sonraki ömür sürer, diğeri durur; sunucunun anahtarı olmadan kimse onu durduramaz, ve root sunucunun orada olmadığını söylüyorsa hiçbir şey başlamaz.
+
+[part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2eway_backpy--bir-sunucunun-başka-bir-makinede-geri-gelmesi-için-gerekenler)
 
 ### `e2e/oauth.py`
 
@@ -654,7 +694,7 @@ ScyllaDB'si olmayan bir ağın sunucularında hesapların ne kullandığı. Koş
 - `test_use_that_waited`: Hiçbir şey söylemeyen bir sunucu ödemeler kapalıyken de fark edilir. Onlar kapalıyken ya da sandbox'ta gelip bekleyen, geçirilince ücretsizdir; şimdiki kullanım ücretlendirilir.
 - `test_first_day`: Eski sürümdeki bir üye bir şey söylemez, uyarı onu ve neyin eksik olduğunu söyler. Güncellenince o zamana kadar kullandığı ücretsizdir, sonra gelenin fiyatı vardır.
 - `test_made_up_use`: Yanlış ellerdeki bir üye: orada oyunu olmayan hesaplar, başkalarının satırları, gelecekten ve eski satırlar, fazlası, bir sel, olmayan bölgeler. Adminin bekleyenler hakkında verdiği karar. Her şeyi ne zamana kadar söylediği ne geri ne ileri gider, geri aldığı yer açmaz ve onun adıyla gelen biri sıfırdan başlar.
-- `test_main_out_of_a_copy`: Bir kopyadan dönen main için `deploy/README.md`'deki SQL, kopya yapıldıktan sonra çıkarılmış bir sunucuyu dışarıda tutar.
+- `test_main_out_of_a_copy`: Main'in kopyası yapıldıktan sonra çıkarılmış bir sunucu, o kopyada yine üyedir. İlk açılıştan önce çıkarılmış diye yazılınca dışarıda kalır.
 - `test_back_to_before`: Main'in kullanımını, onu yalnızca adsız bilen bir sürüme teslim eden `release.sh` SQL'i ve yeniden ileri gidiş.
 - `test_new_name`: Main başka bir ad alır ve geri döner, önceki sürümün bıraktığı satırlardan. Hiçbir şey iki kez sayılmaz.
 
@@ -746,6 +786,10 @@ ScyllaDB'si olmayan bir ağın sunucularında hesapların ne kullandığı. Koş
 - `a_value_keeps_the_time`: Kodun bir değerini JSON'a çevirmek kodun süresiyle biter.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestscode_testcpp--zamanında-biten-kod-gövdeler-ve-adımlar)
+
+### `office_test.cpp`
+
+`office/rules` kuralları ve hangi ödemenin hangi ücret olduğu (`billing/catch_up`): neyin kağıt olmadığı, aynı diske sahip iki makine, bir ağın iki yarısının asla aynı anda ücret alamaması, iki sunucunun sahiplendiği oyunlar, bir satırın sözlerindeki ay.
 
 ### `crashes_test.cpp`
 

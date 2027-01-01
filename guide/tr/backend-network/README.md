@@ -17,6 +17,7 @@ Bir Ansekai kurulumu bir **server**'dır (sunucu). Birkaç sunucu bir **network*
 5. **Biçim numarası** (`protocol.cpp`): sunucudan sunucuya mesajların sürümü; farklı build'deki sunucular güncelleme sırasında konuşabilsin diye.
 6. **Releases** (`releases.cpp`): her üye en yeni imzalı release'ini (manifest, anahtarlar, paket) verir; bir node main'den "bu release'i al" emrini kabul eder.
 7. **Kilitli kopyalar** (`copies.cpp`): her sunucu üyelere kendisinin `ansekai-backup`'ın kilitleyip imzaladığı kopyalarını verir, başka bir şey vermez.
+8. **Aynı anda tek ömür** (`life.cpp`): başka bir makinede geri getirilmiş bir sunucuyu eskisi bulur ve durur.
 7. **Rollouts ve updating** (`rollouts.cpp`, `updating.cpp`): main node'ları önce bir canary, sonra dalgalar halinde gezer ve her birinden en yeni release'i almasını ister. Güncellenmek üzere olan sunucu yeni oda açmayı bırakır ve eski odaları bir son tarihte (deadline) kapatır.
 
 ## Nerede durur
@@ -52,6 +53,7 @@ Karşına çıkacak kelimeler: **plugin** geliştiricinin yüklediği Luau beti�
 | `include/ansekai/network/quic_client.hpp` | `quic::Client`, `kAlpn`, bir çağrının imzalı başının sabitleri | [bölüm 1](part-1.md#backendincludeansekainetworkquic_clienthpp--bir-üyeye-quic-istemcisi-uygulama-quic_clientcpp-başka-bir-bölüm) |
 | `include/ansekai/network/releases.hpp` | release route'ları | [bölüm 1](part-1.md#backendincludeansekainetworkreleaseshpp--release-routeları-uygulama-releasescpp) |
 | `include/ansekai/network/copies.hpp`, `src/network/copies.cpp` | bu sunucunun kilitli kopyalarını veren route'lar | [bölüm 3](part-3.md#backendsrcnetworkcopiescpp--kilitli-kopyaları-veren-routelar) |
+| `include/ansekai/network/life.hpp`, `src/network/life.cpp` | bu makine hâlâ sunucu mu, kendi adında sorulur | [bölüm 3](part-3.md#backendsrcnetworklifecpp--bu-makine-hâlâ-sunucu-mu) |
 | `include/ansekai/network/rollouts.hpp` | rollout döngüsü ve admin route'ları | [bölüm 1](part-1.md#backendincludeansekainetworkrolloutshpp--releaseleri-nodelara-taşımak-uygulama-rolloutscpp) |
 | `include/ansekai/network/updating.hpp` | `State`, updating fonksiyonları | [bölüm 1](part-1.md#backendincludeansekainetworkupdatinghpp--bu-sunucu-güncelleniyor-durumu-uygulama-updatingcpp) |
 | `src/network/gossip.cpp` | UDP hata dedektörü, üyelik haberleri, haberdeki sertifikalar, replay koruması | [bölüm 1](part-1.md#backendsrcnetworkgossipcpp--gossip-döngüsü-udp-üzerinden-swim-benzeri-üye-izleyici) |

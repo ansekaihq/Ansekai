@@ -118,7 +118,11 @@ Releases and updates (paths on disk)
 - `releases_path`: the release packages this server has. Members take them from here.
 - `release_state_path`: what `release.sh` installed here (its manifest and the sequences it saw).
 - `copies_path`: the locked copies of this server that `ansekai-backup` leaves for the members that keep them.
+- `copy_token_path`: the token `ansekai-backup` writes while it reads the files of the store.
+- `root_path`: where root says that this machine isn't the server now (`restoring`, `moved`).
+- `life_check_seconds`: how often this server asks its own name whether it lives on another machine by now.
 - `release_keys_path`: the list of release keys, signed with the root key.
+- `root_key_path`, `office_path`, `office_check_seconds`: the public half of the root key, the file that counts what the main did with money, and how often a main asks the others.
 - `update_path`: `release.sh` asks for an update here, and this server tells how many rooms are left.
 - `os_updates_path`: `ansekai-os-check` writes how many security updates of the system wait here.
 - `members_path`: the addresses of the other members. `ansekai-firewall` opens gossip and member calls to those addresses only.
@@ -322,7 +326,7 @@ Environment variable, default, and rule for each setting:
 - `ITCH_URL` -> `itch_url`, `https://itch.io`. The tests point it at an itch.io of their own.
 - `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY` (empty), `ANSEKAI_TLS_PORT` (4443).
 - `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600, `ANSEKAI_FILE_CHECK` 86400: all at least 1. `ANSEKAI_KEEP_DELETED` 172800: 0 lets the bytes of a deleted file go with the next sweep.
-- `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_COPIES_PATH` (`/var/backups/ansekai-out`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
+- `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_COPIES_PATH` (`/var/backups/ansekai-out`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_ROOT_KEY` (`/etc/ansekai/root.pub`), `ANSEKAI_OFFICE_FILE` (`/var/lib/ansekai/office.json`), `ANSEKAI_OFFICE_CHECK` (60), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
 - `ANSEKAI_UPDATE_EMPTY` 600 (at least 1), `ANSEKAI_ROLLOUT_CHECK` 15 (at least 1).
 - `ANSEKAI_METRICS_TOKEN`, `ANSEKAI_FRONTEND_SECRET`: empty.
 - `ANSEKAI_SETUP_TOKEN` -> `setup_token`, empty: the setup asks for no code then.

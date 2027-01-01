@@ -56,7 +56,7 @@ Migrations:
 ```
 sorted *.sql files not in schema_migrations -> none: done, no lock
 pg_try_advisory_lock(7262341), again every 2 s -> CREATE TABLE IF NOT EXISTS schema_migrations -> the list again
- -> BEGIN; execute(file); INSERT name; COMMIT   (any exception: ROLLBACK, rethrow)
+ -> BEGIN; execute(file); triggers of the log of changes for new columns; INSERT name; COMMIT   (any exception: ROLLBACK, rethrow)
  -> pg_advisory_unlock
 ```
 
@@ -97,6 +97,7 @@ The module writes no other files.
 - `commit()` throws (`25P02`) when a statement of the transaction failed before, also when the code caught that error.
 - A failed migration rolls back its file, rethrows, and leaves the advisory lock until the connection closes.
 - A migration that needs a table somebody else holds, like the nightly backup, waits 3 s for it (`lock_timeout`), lets the others through and tries again, 24 h at the start of a server and half an hour as a step of a release. PostgreSQL ends the statement of a server that is gone within 5 s.
+- A file that takes a column away, or gives it another type, while a trigger of the [log of changes](../office/ARCHITECTURE.md) names it (`2BP01`, `0A000`) runs once more with those triggers out of the way. They are made again in the same transaction. A log that can't follow is no reason to stop a migration.
 - A server with nothing to run waits for no lock, so the release before opens while or after a newer one changed the database.
 
 ## Security boundaries

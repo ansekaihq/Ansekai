@@ -1,4 +1,4 @@
-# backend-network — part 3: quic_client.cpp, releases.cpp, copies.cpp, rollouts.cpp, updating.cpp
+# backend-network — part 3: quic_client.cpp, releases.cpp, copies.cpp, life.cpp, rollouts.cpp, updating.cpp
 
 ## What this part is
 
@@ -265,9 +265,23 @@ Registers: `GET /api/network/release` (Blocking), `POST /api/network/release/tak
 Every night `ansekai-backup` leaves a copy of this server in `config.copies_path`, locked for the key of the owner: `<number>.age`, what is said of it in `<number>.json`, and its signature. The servers that keep copies ask here every hour (`ansekai-copies`). This server can't open a copy, change one or make one, and what it says isn't believed: the one that asks checks the signature with a key it got from the owner.
 
 - `is_number(text)`: ten digits and nothing else. A name that is only digits can't leave the folder.
-- `refused(request, what, rule)`: 403 `wrong_key` without the network key, 429 with `retryAfter` for an address that asks more often than a member needs. The key is on every member, so one that was broken into is held back like that.
+- `is_pack(text)`: 64 letters of a hash in hex, the name of a pack.
+- `refused(request, what, rules)`: 403 `wrong_key` without the network key, 429 with `retryAfter` for an address that asks more often than a member needs. The key is on every member, so one that was broken into is held back like that.
 - `list(request, folder)`: `GET /api/network/copies`, `{"copies": [{"copy": "<text>", "signature": "<hex>"}]}`, the newest first. The text goes byte for byte, the signature is over exactly that. A label over 4 KB, one without its signature or one that is no JSON is left out. A server without copies answers with an empty list.
-- `file(request, context, folder)`: `GET /api/network/copies/file?number=`, the locked file as a stream (`http::stream_file`). 400 `invalid_copy` for anything but a number, 404 `no_copy`, and `busy` while the address or everybody together takes as many as allowed; the place is given back when the answer is over or its connection went.
+- `file(request, context, folder, ending)`: `GET /api/network/copies/file?number=`, the locked file, and `GET /api/network/copies/files?number=`, the list of the packs with its files of players. 400 `invalid_copy` for anything but a number.
+- `pack(request, context, folder)`: `GET /api/network/copies/pack?name=`, one of those packs. Many copies name the same one, so a member takes each once.
+- `give(request, context, path)`: any of them as a stream (`http::stream_file`). 404 `no_copy`, and `busy` while the address or everybody together takes as many as allowed; the place is given back when the answer is over or its connection went.
+
+### `backend/src/network/life.cpp` — is this machine still the server
+
+A server that was brought back out of a copy, or moved, exists on two machines once the old one gets its power back. Both have its name and its keys, and each would take the saves of players. `ansekai --after-restore` writes the second it happened into `site_settings.life` of the new one. So the later life is the server.
+
+- `set_aside(config)`: is there a folder `restoring` or `moved` in `config.root_path`. Asked first of all in `main`, then the process ends with `kOver` (78) and the database isn't touched.
+- `life_at(url, settings)`: asks one address for `GET /api/network/life`, 5 seconds and 8 KB at most, without following a redirect. The life counts only when it is signed with the key of this server itself (`signed_text`: network, name and life), else it is 0. The paper in the answer goes to `office::papers::hear`: a main that came back out of a copy has other keys than the machine before it.
+- `moved_on()`: asks the name of this server, and port 4443 of it as well for a site behind Cloudflare. A later life than the own one is written to the log in one sentence. True as well when a paper closed this main.
+- `over(database)`: reads the own life and asks once. `main` calls it after the network is loaded and before billing, mails and ports.
+- `run(stop, every)`: asks again and again and sends this process a SIGTERM, so rooms end and what waits is written like at any stop. systemd starts it once more, and that start ends in `over`.
+- `add_routes`: the answer for whoever asks, with the highest paper this server knows. None of it is secret, and the signature says nothing but the life.
 
 ### `backend/src/network/rollouts.cpp` — the main's loop that takes a release to the nodes
 
@@ -427,6 +441,9 @@ Moves the deadline sooner. Called by the admin routes in `network.cpp`. Returns 
 | `kKeyHeader` | `X-Ansekai-Network-Key` | header with the network key for release routes |
 | `kPieceBytes` (`http/file_stream.cpp`) | 256 KiB | one read of a package or a copy |
 | `kListsOfAddress`, `kFilesOfAddress` | 240, 30 an hour | what one address asks of the locked copies |
+| `kPacksOfAddress`, `kPacksOfAll` | 600, 2000 a day | packs with files of players for one address and for all together |
+| `ANSEKAI_LIFE_CHECK` | 60 s | how often a server asks its own name for its life |
+| `ANSEKAI_ROOT_PATH` | `/etc/ansekai` | where root leaves the folders `restoring` and `moved` |
 | `kDownloadsOfAddress`, `kDownloads` | 2, 16 | copies that go out at once, to one address and to all |
 | `ANSEKAI_COPIES_PATH` | `/var/backups/ansekai-out` | `config.copies_path` |
 | `kSteadyChecks` | 30 | checks in a row gossip shows a node on the release before it counts as done |

@@ -16,19 +16,23 @@ Detail per symbol: [guide/en/backend-root/part-1.md](../guide/en/backend-root/pa
 ```
 block SIGTERM/SIGINT
   -> load_env_file, load_config, set_frontend_secret
+  -> network::life::set_aside   (ends here while /etc/ansekai/restoring or /etc/ansekai/moved is there)
+  -> office::papers::configure
   -> read_release, updating::configure, network::configure
   -> curl_global_init
   -> watchdog thread
-  -> db::configure, wait_for_database, run_migrations
-  -> site::load, network::start, homes::load, configure(billing, alerts, operations, metrics)
+  -> db::configure, wait_for_database
+  -> office::papers::start   (asks the other servers; another one is the main: serve_closed, nothing but 503)
+  -> run_migrations
+  -> site::load, network::start, network::life::over, homes::load, office::round::begin, configure(billing, alerts, operations, metrics)
   -> crashes::watch   (whose code ran when the server died before)
   -> scylla::start, storage::open, cache::open
   -> SessionTable, http::Server, routes, set_forward, set_sockets
   -> data::leases::load, rooms::forget_lost   (before the first port opens)
   -> link::Server + thread, optional webtransport, peers tcp/quic
-  -> jobs: usage sharing, homes, rollouts, gossip
+  -> jobs: usage sharing, homes, rollouts, office, gossip
   -> loops::resume
-  -> jobs: billing, operations, jams, mail, game mail, mails over Amazon, alerts, metrics, status, telegram, rooms net, remote data, watch, files, cache
+  -> jobs: billing, operations, jams, mail, game mail, mails over Amazon, alerts, metrics, log of changes, status, telegram, life, rooms net, remote data, watch, files, cache
   -> ticker thread, signal thread
   -> server.run()  (blocks)
 ```
@@ -68,7 +72,7 @@ SIGTERM -> signal thread
 
 ## Threads and locks
 
-`main` thread runs `server.run()`. Threads (std::jthread): watchdog, link, webtransport (if created), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, jams, mail (it starts four senders of its own), game mail (`game_mail::run`: it has 72 threads for mail servers, 6 for mails from addresses of ours, of which a node uses 2, a clock and a cleaner of its own), mails over Amazon (`game_mail::post::run`: it looks after them on the main and has a thread that hears what became of them; on a node and without the SES settings it ends at once), alerts, metrics, status, telegram, rooms, remote_data, watch, the files (`storage::run`), the cache (`cache::run`), ticker, signal. They are kept by `background()`. Only the ticker and the game mail are joined, in the stop sequence. Threads taking `std::stop_token` end when asked; the others (link, peers, webtransport, gossip) are not stopped by token and die with `std::_Exit`. Signals are blocked in every thread except the signal thread (it uses `sigwait`). The ticker waits on a local `condition_variable_any` so it wakes at once on a stop request. The ticker is joined before the final write so the two never run together. The module has no other locks of its own. Each thread gets its own database connection through `db::thread_connection()`.
+`main` thread runs `server.run()`. Threads (std::jthread): watchdog, link, webtransport (if created), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, office, gossip, billing, operations, jams, mail (it starts four senders of its own), game mail (`game_mail::run`: it has 72 threads for mail servers, 6 for mails from addresses of ours, of which a node uses 2, a clock and a cleaner of its own), mails over Amazon (`game_mail::post::run`: it looks after them on the main and has a thread that hears what became of them; on a node and without the SES settings it ends at once), alerts, metrics, the log of changes (`office::log::run`, only a main has one), status, telegram, life (`network::life::run`), rooms, remote_data, watch, the files (`storage::run`), the cache (`cache::run`), ticker, signal. They are kept by `background()`. Only the ticker and the game mail are joined, in the stop sequence. Threads taking `std::stop_token` end when asked; the others (link, peers, webtransport, gossip) are not stopped by token and die with `std::_Exit`. Signals are blocked in every thread except the signal thread (it uses `sigwait`). The ticker waits on a local `condition_variable_any` so it wakes at once on a stop request. The ticker is joined before the final write so the two never run together. The module has no other locks of its own. Each thread gets its own database connection through `db::thread_connection()`.
 
 ## Failure and recovery
 - Startup exception before the first port opens: prints `startup failed: ...`, returns `EXIT_FAILURE`. After that: prints `the server ends: ...` and leaves with `std::_Exit(EXIT_FAILURE)`, systemd starts it again at once.
@@ -95,7 +99,7 @@ SIGTERM -> signal thread
 
 ## How it is tested
 
-`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `game_mail_test.cpp`, `mail_pictures_test.cpp`, `docs_search_test.cpp`, `crashes_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, picture, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `office_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `game_mail_test.cpp`, `mail_pictures_test.cpp`, `docs_search_test.cpp`, `crashes_test.cpp`, `office_log_test.cpp` (needs a database, `e2e/office_log.py` runs it); and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, picture, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
 
 ## How to add or change
 

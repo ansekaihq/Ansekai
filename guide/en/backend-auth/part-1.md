@@ -52,7 +52,7 @@ The account record that is passed around everywhere. Fields: `id` (uuid text), `
 Result of `google_user`: `Done`, or `EmailTaken` (the e-mail already belongs to a password account; joining them would let that password into this account, so it is refused).
 
 #### Function declarations
-`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `admin_session`, `open_admin`, `lock_admin`, `close_access`, `right_password`, `session_user`, `delete_session`. Each is explained under `accounts.cpp` below.
+`normalize_email`, `clean_label`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `admin_session`, `open_admin`, `lock_admin`, `close_access`, `right_password`, `session_user`, `delete_session`. Each is explained under `accounts.cpp` below.
 
 ### `include/ansekai/auth/codes.hpp` — e-mail code API
 
@@ -127,6 +127,9 @@ Builds a `User` from a row with 8 columns in a fixed order (id, email, display_n
 
 #### `normalize_email(email)`
 Lowercases and sanity-checks an e-mail. Returns empty if: empty, longer than 254, no `@`, `@` first, no `.` after the `@`, ends with `.`, or contains whitespace/control chars. Else the lowercase copy. It is not a full e-mail validator on purpose. Callers: `routes.cpp`, `players/routes.cpp`, `site/site.cpp`. Example: `" A@b.com"` fails (space), `"A@B.com"` gives `"a@b.com"`.
+
+#### `clean_label(label)`
+The short name in the link somebody came with (`?from=news`). Gives it back when it has at most 32 characters and only letters a to z, digits and minus, else an empty text. Anybody can type one, so whatever else it was is no error and is kept nowhere. Callers: `register_user`, `google_start`, `create_user_hashed`, `google_user`, `pre_registrations.cpp`.
 
 #### `create_user(...)`
 Hashes the password (`hash_password` with no game, so it takes a panel slot) and calls `create_user_hashed`. No caller exists anywhere in the code (checked by grep), so it is unused today; sign-ups go through `create_user_hashed`.

@@ -16,7 +16,7 @@ proxy.ts (ara katman) ---> [admin]/<tab>/page.tsx (sunucu bileşeni)
       +----------+-----------+--------+---------+----------+----------+
       |          |           |        |         |          |          |
    setup kartları Network    Users   Observe   AdminMetrics  bölüm 2 sekmeleri  StoresBehind
- (alerts,email, +AdminServers                                (docs, incidents, operations
+ (alerts,email, +AdminServers, OfficeCard                    (docs, incidents, operations
   legal,payments, +AdminRollout                               +Revenue, plan-requests, plans,
   security)                                                   pre-registrations, Jams, Mail, GamePicker)
    landing sekmesi: AdminHero (video-file.ts) + bölüm editörü + PlanCards
@@ -71,7 +71,7 @@ dosya -> readVideo: bu tarayıcı oynatıyor mu, boyut, süre, ilk kare -> resim
                -> sahne listede durur, başka kimse görmez
 "kaydet"       -> POST /api/admin/hero {order, scenes} -> açılış sayfası gösterir, artık hiçbir sahnede olmayan dosyalar silinir
 ```
-Yoklama: `Network`/`AdminRollout` 3 sn, `Observe` 5 sn, `useDatabases` (her sunucunun hangi veritabanlarına ulaştığı) ve `ServerUseCard` (`admin-use.tsx`, hesapların sunucularda ne kullandığı) 15 sn, `AdminMetrics` 60 sn; hepsinde `active` bayrağı ya da `AbortController` var. `AdminMail` 2 sn'de bir sorar, ama yalnızca bir kontrol sürerken, ve kaybolan bir cevaptan sonra devam eder.
+Yoklama: `Network`/`AdminRollout` 3 sn, `Observe` 5 sn, `useDatabases` (her sunucunun hangi veritabanlarına ulaştığı) ve `ServerUseCard` (`admin-use.tsx`, hesapların sunucularda ne kullandığı) 15 sn, `OfficeCard` (`admin-office.tsx`, geri yüklemeden sonra main'in baktıkları ve adminin orada verdiği kararlar) 10 sn, `AdminMetrics` 60 sn; hepsinde `active` bayrağı ya da `AbortController` var. `AdminMail` 2 sn'de bir sorar, ama yalnızca bir kontrol sürerken, ve kaybolan bir cevaptan sonra devam eder.
 
 Oyunların mailleri için bizim adreslerimiz (`admin-mail.tsx`):
 ```
