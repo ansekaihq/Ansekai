@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # A copy of the database every night, the last 14 days stay
-# Files of the Storage module are in /var/lib/ansekai/storage, copy that folder to another machine as well
+# Files of players are in /var/lib/ansekai/storage and only in the locked copy, without one copy that folder to another machine as well
 # How it ended goes into backup.json, the server reads it and tells the admins of one that failed
 #
 # With the backup keys of the owner in /etc/ansekai/backup.pub, which restore.sh keys puts there, the database goes into a locked copy as well, with the
-# settings and the certificates of this server. The servers that keep it fetch it (ansekai-copies) and nobody but the owner opens it, neither a server
-# that keeps it nor this one. Without that file no such copy is made and nothing leaves this server
+# settings and the certificates of this server. The files of players lie beside it in packs, each is locked once and stays. The servers that keep them fetch
+# them (ansekai-copies) and nobody but the owner opens one, neither a server that keeps it nor this one. Without that file no such copy is made and nothing
+# leaves this server
 
 set -euo pipefail
 
@@ -75,7 +76,7 @@ fail_copy() { copy_why=$*; exit 1; }
 made() { find "$out" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sed -nE 's/^([0-9]{10})\..*/\1/p' | sort -rnu; }
 
 # The label goes first, nobody is offered half a copy
-drop() { rm -f "$out/$1.json" && rm -f "$out/$1.json.sig" "$out/$1.age"; }
+drop() { rm -f "$out/$1.json" && rm -f "$out/$1.json.sig" "$out/$1.age" "$out/$1.files"; }
 
 # The database that was just written, locked for the keys of the owner and signed by this server, ready for the ones that keep it
 lock_copy() {
@@ -122,11 +123,16 @@ lock_copy() {
         echo "the certificates of Caddy can't be read, the copy goes without them"
     fi
 
+    # The files of players that are new, after the dump: a file the dump names is still there, the bytes of a deleted one stay for two days
+    local files
+    half=$out/.part.$number
+    files=$("$COPIES" pack "$number" 2>>"$errors" 9>&-) || files="its files of players can't be locked: $(tail -n 1 "$errors" | head -c 200)"
+    [[ ! -e $half.files ]] || names+=(-C "$folder" files.index.gz)
+
     # What is said of it stands inside as well
     "$COPIES" label "$number" "$size" 9>&- >"$work/copy.json"
 
     # The dump comes from its own folder, the tar gives it the name that is looked for
-    half=$out/.part.$number
     (umask 077 && tar -c --owner=0 --group=0 --numeric-owner --transform 's|^ansekai-[0-9-]*\.dump$|ansekai.dump|' -C "$work" "${names[@]}" -C "$folder" "${file##*/}" 2>>"$errors" |
         "$AGE" -R "$ETC/backup.pub" -o "$half.age" 2>>"$errors") || fail_copy "it can't be locked"
     rm -rf "${work:?}"
@@ -139,13 +145,19 @@ lock_copy() {
     chown root:ansekai "$half".*
     chmod 640 "$half".*
     sync "$half".*
-    for name in age json.sig json; do mv -T "$half.$name" "$out/$number.$name"; done
+    for name in age files json.sig json; do [[ ! -e $half.$name ]] || mv -T "$half.$name" "$out/$number.$name"; done
 
     for last in $(made | tail -n +$((OUT_KEEP + 1))); do drop "$last"; done
 
     echo "wrote $out/$number.age, $(($(stat -c %s "$out/$number.age") / 1048576)) MB, only the backup keys of the owner open it"
-    copy_why=""
+    # The copy is good, and what is wrong with its files is told like one that failed: nobody looks for them before the day they are needed
+    : >"$errors"
+    copy_why=${files:+the database is in it, but $files}
 }
+
+# Of a server that is half brought back, or that moved away, a copy would be the newest one there is. The very last one of a server that moves is asked for
+[[ ! -e $ETC/restoring ]] || { why="this server is brought back out of a copy right now, it makes none before it runs"; exit 1; }
+[[ ! -e $ETC/moved || -n ${ANSEKAI_LAST_COPY:-} ]] || { why="this server moved to another machine, that one makes the copies now"; exit 1; }
 
 mkdir -p "$folder"
 chown root:root "$folder"
@@ -180,7 +192,8 @@ free=$(($(stat -f -c '%a * %S' "$folder")))
 
 # Renamed over the name once it is whole, a dump that failed leaves the last one. A table somebody holds locked fails it, tomorrow tries again
 part=$(mktemp "$folder/.part.XXXXXXXXXX")
-runuser -u postgres -- pg_dump --format=custom --lock-wait-timeout=10min ansekai >"$part" 2>"$errors" 9>&- || fail "pg_dump failed"
+# The lines of the log of changes stay here: what somebody deleted or changed must not leave with a copy, and a database out of a backup begins a new log
+runuser -u postgres -- pg_dump --format=custom --lock-wait-timeout=10min --exclude-table-data='office.log_*' ansekai >"$part" 2>"$errors" 9>&- || fail "pg_dump failed"
 sync "$part"
 mv "$part" "$file"
 part=""
@@ -192,6 +205,7 @@ if [[ -e $ETC/backup.pub ]]; then
     lock_copy
 else
     # Without a key nothing leaves, what waited for the others goes too
-    [[ ! -d $out ]] || find "$out" -mindepth 1 -maxdepth 1 -type f -delete
+    [[ ! -d $out ]] || find "$out" -mindepth 1 -delete
+    rm -f /var/backups/ansekai/files.index.gz /var/backups/ansekai/files.accounts.json
     echo "there is no backup key, so no copy of it leaves this server: restore.sh keys on your computer sets that up"
 fi

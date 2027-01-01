@@ -9,6 +9,9 @@ Before=ansekai-backend.service ansekai-panel.service ansekai-docs.service
 PartOf=ansekai-backend.service
 # Each start of the server comes here, also of one that keeps dying: a limit would end with the release that mends it left out
 StartLimitIntervalSec=0
+# restore.sh fills this machine or took the server away from it, then nothing of it starts here
+ConditionPathExists=!/etc/ansekai/restoring
+ConditionPathExists=!/etc/ansekai/moved
 
 [Service]
 Type=oneshot

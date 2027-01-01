@@ -56,6 +56,9 @@ package=$RELEASES/$(python3 -I -c 'import json, sys; print(json.load(open(sys.ar
 echo "release $(basename "$package" .tar.gz), $(du -h "$package" | cut -f1), to ${#servers[@]} servers"
 logs=$(mktemp -d)
 
+# What a server wrote, for this terminal and without its colors: somebody in it could draw over what stands here
+plain() { LC_ALL=C sed 's/\x1b\[[0-9;]*m//g' | LC_ALL=C tr -c '[:print:]\n\t' '?'; }
+
 # One server: copy the release and its keys, then the release.sh of the release itself installs it, so the tools match what they install
 # A user other than root, like admin on AWS, copies into a folder of its own and installs with sudo; every step needs the one before it
 ship() {
@@ -174,13 +177,13 @@ run_wave() {
             done_servers+=("${names[$index]}")
             echo "  ${names[$index]}: done"
             # What a new server needs next, with the code its setup page asks for
-            ! $new || sed '1,/== Done/d' "$logs/${names[$index]//[^a-zA-Z0-9.]/_}.log"
+            ! $new || sed '1,/== Done/d' "$logs/${names[$index]//[^a-zA-Z0-9.]/_}.log" | plain
             # Nobody but the owner may say whose copies are kept where, not this main either
             ! $new || [[ ! -e $ETC/backup.pub ]] || echo "No other server keeps its copies yet: once it joined, run restore.sh keys ${names[$index]} on your computer, the others of your list stay"
         else
             failed+=("${names[$index]}")
             echo "  ${names[$index]}: failed, the last lines:"
-            tail -n 8 "$logs/${names[$index]//[^a-zA-Z0-9.]/_}.log" | sed 's/^/    /'
+            tail -n 8 "$logs/${names[$index]//[^a-zA-Z0-9.]/_}.log" | plain | sed 's/^/    /'
         fi
     done
 

@@ -5,6 +5,9 @@ Description=Ansekai takes the release of its network, its rooms end first
 After=network-online.target postgresql.service ansekai-backend.service
 # Each start of the server comes here, also of one that keeps dying: a limit would end with the release that mends it left out
 StartLimitIntervalSec=0
+# restore.sh fills this machine or took the server away from it, then nothing of it starts here
+ConditionPathExists=!/etc/ansekai/restoring
+ConditionPathExists=!/etc/ansekai/moved
 
 [Service]
 Type=oneshot

@@ -6,6 +6,9 @@ Wants=network-online.target postgresql.service ansekai-release-check.service
 RequiresMountsFor=/var/lib/ansekai/storage
 # One that dies a few times in ten seconds is started again all the same, systemd would leave it down
 StartLimitIntervalSec=0
+# restore.sh fills this machine or took the server away from it, then nothing of it starts here
+ConditionPathExists=!/etc/ansekai/restoring
+ConditionPathExists=!/etc/ansekai/moved
 
 [Service]
 User=ansekai
@@ -16,6 +19,8 @@ EnvironmentFile=-/etc/ansekai/tls.env
 ExecStart=/opt/ansekai/src/Ansekai/backend/build/ansekai
 Restart=always
 RestartSec=2
+# Its name leads to another machine that is the server now, this one is the one of before
+RestartPreventExitStatus=78
 # A server that stops answering its own /api/health for this long is killed and started again
 WatchdogSec=60
 NotifyAccess=main

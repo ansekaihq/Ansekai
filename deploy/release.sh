@@ -844,6 +844,7 @@ confirm() {
 go_back() {
     local from first name bad
     local -a names silent=()
+    not_elsewhere
     from=$(installed)
     first=$(cut -d' ' -f2 "$STATE/accused" 2>/dev/null || true)
     first=${first:-$from}
@@ -855,6 +856,7 @@ go_back() {
     of_nobody
 
     for name in "${names[@]}"; do
+        knows_its_number "$name" || { echo "$name is from before a main had a number, it isn't for this one" >&2; continue; }
         if leave "$name" && { hand_back "$name"; restart; stands "$name"; }; then
             mark "$name"
             for bad in "${silent[@]}"; do unmark "$bad"; done
@@ -882,6 +884,18 @@ go_back() {
     put_back "$first" alone
     later
 }
+
+# A main that came back out of a copy has a number, and so has the one that took the place of this machine. A release from before the numbers would charge and give
+# orders without asking whether this machine still is the main, and charge what rests until Paddle was asked. A node may go back to one, it does neither. A
+# database that doesn't answer keeps nobody from going back
+knows_its_number() {
+    [[ ! -d $RELEASES/$1 || -f $RELEASES/$1/src/Ansekai/backend/migrations/220_office.sql ]] ||
+        [[ "$(network "SELECT s.role = 'main' AND (h.number > 1 OR h.charges_held OR EXISTS (SELECT 1 FROM office.papers)) FROM site_settings s, office.here h" || true)" != t* ]]
+}
+
+# The server ended because its name leads to another machine that is the server now (network/life.hpp). No release is to blame for that, and one from before a
+# server asks would run here beside it
+not_elsewhere() { [[ "$(of_server ExecMainStatus)" != 78 ]] || fail "this server runs on another machine now, this is the one of before and no release starts it again. Delete this machine, it still holds every secret of the server"; }
 
 # What accounts used on the main stands under its name since the release that has this migration, and beside it without what has a price in a row under no name. A
 # release from before it only knows that one: it would take the named row for another server, and what was used would be there once more on top of the plan. So
@@ -974,6 +988,8 @@ rollback() {
     previous=$(cat "$STATE/previous" 2>/dev/null || true)
     is_release "$previous" || fail "$from has no release before it, look at journalctl -u ansekai-backend"
     [[ $previous != "$from" ]] || fail "this server is on $previous already, the release before the last one"
+    not_elsewhere
+    knows_its_number "$previous" || fail "the main of this network came back out of a copy or a backup, and $previous doesn't know what that means: it would charge and give orders without asking whether this machine still is the main"
     machine_there || fail "no release answers without that, nothing was changed"
     rm -f "${STATE:?}/accused"
     TRIES=10 proves_itself "$from" || echo "$from doesn't answer now" >&2
@@ -1322,6 +1338,7 @@ announce() {
         [[ "$(field "$RELEASES/built.json" version 2>/dev/null || true)" != "$version" ||
             "$(count "$RELEASES/built.json" sequence)" -le "$(count "$RELEASES/latest.json" sequence 2>/dev/null || echo 0)" ]] ||
             fail "$version never ran on this server, install it here first: install.sh --package $RELEASES/built.json"
+        knows_its_number "$version" || fail "this main came back out of a copy, and a server on $version would obey the machine from before as well"
     fi
 
     sign_manifest "$version" "$RELEASES/ansekai-$version.tar.gz"
@@ -1746,6 +1763,13 @@ command=$1
 shift
 [[ $command != update || ${1:-} != --boot ]] || AWAY=10
 [[ $EUID -ne 0 ]] || own_state
+
+# This machine isn't the server now, restore.sh fills it or took the server away: whatever a timer, a start or somebody at the keyboard wants, nothing is
+# installed or started here. While it is filled the install itself is the one exception
+if [[ $command =~ ^(update|take|rollback|confirm|install|apply)$ ]]; then
+    [[ ! -d $ETC/moved ]] || fail "this server moved to another machine and doesn't run here any more"
+    [[ ! -d $ETC/restoring || $command == install || $command == apply ]] || fail "this server is being brought back out of a copy, restore.sh on the computer of the owner starts it"
+fi
 
 # What a script or a unit started writes to a file or to the journal and has no terminal to lose
 if [[ $EUID -eq 0 && $command =~ ^(update|install|apply|rollback|confirm)$ && "${1:-}" != --boot && -z ${ANSEKAI_LOGGED:-}${INVOCATION_ID:-} && ! -f /dev/stdout ]]; then

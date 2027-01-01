@@ -8,11 +8,101 @@ exec env PYTHONHOME=/usr "$here/python3" "$0" "$@"
 # A stand-in for the server in the test of the deploy: it answers health, keeps systemd's watchdog fed and plays the part of
 # an update like the real one: with a request it counts its rooms down and writes the status release.sh waits for
 # With --migrate it only says so in the database, and fails when its release brings a migration that doesn't run
-import http.server, json, os, socket, subprocess, sys, threading, time, urllib.parse
+# Its store is a folder with a file for each file of a player. Like the real one it gives them to ansekai-backup and takes them out of a copy, and prepares a
+# database that came back for its first start
+import hashlib, http.server, json, os, socket, subprocess, sys, threading, time, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # A release the main built has only the program there, its marks are with the migrations
 HERE = HERE if os.path.exists(os.path.join(HERE, "rooms")) else os.path.join(HERE, "..", "migrations")
+
+# A release from before servers gave their files away has neither those routes nor the migration that came with them
+KNOWS_FILES = os.path.exists(os.path.join(HERE, "..", "migrations", "224_life.sql"))
+
+STORE = os.environ.get("ANSEKAI_STORAGE_PATH", "/var/lib/ansekai/storage")
+TOKEN = "/run/ansekai-copy.token"
+RESTORING = "/etc/ansekai/restoring"
+
+
+def stored(bucket=None):
+    """The files in the store as (bucket, key, type): path, each has all three in its name"""
+    names = [name for name in os.listdir(STORE) if name.startswith("%5B")] if os.path.isdir(STORE) else []
+    return {tuple(json.loads(urllib.parse.unquote(name))): f"{STORE}/{name}" for name in names if bucket is None or json.loads(urllib.parse.unquote(name))[0] == bucket}
+
+
+def store(bucket, key, kind, data):
+    os.makedirs(STORE, exist_ok=True)
+    with open(f"{STORE}/{urllib.parse.quote(json.dumps([bucket, key, kind]), safe='')}", "wb") as file:
+        file.write(data)
+
+
+def sql(text):
+    url = next(line.split("=", 1)[1].strip() for line in open("/etc/ansekai/ansekai.env") if line.startswith("DATABASE_URL="))
+    return subprocess.run(["psql", "-X", "-q", "-tA", "-v", "ON_ERROR_STOP=1", "-d", url, "-c", text], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Objects(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        if not objects(self):
+            self.answer(404, b"{}")
+
+    def answer(self, status, body):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def objects(request):
+    """What only ansekai-backup asks for, with the token of root. False when it was asked for something else"""
+    url = urllib.parse.urlparse(request.path)
+    token = open(TOKEN).read() if os.path.exists(TOKEN) else ""
+    if not KNOWS_FILES or url.path not in ("/objects", "/objects/bytes") or len(token) != 64 or request.headers.get("Authorization") != f"Bearer {token}":
+        return False
+    query = {name: values[0] for name, values in urllib.parse.parse_qs(url.query).items()}
+    found = {key: (path, kind) for (_, key, kind), path in stored(query["bucket"]).items()}
+    if url.path == "/objects":
+        listed = [{"bucket": query["bucket"], "key": key, "size": os.path.getsize(path), "type": kind, "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest()} for key, (path, kind) in sorted(found.items())]
+        request.answer(200, json.dumps({"objects": listed, "next": ""}).encode())
+    elif query["key"] in found:
+        request.answer(200, open(found[query["key"]][0], "rb").read())
+    else:
+        return False
+    return True
+
+
+if sys.argv[1:] == ["--objects"]:
+    http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("ANSEKAI_PORT", "4000"))), Objects).serve_forever()
+
+if sys.argv[1:] == ["--put-objects"]:
+    written = 0
+    while line := sys.stdin.buffer.readline():
+        said = json.loads(line)
+        data = sys.stdin.buffer.read(said["size"])
+        assert hashlib.sha256(data).hexdigest() == said["sha256"], "a file that isn't what its line says"
+        store(said["bucket"], said["key"], said["type"], data)
+        written += 1
+    print(json.dumps({"ok": True, "written": written, "there": 0, "wrong": 0}))
+    sys.exit(0)
+
+if sys.argv[1:] == ["--after-restore"]:
+    # Once, whatever it is called: the number of runs stands in the database, a second one says that there was one before
+    run = json.load(open(f"{RESTORING}/restore.json"))
+    paper = json.load(open(f"{RESTORING}/paper.json")) if run["kind"] == "main" else {}
+    before = sql("SELECT count(*) FROM stub_restored") if sql("SELECT to_regclass('stub_restored') IS NOT NULL") == "t" else "0"
+    sql(f"CREATE TABLE IF NOT EXISTS stub_restored (kind TEXT, name TEXT, copy TEXT, number TEXT); INSERT INTO stub_restored VALUES ('{run['kind']}', '{run['name']}', '{run['copy']}', '{paper.get('number', '')}'); UPDATE site_settings SET life = GREATEST(life + 1, {int(run['at'])})")
+    print(json.dumps({"ok": True, "did": [{"kind": "number", "number": paper["number"]}] if paper else [{"kind": "came_back"}] if before == "0" else [{"kind": "before"}],
+                      "byHand": [{"kind": "closed" if paper else "players", "copyAt": run["copyAt"], "days": 3}] if run["kind"] != "move" else []}))
+    sys.exit(0)
+
+if sys.argv[1:] == ["--office"]:
+    print(json.dumps({"number": 1, "name": "", "paper": None, "closed": False, "why": ""}))
+    sys.exit(0)
 
 if len(sys.argv) > 1:
     wrong = sys.argv[1] != "--migrate" or os.path.exists(os.path.join(HERE, "migrate-fails"))
@@ -74,12 +164,20 @@ def update_loop():
 # The locked copies of this server like the real one gives them, for the key of the network. The test makes it lie with a file that says how
 COPIES = "/var/backups/ansekai-out"
 LIE = os.path.join(UPDATE, "..", "lie.json")
-KEY = "ansekai-net:test:secret"
+KEYS = ("ansekai-net:test:secret", "ansekai-net:0123456789ab:secret")
 
 
-class Handler(http.server.BaseHTTPRequestHandler):
+class Handler(Objects):
+    protocol_version = "HTTP/1.0"
+
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
+
+        if objects(self):
+            return
+
+        if url.path.startswith("/objects"):
+            return self.answer(404, b"{}")
 
         if url.path.startswith("/api/network/copies"):
             return self.copies(url)
@@ -95,15 +193,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
         told = {name: self.headers.get(f"X-Ansekai-{name}") for name in ("Client", "Frontend")}
         self.wfile.write(json.dumps(told if self.path == "/api/docs" else {"ok": True}).encode())
 
+    def do_POST(self):
+        # The setup page of a node that joins again: only this machine with the secret of its pages and the code of the install, and a code the main made
+        said = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        known = dict(line.strip().split("=", 1) for line in open("/etc/ansekai/ansekai.env") if "=" in line and not line.startswith("#"))
+        good = (self.path == "/api/setup" and self.headers.get("X-Ansekai-Frontend") == known["ANSEKAI_FRONTEND_SECRET"] and said["token"] == known.get("ANSEKAI_SETUP_TOKEN", "")
+                and said["role"] == "node" and said["code"] == "a good code")
+        if good:
+            sql("UPDATE site_settings SET setup_done = true, network_secret = 'secret'")
+        self.answer(201 if good else 403, b"{}" if good else b'{"error": "wrong_join_code"}')
+
     def copies(self, url):
         lie = json.load(open(LIE)) if os.path.exists(LIE) else {}
         status, body = 403, b"{}"
 
-        if self.headers.get("X-Ansekai-Network-Key") == KEY:
+        if self.headers.get("X-Ansekai-Network-Key") in KEYS:
             status = 200
+            query = {name: values[0] for name, values in urllib.parse.parse_qs(url.query).items()}
 
-            if url.path.endswith("/file"):
-                body = open(lie.get("file") or f"{COPIES}/{int(urllib.parse.parse_qs(url.query)['number'][0])}.age", "rb").read()
+            if url.path.endswith(("/file", "/files", "/pack")):
+                path = f"{COPIES}/packs/{os.path.basename(query['name'])}" if "name" in query else f"{COPIES}/{int(query['number'])}.{'files' if url.path.endswith('/files') else 'age'}"
+                path = lie.get(url.path.rsplit("/", 1)[1]) or path
+                known = os.path.exists(path) and (KNOWS_FILES or url.path.endswith("/file"))
+                status, body = (200, open(path, "rb").read()) if known else (404, b"{}")
             else:
                 numbers = sorted((name[:-5] for name in os.listdir(COPIES) if name.endswith(".json") and name[0] != "."), reverse=True) if os.path.isdir(COPIES) else []
                 body = json.dumps({"copies": [{"copy": open(f"{COPIES}/{number}.json").read(), "signature": open(f"{COPIES}/{number}.json.sig", "rb").read().hex()} for number in numbers]})
@@ -121,9 +233,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body[index:index + 1])
             time.sleep(1)
 
-    def log_message(self, *args):
-        pass
-
 
 if HEALTHY:
     threading.Thread(target=update_loop, daemon=True).start()
@@ -132,6 +241,10 @@ if HEALTHY:
     print(f"stub listening on {PORT}, {ROOMS} rooms", flush=True)
     server.serve_forever()
 else:
+    # Its name leads to another machine that is the server now, the real one asks for that at its start
+    if open(os.path.join(HERE, "broken")).read().strip() == "elsewhere":
+        sys.exit(78)
+
     # A broken release: it never answers, the health check sends the server back
     print("stub of a broken release", flush=True)
 

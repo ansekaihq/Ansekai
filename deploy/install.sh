@@ -69,6 +69,8 @@ local_certs=false              # Certificates of Caddy's own CA instead of Let's
 
 take_ports=false               # Stop a web server that holds 80 and 443, only when asked, never remembered
 now=false                      # A release installs without letting the rooms end first, only when asked, never remembered
+filling=false                  # restore.sh fills this machine with a server out of its copy: everything is installed and nothing starts, the database isn't there yet
+[[ ! -d $ETC/restoring ]] || filling=true
 update_caddy=false             # Caddy from its own repository, asked once: the repository stays and a release carries it to the others
 mode=source                    # source builds here, release builds once and installs the package, package installs one, build only builds
 manifest=""
@@ -178,7 +180,7 @@ masked() { [[ "$(systemctl is-enabled "$1" 2>/dev/null || true)" == masked* ]]; 
 turn_on() {
     local unit
     local -a now=()
-    [[ $1 != --now ]] || { now=(--now); shift; }
+    [[ $1 != --now ]] || { $filling || now=(--now); shift; }
 
     for unit in "$@"; do
         ! masked "$unit" || { echo "$unit is masked, it stays off"; continue; }
@@ -189,6 +191,7 @@ turn_on() {
 
 start_anew() {
     ! masked "$1" || { echo "$1 is masked, it stays off"; return 0; }
+    ! $filling || [[ $1 == ansekai-guard ]] || return 0
     systemctl reset-failed "$1" 2>/dev/null || true
     systemctl restart "$1"
 }
@@ -336,6 +339,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ $EUID -eq 0 ]] || fail "run as root"
+[[ $mode == build || ! -d $ETC/moved ]] || fail "this server moved to another machine and doesn't run here any more. restore.sh move <its name> --back on your computer takes it back"
 # Before anything is written: the settings of the next release around the one that stays would fit neither
 [[ $mode != release && $mode != package || ! -f $ETC/hold-release ]] || fail "$ETC/hold-release is there, this server keeps its release: take the file away first"
 [[ $mode == build || -n "$domain" && -n "$email" ]] || fail "--domain and --email are needed the first time"
@@ -1107,10 +1111,10 @@ if $firewall; then
 fi
 
 say "Certificate"
-# Caddy gets it once the domain points here, the game ports start with it
-for _ in $(seq 1 36); do
+# Caddy gets it once the domain points here, the game ports start with it. The name of a server that is brought back still leads somewhere else
+for _ in $(seq 1 "$($filling && echo 1 || echo 36)"); do
     /usr/local/sbin/ansekai-sync-certs 8>&- && break
-    sleep 5
+    $filling || sleep 5
 done
 
 [[ -f "$ETC/tls.env" ]] || echo "no certificate yet: check that $domain points to this server, ansekai-certs.timer tries again every hour"
@@ -1122,6 +1126,14 @@ for unit in ansekai-backend ansekai-panel ${docs:+ansekai-docs}; do
     start_anew "$unit" || [[ $mode == release || $mode == package ]] || fail "$unit doesn't start, look at journalctl -u $unit"
 done
 turn_on --now ansekai-certs.timer ansekai-backup.timer ansekai-copies.timer
+
+# The first start has the check of the release then, like after a power cut in the middle of an install
+if $filling; then
+    unchecked=false
+    say "Done"
+    echo "everything is installed and nothing was started: restore.sh brings the database and the files, then the server starts"
+    exit 0
+fi
 
 # A release that doesn't answer goes back to the one before, the server never stays down on a bad release
 if [[ $mode == release || $mode == package ]]; then
