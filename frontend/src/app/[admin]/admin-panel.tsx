@@ -31,6 +31,7 @@ import { AdminMetrics } from "./admin-metrics";
 import { AdminSecurity } from "./admin-security";
 import { AdminPayments } from "./admin-payments";
 import { Revenue } from "./revenue";
+import { OfficeCard } from "./admin-office";
 import { AdminRollout } from "./admin-rollout";
 import { AddServer, DatabasePills, Rests, ScyllaLogin, useDatabases } from "./admin-servers";
 import { ServerUseCard } from "./admin-use";
@@ -82,6 +83,7 @@ type Account = {
   games: number;
   deletedGames: number;
   gift: { plan: string; endsAt: string } | null;
+  from: string; // The label of the link it signed up with, empty when there was none
 };
 
 type AccountMenu = { account: Account; x: number; y: number };
@@ -177,7 +179,7 @@ function AccountActions({ menu, words, onClose, onGift, onCancelPlan, onHold, on
   );
 }
 
-type UserPage = { users: Account[]; total: number; perPage: number; stats?: { accounts: number; held: number; newThisWeek: number; games: number } };
+type UserPage = { users: Account[]; total: number; perPage: number; cameFrom?: { from: string; accounts: number }[]; stats?: { accounts: number; held: number; newThisWeek: number; games: number } };
 
 const holdDays = [1, 7, 30, null] as const; // Null holds for good
 
@@ -542,6 +544,8 @@ function Network({ network: first, words, language }: { network: NetworkState; w
         </ul>
       </section>
 
+      <OfficeCard words={words} language={language} />
+
       <ServerUseCard software={Object.fromEntries(network.members.map((member) => [member.name, member.software ?? ""]))} words={words} language={language} />
 
       {network.members.length > 1 && (
@@ -728,6 +732,27 @@ function Users({ words, language }: { words: Words; language: Language }) {
           />
         </div>
 
+        {/* Which links bring accounts, a press lists the ones of a link */}
+        {list?.cameFrom && list.cameFrom.length > 0 && (
+          <div className={styles.cameFrom} role="group" aria-label={words.cameFrom}>
+            <span title={words.cameFromText}>{words.cameFrom}</span>
+            {list.cameFrom.map((link) => (
+              <button
+                key={link.from}
+                type="button"
+                aria-pressed={search === link.from}
+                onClick={() => {
+                  setSearch(search === link.from ? "" : link.from);
+                  setPage(0);
+                }}
+              >
+                {link.from}
+                <b>{link.accounts}</b>
+              </button>
+            ))}
+          </div>
+        )}
+
         {cancelFailed && (
           <p className={game.error} role="alert">
             {words.cancelPlanFailed}
@@ -764,6 +789,7 @@ function Users({ words, language }: { words: Words; language: Language }) {
                       </b>
                       <small>
                         {account.email || account.username} · {words.joinedOn.replace("{date}", new Date(account.createdAt).toLocaleDateString(language, { day: "numeric", month: "short", year: "numeric" }))}
+                        {account.from && ` · ${words.cameFromLink.replace("{link}", account.from)}`}
                       </small>
                       {/* The end of a gift goes under the email, in the plan column it broke the row */}
                       {account.gift && (

@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { CookieNotice } from "@/components/legal/cookie-notice";
 import { IrisTransition } from "@/components/motion/iris-transition";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
+import { RememberLink } from "@/components/site/remember-link";
 import { siteDescription } from "@/lib/site-data";
 
 import "./globals.css";
@@ -55,6 +56,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </Suspense>
         {children}
         <CookieNotice />
+        <RememberLink />
       </body>
     </html>
   );

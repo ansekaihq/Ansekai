@@ -4,7 +4,7 @@ import type { Language } from "@/lib/i18n";
 // Who sells is set on the admin side and fills {name}, {address}, {email} and {country}, {site} is the domain of this site
 // The version is the day of the last change, the backend keeps it with every acceptance and has the same one
 
-export const legalVersion = "2026-12-29";
+export const legalVersion = "2027-01-01";
 
 export type LegalDocument = "terms" | "privacy" | "refunds";
 
@@ -105,12 +105,13 @@ const english: Record<LegalDocument, Text> = {
           "Use of the service: your games and their settings, your code, the usage of your plan, and the logs the service needs to run and stay secure, including IP addresses and times of sign ins.",
           "Payments: Paddle collects your payment details as the Merchant of Record. We receive your customer number, the subscription, its status and invoices, never your card.",
           "Mails: the codes, notices and answers we send you and you send us.",
+          "Where you came from: some links to {site} have a short name in them, like ?from=news. If you create an account after opening one, that name stays with your account, so we know which links are useful. It is the same name for everybody who opens the link, only we see it, and nothing is kept in your browser for it.",
         ],
       },
       {
         heading: "3. Why we use it",
         paragraphs: [
-          "To give you the service you signed up for (the agreement), to bill it and keep records the law asks for (legal duty), and to keep the service secure and fix problems (legitimate interest). We don't sell your data or use it for advertising.",
+          "To give you the service you signed up for (the agreement), to bill it and keep records the law asks for (legal duty), and to keep the service secure, fix problems and learn which links bring people here (legitimate interest). We don't sell your data or use it for advertising.",
         ],
       },
       {
@@ -129,7 +130,7 @@ const english: Record<LegalDocument, Text> = {
       {
         heading: "6. How long we keep it",
         paragraphs: [
-          "Account data stays while your account is open and is deleted within 30 days after you close it. Invoices and payment records are kept as long as tax law requires. Security logs are kept for a limited time and then deleted.",
+          "Account data stays while your account is open and is deleted within 30 days after you close it. Invoices and payment records are kept as long as tax law requires. Security logs are kept for a limited time and then deleted. What changes in your account, like an old email address, stays for up to 7 days in a log that is only there to repair mistakes, and is then deleted. Backups hold what was deleted for up to four more weeks, until newer ones take their place. Outside of the server it was on they lie encrypted, on other servers of the service and on a computer of the operator, and only the operator can open them.",
         ],
       },
       {
@@ -267,12 +268,13 @@ const turkish: Record<LegalDocument, Text> = {
           "Hizmetin kullanımı: oyunların ve ayarları, kodun, planının kullanımı ve hizmetin çalışması ve güvenliği için gereken kayıtlar; giriş zamanları ve IP adresleri dahil.",
           "Ödemeler: ödeme bilgilerini satıcı (Merchant of Record) olarak Paddle toplar. Biz yalnızca müşteri numaranı, aboneliğini, durumunu ve faturalarını alırız; kart bilgilerin bize hiç gelmez.",
           "E-postalar: sana gönderdiğimiz kodlar, bildirimler ve cevaplar ile senin bize yazdıkların.",
+          "Nereden geldiğin: {site} sitesine giden bazı bağlantılarda ?from=news gibi kısa bir ad vardır. Böyle bir bağlantıyı açtıktan sonra hesap oluşturursan bu ad hesabında kalır; böylece hangi bağlantıların işe yaradığını biliriz. Bağlantıyı açan herkes için aynı addır, yalnızca biz görürüz ve bunun için tarayıcında hiçbir şey saklanmaz.",
         ],
       },
       {
         heading: "3. İşleme amaçları ve hukuki sebepler",
         paragraphs: [
-          "Kayıt olduğun hizmeti sunmak (sözleşmenin kurulması ve ifası, KVKK m. 5/2-c), hizmeti faturalamak ve yasanın istediği kayıtları tutmak (hukuki yükümlülük, m. 5/2-ç) ve hizmetin güvenliğini sağlayıp sorunları gidermek (meşru menfaat, m. 5/2-f). Verilerini satmayız ve reklam için kullanmayız.",
+          "Kayıt olduğun hizmeti sunmak (sözleşmenin kurulması ve ifası, KVKK m. 5/2-c), hizmeti faturalamak ve yasanın istediği kayıtları tutmak (hukuki yükümlülük, m. 5/2-ç) ve hizmetin güvenliğini sağlamak, sorunları gidermek ve hangi bağlantıların buraya insan getirdiğini öğrenmek (meşru menfaat, m. 5/2-f). Verilerini satmayız ve reklam için kullanmayız.",
         ],
       },
       {
@@ -293,7 +295,7 @@ const turkish: Record<LegalDocument, Text> = {
       {
         heading: "7. Saklama süreleri",
         paragraphs: [
-          "Hesap verileri hesabın açık olduğu sürece saklanır ve hesabını kapattıktan sonra 30 gün içinde silinir. Faturalar ve ödeme kayıtları vergi mevzuatının istediği süre boyunca saklanır. Güvenlik kayıtları sınırlı bir süre tutulur, sonra silinir.",
+          "Hesap verileri hesabın açık olduğu sürece saklanır ve hesabını kapattıktan sonra 30 gün içinde silinir. Faturalar ve ödeme kayıtları vergi mevzuatının istediği süre boyunca saklanır. Güvenlik kayıtları sınırlı bir süre tutulur, sonra silinir. Eski bir e-posta adresi gibi hesabında değişen bilgiler, yalnızca hataları düzeltmek için tutulan bir kayıtta en fazla 7 gün kalır, sonra silinir. Silinenler yedeklerde en fazla dört hafta daha durur, yerlerini yenileri alınca oradan da gider. Bu yedekler verinin bulunduğu sunucunun dışında, hizmetin diğer sunucularında ve işletmecinin bir bilgisayarında şifreli durur ve onları yalnızca işletmeci açabilir.",
         ],
       },
       {

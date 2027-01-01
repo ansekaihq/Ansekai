@@ -124,6 +124,7 @@ export function AddServer({ invites, words, language }: { invites: NetworkInvite
   const [copied, setCopied] = useState(false);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [taken, setTaken] = useState<string | null>(null);
   const [gone, setGone] = useState<string[]>([]);
   const open = invites.filter((invite) => !gone.includes(invite.id));
 
@@ -131,18 +132,20 @@ export function AddServer({ invites, words, language }: { invites: NetworkInvite
     return new Date(time).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" });
   }
 
-  async function make(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  // A server of the network gets one only to join again: its old keys open nothing from then on, whoever has them
+  async function make(server: string, again: boolean) {
     setPending(true);
     setProblem(null);
 
-    const { ok, cancelled, body } = await admin.post<{ code?: string; expiresAt?: string }>("/api/admin/network/invite", { name: name.trim() });
+    const { ok, cancelled, body } = await admin.post<{ code?: string; expiresAt?: string }>("/api/admin/network/invite", again ? { name: server, again } : { name: server });
 
     if (ok && body?.code && body.expiresAt) {
       setCode({ code: body.code, expiresAt: body.expiresAt });
       setCopied(false);
       setName("");
+      setTaken(null);
     } else if (!cancelled) {
+      setTaken(body?.error === "name_taken" && !again ? server : null);
       setProblem((body?.error && words.codeErrors[body.error]) || words.failed);
     }
 
@@ -181,10 +184,27 @@ export function AddServer({ invites, words, language }: { invites: NetworkInvite
           </div>
         </>
       ) : (
-        <form className={styles.serverForm} onSubmit={make}>
+        <form
+          className={styles.serverForm}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void make(name.trim(), false);
+          }}
+        >
           <label className={styles.field}>
             <span>{words.codeName}</span>
-            <input type="text" autoComplete="off" spellCheck={false} maxLength={253} placeholder="eu-1.example.com" value={name} onChange={(event) => setName(event.target.value)} />
+            <input
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={253}
+              placeholder="eu-1.example.com"
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                setTaken(null);
+              }}
+            />
           </label>
           <button className="button" type="submit" disabled={pending}>
             {pending ? words.saving : words.codeMake}
@@ -196,6 +216,17 @@ export function AddServer({ invites, words, language }: { invites: NetworkInvite
         <p className={styles.problem} role="alert">
           {problem}
         </p>
+      )}
+
+      {taken && (
+        <>
+          <p className={styles.hint}>{words.codeAgainText}</p>
+          <div className={styles.saveRow}>
+            <button className={styles.reset} type="button" disabled={pending} onClick={() => void make(taken, true)}>
+              {words.codeAgain}
+            </button>
+          </div>
+        </>
       )}
 
       {open.length > 0 && (

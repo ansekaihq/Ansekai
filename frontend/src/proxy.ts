@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { labelIn } from "@/lib/came-from";
 import { isSlug } from "@/lib/jams";
 import { listed } from "@/lib/listing";
 import { pageGroups, pagePaths } from "@/lib/pages";
@@ -41,8 +42,11 @@ export async function proxy(request: NextRequest) {
     return NextResponse.rewrite(new URL(missing, request.url), { status: 404 });
   }
 
+  // The label of a link goes along, see lib/came-from
   if (path === "/" && !site.landing) {
-    return NextResponse.redirect(new URL("/login", request.url));
+    const from = labelIn(request.url);
+
+    return NextResponse.redirect(new URL(from ? `/login?from=${from}` : "/login", request.url));
   }
 
   const parts = path.split("/").filter(Boolean);
