@@ -180,7 +180,7 @@ After that, if the log contains `runtime error:`, `UndefinedBehaviorSanitizer`, 
 - Sanitizer reports do not stop the tests (`halt_on_error=0`); failure comes from `findings/` not being empty at the end. Do not remove the `find ... -delete` before the tests or old findings would fail new runs.
 - The fuzz job does not start databases and does not use `--network host`; the sanitizers and e2e jobs do. The sanitizer job does not check out Native or Godot.
 - `persist-credentials: false` on every checkout: do not add steps that push with that token.
-- Private sibling repos need `SIBLINGS_TOKEN`; a missing secret falls back to `github.token`, which cannot read other private repos, so the checkout fails.
+- The repos beside this one are public and need no key. A private one would: `github.token` reads only this repo and public ones, so its checkout would fail.
 - Docker `--security-opt seccomp=unconfined` is required for io_uring.
 - Dependabot cannot update the C/C++ libraries; a human must watch them.
 
@@ -188,6 +188,6 @@ After that, if the log contains `runtime error:`, `UndefinedBehaviorSanitizer`, 
 
 1. **Add a new fuzzer**: write it in `backend/tests/fuzz/` and add the target in `backend/tests/fuzz/CMakeLists.txt`. In `backend-ci.sh` add its name to both the `cmake --build ... --target` list and the `for fuzzer in ...` loop. For a dictionary or seeds, add a `[[ "$fuzzer" != x_fuzz ]] || extra=(...)` line like the luau and world ones.
 2. **Bump a library (nghttp3, ngtcp2, cassandra) or the Node line**: edit the version and `_SHA` lines in `deploy/install.sh` only. CI picks them up by itself and the cache key changes because the file hash changes.
-3. **Add a new SDK repo to e2e**: add an `actions/checkout` step, by the commit the other steps name, in the `e2e` job in `backend.yml` with `repository: ansekaihq/<name>`, `path: Ansekai/SDKs/<dir>`, `persist-credentials: false` and the `SIBLINGS_TOKEN` fallback token; then add its build in `backend-ci.sh` inside the e2e Godot-like block.
+3. **Add a new SDK repo to e2e**: add an `actions/checkout` step, by the commit the other steps name, in the `e2e` job in `backend.yml` with `repository: ansekaihq/<name>`, `path: Ansekai/SDKs/<dir>`, and `persist-credentials: false`; then add its build in `backend-ci.sh` inside the e2e Godot-like block.
 4. **Change the schedule or the fuzz time**: edit the cron in `on.schedule` and the matching `if:` string of the jobs; for fuzz time change `FUZZ_SECONDS=300` in the `fuzz` job's docker command.
 5. **Watch a new npm folder with Dependabot**: add an `updates` entry in `.github/dependabot.yml` with `package-ecosystem: npm`, the `directory` and a `schedule`. For CLI tests of another folder add a job to `sdks.yml` and its path to both `paths` lists.

@@ -180,7 +180,7 @@ Ardından günlük `runtime error:`, `UndefinedBehaviorSanitizer`, `AddressSanit
 - Sanitizer raporları testleri durdurmaz (`halt_on_error=0`); başarısızlık, sonda `findings/` klasörünün boş olmamasından gelir. Testlerden önceki `find ... -delete` komutunu kaldırmayın, yoksa eski bulgular yeni çalıştırmaları başarısız kılar.
 - Fuzz işi veritabanı başlatmaz ve `--network host` kullanmaz; sanitizers ve e2e işleri kullanır. Sanitizer işi Native veya Godot'u çıkarmaz.
 - Her checkout'ta `persist-credentials: false` vardır: bu token ile push eden adımlar eklemeyin.
-- Özel kardeş repolar `SIBLINGS_TOKEN` ister; sır eksikse `github.token`'a dönülür, o da diğer özel repoları okuyamaz, bu yüzden checkout başarısız olur.
+- Yandaki repolar herkese açıktır ve anahtar istemez. Özel bir repo isterdi: `github.token` yalnız bu repoyu ve herkese açık olanları okur, onun checkout'u başarısız olurdu.
 - Docker `--security-opt seccomp=unconfined` io_uring için gereklidir.
 - Dependabot C/C++ kütüphanelerini güncelleyemez; bir insanın bunları izlemesi gerekir.
 
@@ -188,6 +188,6 @@ Ardından günlük `runtime error:`, `UndefinedBehaviorSanitizer`, `AddressSanit
 
 1. **Yeni bir fuzzer ekleme**: `backend/tests/fuzz/` içine yazın ve hedefi `backend/tests/fuzz/CMakeLists.txt` içine ekleyin. `backend-ci.sh` içinde adını hem `cmake --build ... --target` listesine hem de `for fuzzer in ...` döngüsüne ekleyin. Sözlük veya tohumlar için luau ve world örnekleri gibi bir `[[ "$fuzzer" != x_fuzz ]] || extra=(...)` satırı ekleyin.
 2. **Bir kütüphaneyi (nghttp3, ngtcp2, cassandra) veya Node hattını yükseltme**: yalnızca `deploy/install.sh` içindeki sürüm ve `_SHA` satırlarını düzenleyin. CI bunları kendiliğinden alır ve dosya hash'i değiştiği için önbellek anahtarı da değişir.
-3. **e2e'ye yeni bir SDK reposu ekleme**: `backend.yml` içindeki `e2e` işine `repository: ansekaihq/<name>`, `path: Ansekai/SDKs/<dir>`, `persist-credentials: false` ve `SIBLINGS_TOKEN` yedekli token ile, diğer adımların adlandırdığı commit'le bir `actions/checkout` adımı ekleyin; sonra `backend-ci.sh` içinde e2e Godot benzeri blokta derlemesini ekleyin.
+3. **e2e'ye yeni bir SDK reposu ekleme**: `backend.yml` içindeki `e2e` işine `repository: ansekaihq/<name>`, `path: Ansekai/SDKs/<dir>`, `persist-credentials: false` ile, diğer adımların adlandırdığı commit'le bir `actions/checkout` adımı ekleyin; sonra `backend-ci.sh` içinde e2e Godot benzeri blokta derlemesini ekleyin.
 4. **Zamanlamayı veya fuzz süresini değiştirme**: `on.schedule` içindeki cron'u ve işlerin eşleşen `if:` dizesini düzenleyin; fuzz süresi için `fuzz` işinin docker komutundaki `FUZZ_SECONDS=300` değerini değiştirin.
 5. **Dependabot ile yeni bir npm klasörünü izleme**: `.github/dependabot.yml` içine `package-ecosystem: npm`, `directory` ve bir `schedule` ile bir `updates` girdisi ekleyin. Başka bir klasörün CLI testleri için `sdks.yml` dosyasına bir iş ve yolunu her iki `paths` listesine ekleyin.

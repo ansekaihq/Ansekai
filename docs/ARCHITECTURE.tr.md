@@ -62,7 +62,7 @@ Burada thread yok. Eşzamanlılık iş akışı seviyesindedir: `backend-${{ git
 ## Güvenlik sınırları
 
 - İki iş akışında da `permissions: contents: read`; her checkout'ta `persist-credentials: false`.
-- `SIBLINGS_TOKEN` (ince ayarlı, Contents read) özel kardeş repoları okur; yedek `github.token`.
+- Yandaki repolar (Tsunagi, Kura, SDK'lar) herkese açıktır, checkout'lar anahtar istemez.
 - İndirmeler depoda duran toplamlara göre doğrulanır: kütüphaneler ve Node için sha256 (`deploy/install.sh`), Godot için sha512 (`backend-ci.sh`), Python paketleri için hash (`e2e-requirements.txt`). Action'lar commit ile, imajlar digest ile adlandırılır.
 - `backend-ci.sh`, `deploy/install.sh` içinden grep ile aldığı satırlara `eval` uygular; o dosya güvenilir girdidir.
 - e2e konteyneri `seccomp=unconfined` (io_uring) ve bağlı docker soketiyle (Scylla'ya `docker exec` için) çalışır. Yalnızca push, zamanlama ve elle çalıştırmada çalışır, pull request'te çalışmaz; yani PR kodu bu erişimi almaz.

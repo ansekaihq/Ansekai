@@ -2,7 +2,7 @@
 # against PostgreSQL and ScyllaDB; Tsunagi and Kura sit next to Ansekai as on the machine of a developer.
 # The actions are named by their commit and the images by their digest, so what a tag points at tomorrow runs nothing here: Dependabot moves
 # the actions, the images are moved by hand
-# While the repositories are private, the secret SIBLINGS_TOKEN reads Tsunagi, Kura, Ansekai-Godot and Ansekai-Web: a fine-grained token with Contents read on them
+# Every repository it checks out is public, so no key of anybody is in here
 
 name: Backend
 
@@ -82,14 +82,12 @@ jobs:
           persist-credentials: false
           repository: ansekaihq/Tsunagi
           path: Tsunagi
-          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Kura
           path: Kura
-          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The native SDK is public, the plugin for Godot builds on it from SDKs/native
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,7 +102,6 @@ jobs:
           persist-credentials: false
           repository: ansekaihq/Ansekai-Godot
           path: Ansekai/SDKs/godot
-          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The Web SDK sits in SDKs/web the same way, the rooms, the files and the FPS example are played through it
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,7 +109,6 @@ jobs:
           persist-credentials: false
           repository: ansekaihq/Ansekai-Web
           path: Ansekai/SDKs/web
-          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The libraries, Node.js and ccache stay between runs, a run that changed little builds little. All parts build the same, the first one that is done keeps it
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -155,14 +151,12 @@ jobs:
           persist-credentials: false
           repository: ansekaihq/Tsunagi
           path: Tsunagi
-          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Kura
           path: Kura
-          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The corpus of every night starts where the last one stopped
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -206,14 +200,12 @@ jobs:
           persist-credentials: false
           repository: ansekaihq/Tsunagi
           path: Tsunagi
-          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Kura
           path: Kura
-          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The tests play rooms and files through the Web SDK, the script builds it from SDKs/web like in the job of the end to end tests
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -221,7 +213,6 @@ jobs:
           persist-credentials: false
           repository: ansekaihq/Ansekai-Web
           path: Ansekai/SDKs/web
-          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

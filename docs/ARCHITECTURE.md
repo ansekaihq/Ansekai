@@ -62,7 +62,7 @@ No threads here. Concurrency is at workflow level: group `backend-${{ github.ref
 ## Security boundaries
 
 - `permissions: contents: read` on both workflows; `persist-credentials: false` on every checkout.
-- `SIBLINGS_TOKEN` (fine-grained, Contents read) reads private sibling repos; fallback `github.token`.
+- The repositories beside this one (Tsunagi, Kura, the SDKs) are public, the checkouts need no key.
 - Downloads are verified against sums kept in the repository: sha256 for libraries and Node (`deploy/install.sh`), sha512 for Godot (`backend-ci.sh`), hashes for the Python packages (`e2e-requirements.txt`). Actions are named by commit, images by digest.
 - `backend-ci.sh` uses `eval` on lines grepped from `deploy/install.sh`; that file is trusted input.
 - The e2e container runs with `seccomp=unconfined` (io_uring) and the docker socket mounted (to `docker exec` into Scylla). It runs only on push, schedule and manual runs, not on pull requests, so PR code does not get that access.
