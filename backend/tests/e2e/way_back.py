@@ -2,6 +2,7 @@
 import base64
 import contextlib
 import functools
+import grp
 import gzip
 import hashlib
 import http.client
@@ -18,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.parse
 
 from cryptography.hazmat.primitives import serialization
@@ -42,6 +44,8 @@ def copies_program(files):
 
     open(f"{copies.ETC}/ansekai.env", "w").write(f"ANSEKAI_PORT={PORT}\n")
     copies.real_setting = copies.setting
+    # At GitHub the tests run as root on a machine without the user of an installed server: its group is the one of whoever runs them
+    copies.grp = types.SimpleNamespace(getgrnam=lambda name: grp.getgrgid(os.getgid()))
 
     return copies
 
